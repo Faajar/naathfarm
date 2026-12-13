@@ -1,6 +1,7 @@
 """NaathFarm — Single-Node Headless Roblox Fleet Dashboard (FastAPI + WebSocket)."""
 
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
@@ -9,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 from typing import Any
 import urllib.request
 import zipfile
@@ -72,8 +74,25 @@ def _load_or_create_owner_key() -> str:
     return k
 
 
+def _load_or_create_session_secret() -> str:
+    env_sec = os.environ.get("NAATH_SESSION_SECRET", "").strip()
+    if env_sec:
+        return env_sec
+    sec_path = DATA_DIR / ".session.secret"
+    if sec_path.is_file():
+        s = sec_path.read_text(encoding="utf-8").strip()
+        if len(s) >= 24:
+            return s
+    s = secrets.token_urlsafe(36)
+    sec_path.write_text(s + "\n", encoding="utf-8")
+    lock_file_permissions(sec_path)
+    return s
+
+
 INGEST_TOKEN = _load_or_create_ingest_token()
 OWNER_KEY = _load_or_create_owner_key()
+SESSION_SECRET = _load_or_create_session_secret()
+SESSION_COOKIE_NAME = "nf_session"
 OWNER_COOKIE_NAME = "nf_owner_session"
 OWNER_SESSION_TOKEN = hmac.new(
     OWNER_KEY.encode("utf-8"), b"naathfarm-owner-v1", hashlib.sha256
@@ -81,23 +100,138 @@ OWNER_SESSION_TOKEN = hmac.new(
 LOCAL_PORT = int(os.environ.get("ROVE_PANEL_PORT", "8080"))
 fleet = FleetManager(vault, ingest_token=INGEST_TOKEN, local_port=LOCAL_PORT)
 
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 
-def _is_owner_request(request: Request) -> bool:
-    cookie_val = request.cookies.get(OWNER_COOKIE_NAME, "")
-    if cookie_val and hmac.compare_digest(cookie_val, OWNER_SESSION_TOKEN):
-        return True
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return f"pbkdf2_sha256$200000${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        alg, iters_s, salt_hex, dk_hex = stored.split("$", 3)
+        if alg != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iters_s))
+        return hmac.compare_digest(dk.hex(), dk_hex)
+    except Exception:
+        return False
+
+
+def create_session_token(user_id: int, role: str) -> str:
+    payload = json.dumps({"uid": int(user_id), "role": role, "iat": int(time.time())}, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def parse_session_token(token: str) -> dict[str, Any] | None:
+    if not token or "." not in token:
+        return None
+    try:
+        b64, sig = token.split(".", 1)
+        expected = hmac.new(SESSION_SECRET.encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        pad = "=" * (-len(b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
+        uid = int(data.get("uid") or 0)
+        if uid <= 0:
+            return None
+        return db.get_user_by_id(uid)
+    except Exception:
+        return None
+
+
+def _public_user(u: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not u:
+        return None
+    return {
+        "id": u["id"],
+        "username": u["username"],
+        "role": u["role"],
+        "is_owner": u["is_owner"],
+        "max_tabs": u["max_tabs"],
+        "expires_at": u["expires_at"],
+        "is_expired": u["is_expired"],
+        "is_banned": u["is_banned"],
+    }
+
+
+def _set_session_cookie(response: Response, user: dict[str, Any]) -> None:
+    tok = create_session_token(user["id"], user["role"])
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=tok,
+        httponly=True,
+        samesite="lax",
+        max_age=86400 * 30,
+        path="/",
+    )
+
+
+def _get_current_user_optional(request: Request) -> dict[str, Any] | None:
+    tok = request.cookies.get(SESSION_COOKIE_NAME, "")
+    u = parse_session_token(tok)
+    if u and not u.get("is_banned"):
+        return u
+    # Optional CLI/API automation fallback via X-Owner-Key header (never shown in UI)
     hdr = request.headers.get("X-Owner-Key", "").strip()
     if hdr and hmac.compare_digest(hdr, OWNER_KEY):
+        owners = [x for x in db.list_users_admin() if x["is_owner"]]
+        if owners:
+            return db.get_user_by_id(owners[0]["id"])
+        return {"id": 0, "username": "Owner", "role": "owner", "is_owner": True, "max_tabs": 99999, "expires_at": None, "is_expired": False, "is_banned": False}
+    return None
+
+
+def _require_user(request: Request) -> dict[str, Any]:
+    u = _get_current_user_optional(request)
+    if not u:
+        raise HTTPException(status_code=401, detail="Silakan login terlebih dahulu.")
+    if u.get("is_banned"):
+        raise HTTPException(status_code=403, detail="Akun kamu sedang dinonaktifkan oleh Owner.")
+    return u
+
+
+def _is_owner_request(request: Request) -> bool:
+    u = _get_current_user_optional(request)
+    if u and u.get("is_owner"):
+        return True
+    cookie_val = request.cookies.get(OWNER_COOKIE_NAME, "")
+    if cookie_val and hmac.compare_digest(cookie_val, OWNER_SESSION_TOKEN):
         return True
     return False
 
 
-def _require_owner(request: Request) -> None:
-    if not _is_owner_request(request):
-        raise HTTPException(
-            status_code=403,
-            detail="Akses ditolak: hanya Owner yang bisa menambah/mengubah daftar Game.",
-        )
+def _require_owner(request: Request) -> dict[str, Any]:
+    u = _get_current_user_optional(request)
+    if u and u.get("is_owner"):
+        return u
+    if _is_owner_request(request):
+        return {"id": 0, "username": "Owner", "role": "owner", "is_owner": True, "max_tabs": 99999, "expires_at": None, "is_expired": False, "is_banned": False}
+    raise HTTPException(
+        status_code=403,
+        detail="Akses ditolak: khusus Owner NaathFarm.",
+    )
+
+
+def _check_account_access(user: dict[str, Any], acc: dict[str, Any] | None) -> dict[str, Any]:
+    if not acc:
+        raise HTTPException(status_code=404, detail="Akun tidak ditemukan")
+    if not user.get("is_owner") and acc.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses akun ditolak.")
+    return acc
+
+
+def _check_vault_access(user: dict[str, Any], v: dict[str, Any] | None) -> dict[str, Any]:
+    if not v:
+        raise HTTPException(status_code=404, detail="Vault tidak ditemukan")
+    if not user.get("is_owner") and v.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses Vault ditolak.")
+    return v
 
 
 @asynccontextmanager
@@ -164,6 +298,35 @@ class GameTogglePayload(BaseModel):
 
 class OwnerLoginPayload(BaseModel):
     owner_key: str = Field(min_length=1, max_length=200)
+
+
+class AuthLoginPayload(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=128)
+
+
+class AuthRegisterPayload(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=128)
+    license_key: str = Field(default="", max_length=64)
+
+
+class RedeemKeyPayload(BaseModel):
+    code: str = Field(min_length=4, max_length=64)
+
+
+class AdminUserUpdatePayload(BaseModel):
+    max_tabs: int | None = Field(default=None, ge=0, le=100000)
+    extend_days: int | None = Field(default=None, ge=0, le=3650)
+    clear_expiry: bool = False
+    is_banned: bool | None = None
+
+
+class AdminKeyCreatePayload(BaseModel):
+    tabs: int = Field(default=100, ge=1, le=50000)
+    duration_days: int = Field(default=7, ge=1, le=365)
+    count: int = Field(default=1, ge=1, le=20)
+    note: str = Field(default="", max_length=120)
 
 
 class VaultPayload(BaseModel):
@@ -341,8 +504,10 @@ def _compute_gain(aid: int, cur_gems: int, cur_story: int, cur_wave: int, cur_my
     return dg, ds, dw, dm, gph
 
 
-def build_state_snapshot() -> dict[str, Any]:
-    accounts = db.list_accounts()
+def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
+    uid = user["id"] if (user and int(user.get("id") or 0) > 0) else None
+    is_owner = bool(user and user.get("is_owner"))
+    accounts = db.list_accounts(user_id=uid)
     running = sum(1 for a in accounts if a["status"] == "running")
     waiting = sum(1 for a in accounts if a["status"] in ("waiting", "joining"))
     issues = sum(1 for a in accounts if a["status"] == "issue")
@@ -513,10 +678,11 @@ def build_state_snapshot() -> dict[str, Any]:
         if len(rarity_holders[r]) > 0 or r in ("Secret", "Mythic", "Legendary", "Epic", "Rare")
     ]
 
-    proxies_list = db.list_proxies(include_secret=False)
+    proxies_list = db.list_proxies(include_secret=False, user_id=uid)
     ur_cfg = db.get_provider_config("urnetwork")
     smart_proxies = [p for p in proxies_list if p.get("pool_type") == "smart"]
     custom_proxies = [p for p in proxies_list if p.get("pool_type") != "smart"]
+    visible_proxies = proxies_list if is_owner else custom_proxies
 
     country_buckets: dict[str, list[dict[str, Any]]] = {}
     for p in (smart_proxies or proxies_list):
@@ -612,9 +778,26 @@ def build_state_snapshot() -> dict[str, Any]:
         },
     }
 
+    vaults_list = db.list_vaults(user_id=uid)
+    games_list = db.list_games()
+    acc_by_game: dict[int, int] = {}
+    for a in accounts:
+        gid = int(a.get("game_id") or 0)
+        acc_by_game[gid] = acc_by_game.get(gid, 0) + 1
+    for g in games_list:
+        g["account_count"] = acc_by_game.get(int(g["id"]), 0)
+
+    own_aids = {a["id"] for a in accounts}
+    visible_events = (
+        list(fleet.events)
+        if is_owner
+        else [ev for ev in fleet.events if ev.get("account_id") in own_aids]
+    )
+
     return {
-        "host": fleet.host_metrics(),
-        "remote_nodes": fleet.get_online_remote_nodes(),
+        "user": _public_user(user),
+        "host": fleet.host_metrics() if is_owner else {"cpu_pct": 0, "ram_used_gb": 0, "ram_total_gb": 0},
+        "remote_nodes": fleet.get_online_remote_nodes() if is_owner else [],
         "summary": {
             "total": len(accounts),
             "running": running,
@@ -652,14 +835,14 @@ def build_state_snapshot() -> dict[str, Any]:
             "items": [{"name": c["name"], "total": c["total"], "holders": c["accounts"]} for c in curr_list],
         },
         "accounts": accounts,
-        "games": db.list_games(),
-        "vaults": db.list_vaults(),
+        "games": games_list,
+        "vaults": vaults_list,
         "scripts": db.list_scripts(),
         "profiles": db.list_profiles(),
-        "proxies": proxies_list,
+        "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
-        "game_settings": db.get_game_settings(),
-        "events": list(fleet.events),
+        "game_settings": db.get_game_settings(user_id=uid),
+        "events": visible_events,
     }
 
 
@@ -671,12 +854,16 @@ async def index():
 
 
 @app.get("/api/state")
-async def get_state():
-    return build_state_snapshot()
+async def get_state(request: Request):
+    user = _require_user(request)
+    return build_state_snapshot(user)
 
 
 @app.post("/api/accounts")
-async def create_account(payload: AccountCreate):
+async def create_account(payload: AccountCreate, request: Request):
+    user = _require_user(request)
+    if payload.vault_id is not None:
+        _check_vault_access(user, db.get_vault(payload.vault_id))
     enc = vault.encrypt(payload.cookie)
     fp = vault.fingerprint(payload.cookie)
     aid = db.add_account(
@@ -686,6 +873,7 @@ async def create_account(payload: AccountCreate):
         cookie_fp=fp,
         is_spare=payload.is_spare,
         vault_id=payload.vault_id,
+        user_id=user["id"] if user["id"] > 0 else None,
     )
     fleet.push_event("info", f"Akun '{payload.label}' ditambahkan (AES-256-GCM terenkripsi).", aid)
     return {"id": aid, "cookie_fp": fp}
@@ -730,9 +918,13 @@ def parse_account_line(raw_line: str, auto_index: int) -> tuple[str, str] | None
 
 
 @app.post("/api/accounts/bulk")
-async def bulk_import_accounts(payload: AccountBulkImport):
+async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    if payload.vault_id is not None:
+        _check_vault_access(user, db.get_vault(payload.vault_id))
     added = 0
-    existing_count = len(db.list_accounts())
+    existing_count = len(db.list_accounts(user_id=uid))
     for raw in payload.raw_lines.splitlines():
         parsed = parse_account_line(raw, existing_count + added + 1)
         if not parsed:
@@ -750,6 +942,7 @@ async def bulk_import_accounts(payload: AccountBulkImport):
             cookie_fp=fp,
             is_spare=payload.is_spare,
             vault_id=payload.vault_id,
+            user_id=uid,
         )
         added += 1
 
@@ -760,9 +953,12 @@ async def bulk_import_accounts(payload: AccountBulkImport):
 
 
 @app.patch("/api/accounts/{account_id}")
-async def patch_account(account_id: int, payload: AccountPatch):
+async def patch_account(account_id: int, payload: AccountPatch, request: Request):
+    user = _require_user(request)
+    _check_account_access(user, db.get_account_with_secret(account_id))
     ok = False
     if payload.vault_id is not None:
+        _check_vault_access(user, db.get_vault(payload.vault_id))
         ok = db.move_account_to_vault(account_id, payload.vault_id) or ok
     if payload.label is not None or payload.group_name is not None or payload.is_spare is not None:
         ok = (
@@ -780,17 +976,23 @@ async def patch_account(account_id: int, payload: AccountPatch):
 
 
 @app.post("/api/accounts/check")
-async def check_vault_cookies(payload: CookieCheckRequest | None = None):
+async def check_vault_cookies(request: Request, payload: CookieCheckRequest | None = None):
     """Validate stored non-demo cookies (all vaults or a single vault_id)."""
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
     vid = payload.vault_id if payload else None
-    return await fleet.check_all_cookies(vault_id=vid)
+    if vid is not None:
+        _check_vault_access(user, db.get_vault(vid))
+    return await fleet.check_all_cookies(vault_id=vid, user_id=uid)
 
 
 @app.delete("/api/accounts/issues")
-async def remove_issue_accounts(vault_id: int | None = None):
+async def remove_issue_accounts(request: Request, vault_id: int | None = None):
     """Delete accounts currently flagged with status='issue' (optionally scoped to one vault)."""
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
     removed = 0
-    for acc in db.list_accounts():
+    for acc in db.list_accounts(user_id=uid):
         if acc["status"] == "issue" and (vault_id is None or acc.get("vault_id") == vault_id):
             await fleet.stop_account(acc["id"], silent=True)
             if db.delete_account(acc["id"]):
@@ -799,16 +1001,147 @@ async def remove_issue_accounts(vault_id: int | None = None):
     return {"removed": removed}
 
 
-# ---------- Owner Auth & Games / Multi-Vault Endpoints ----------
+# ---------- User Auth, License Keys & Owner Admin Endpoints ----------
 
 @app.get("/api/auth/me")
 async def get_auth_me(request: Request):
-    is_owner = _is_owner_request(request)
+    needs_setup = db.count_users() == 0
+    user = _get_current_user_optional(request)
+    is_owner = bool(user and user.get("is_owner")) or _is_owner_request(request)
     return {
+        "needs_setup": needs_setup,
+        "authenticated": user is not None,
+        "user": _public_user(user),
         "is_owner": is_owner,
-        "role": "owner" if is_owner else "user",
-        "key_file": "data/.owner.key",
+        "role": "owner" if is_owner else ("member" if user else "guest"),
     }
+
+
+@app.post("/api/auth/setup-owner")
+async def setup_owner_account(payload: AuthLoginPayload, response: Response):
+    if db.count_users() > 0:
+        raise HTTPException(status_code=400, detail="Akun Owner sudah pernah dibuat. Silakan login biasa.")
+    uname = payload.username.strip()
+    if not USERNAME_RE.match(uname):
+        raise HTTPException(status_code=400, detail="Username 3–32 karakter (huruf, angka, _, ., -).")
+    pw_hash = hash_password(payload.password)
+    uid = db.create_user(uname, pw_hash, role="owner", max_tabs=99999, expires_at=None)
+    db.claim_legacy_data_for_owner(uid)
+    user = db.get_user_by_id(uid)
+    assert user is not None
+    _set_session_cookie(response, user)
+    fleet.push_event("success", f"Akun Owner '{uname}' berhasil dibuat!")
+    return {"ok": True, "user": _public_user(user), "is_owner": True}
+
+
+@app.post("/api/auth/register")
+async def register_member(payload: AuthRegisterPayload, response: Response):
+    if db.count_users() == 0:
+        raise HTTPException(status_code=400, detail="Owner belum dibuat — buat akun Owner terlebih dahulu.")
+    uname = payload.username.strip()
+    if not USERNAME_RE.match(uname):
+        raise HTTPException(status_code=400, detail="Username 3–32 karakter (huruf, angka, _, ., -).")
+    if db.get_user_by_username(uname):
+        raise HTTPException(status_code=400, detail="Username sudah dipakai.")
+    pw_hash = hash_password(payload.password)
+    uid = db.create_user(uname, pw_hash, role="member", max_tabs=0, expires_at=None)
+    redeemed = None
+    if payload.license_key.strip():
+        try:
+            redeemed = db.redeem_license_key(uid, payload.license_key.strip())
+        except ValueError as exc:
+            # Keep account created, report key error cleanly
+            user = db.get_user_by_id(uid)
+            assert user is not None
+            _set_session_cookie(response, user)
+            return {"ok": True, "user": _public_user(user), "is_owner": False, "key_warning": str(exc)}
+    user = db.get_user_by_id(uid)
+    assert user is not None
+    _set_session_cookie(response, user)
+    fleet.push_event("info", f"Customer baru '{uname}' mendaftar.")
+    return {"ok": True, "user": _public_user(user), "is_owner": False, "redeemed": redeemed}
+
+
+@app.post("/api/auth/login")
+async def login_user(payload: AuthLoginPayload, response: Response):
+    user = db.get_user_by_username(payload.username.strip())
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Username atau password salah.")
+    if user.get("is_banned"):
+        raise HTTPException(status_code=403, detail="Akun ini sedang dinonaktifkan oleh Owner.")
+    _set_session_cookie(response, user)
+    return {"ok": True, "user": _public_user(user), "is_owner": user["is_owner"]}
+
+
+@app.post("/api/auth/logout")
+async def logout_user(response: Response):
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie(key=OWNER_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/redeem")
+async def redeem_key_api(payload: RedeemKeyPayload, request: Request):
+    user = _require_user(request)
+    if user["id"] <= 0:
+        raise HTTPException(status_code=400, detail="Akun Owner sudah unlimited.")
+    try:
+        res = db.redeem_license_key(user["id"], payload.code)
+        fleet.push_event("success", f"User '{user['username']}' redeem key +{res['added_tabs']} tabs ({res['duration_days']} hari).")
+        return {"ok": True, **res, "user": _public_user(db.get_user_by_id(user["id"]))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/admin/users")
+async def admin_list_users(request: Request):
+    _require_owner(request)
+    return {"users": db.list_users_admin()}
+
+
+@app.patch("/api/admin/users/{target_uid}")
+async def admin_update_user(target_uid: int, payload: AdminUserUpdatePayload, request: Request):
+    owner = _require_owner(request)
+    if target_uid == owner.get("id") and payload.is_banned:
+        raise HTTPException(status_code=400, detail="Tidak bisa ban akun Owner sendiri.")
+    ok = db.update_user_admin(
+        target_uid,
+        max_tabs=payload.max_tabs,
+        extend_days=payload.extend_days,
+        clear_expiry=payload.clear_expiry,
+        is_banned=payload.is_banned,
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail="User tidak ditemukan")
+    fleet.push_event("info", f"[Owner] Update kuota/status User #{target_uid}.")
+    return {"ok": True}
+
+
+@app.get("/api/admin/keys")
+async def admin_list_keys(request: Request):
+    _require_owner(request)
+    return {"keys": db.list_license_keys()}
+
+
+@app.post("/api/admin/keys")
+async def admin_create_keys(payload: AdminKeyCreatePayload, request: Request):
+    _require_owner(request)
+    created = db.create_license_keys(
+        tabs=payload.tabs,
+        duration_days=payload.duration_days,
+        count=payload.count,
+        note=payload.note,
+    )
+    fleet.push_event("success", f"[Owner] Membuat {len(created)} License Key ({payload.tabs} tabs · {payload.duration_days} hari).")
+    return {"keys": created}
+
+
+@app.delete("/api/admin/keys/{key_id}")
+async def admin_delete_key(key_id: int, request: Request):
+    _require_owner(request)
+    if not db.delete_license_key(key_id):
+        raise HTTPException(status_code=400, detail="Key tidak ditemukan atau sudah dipakai.")
+    return {"ok": True}
 
 
 @app.post("/api/auth/owner-login")
@@ -823,14 +1156,14 @@ async def owner_login(payload: OwnerLoginPayload, response: Response):
         max_age=86400 * 30,
         path="/",
     )
-    fleet.push_event("info", "Owner Mode dibuka (Game Catalog unlocked).")
     return {"ok": True, "is_owner": True, "role": "owner"}
 
 
 @app.post("/api/auth/owner-logout")
 async def owner_logout(response: Response):
     response.delete_cookie(key=OWNER_COOKIE_NAME, path="/")
-    return {"ok": True, "is_owner": False, "role": "user"}
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return {"ok": True, "is_owner": False, "role": "guest"}
 
 
 @app.get("/api/admin/games")
@@ -923,7 +1256,8 @@ async def delete_game_api(game_id: int, request: Request):
 
 
 @app.post("/api/vaults")
-async def create_vault_api(payload: VaultPayload):
+async def create_vault_api(payload: VaultPayload, request: Request):
+    user = _require_user(request)
     try:
         vid = db.save_vault(
             name=payload.name,
@@ -933,6 +1267,7 @@ async def create_vault_api(payload: VaultPayload):
             proxy_mode=payload.proxy_mode,
             proxy_countries=payload.proxy_countries,
             notes=payload.notes,
+            user_id=user["id"] if user["id"] > 0 else None,
         )
         fleet.push_event("success", f"Vault baru '{payload.name}' dibuat ({payload.proxy_mode} proxy).")
         return {"id": vid}
@@ -941,9 +1276,9 @@ async def create_vault_api(payload: VaultPayload):
 
 
 @app.put("/api/vaults/{vault_id}")
-async def update_vault_api(vault_id: int, payload: VaultPayload):
-    if not db.get_vault(vault_id):
-        raise HTTPException(status_code=404, detail="Vault tidak ditemukan")
+async def update_vault_api(vault_id: int, payload: VaultPayload, request: Request):
+    user = _require_user(request)
+    _check_vault_access(user, db.get_vault(vault_id))
     try:
         db.save_vault(
             name=payload.name,
@@ -961,8 +1296,11 @@ async def update_vault_api(vault_id: int, payload: VaultPayload):
 
 
 @app.delete("/api/vaults/{vault_id}")
-async def delete_vault_api(vault_id: int, delete_accounts: bool = False):
-    vaults = db.list_vaults()
+async def delete_vault_api(vault_id: int, request: Request, delete_accounts: bool = False):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    _check_vault_access(user, db.get_vault(vault_id))
+    vaults = db.list_vaults(user_id=uid)
     if len(vaults) <= 1:
         raise HTTPException(status_code=400, detail="Minimal harus tersisa 1 Vault.")
     if not db.delete_vault(vault_id, delete_accounts_inside=delete_accounts):
@@ -972,7 +1310,9 @@ async def delete_vault_api(vault_id: int, delete_accounts: bool = False):
 
 
 @app.delete("/api/accounts/{account_id}")
-async def remove_account(account_id: int):
+async def remove_account(account_id: int, request: Request):
+    user = _require_user(request)
+    _check_account_access(user, db.get_account_with_secret(account_id))
     await fleet.stop_account(account_id, silent=True)
     ok = db.delete_account(account_id)
     if not ok:
@@ -981,7 +1321,9 @@ async def remove_account(account_id: int):
 
 
 @app.post("/api/accounts/{account_id}/stop")
-async def stop_single_account(account_id: int):
+async def stop_single_account(account_id: int, request: Request):
+    user = _require_user(request)
+    _check_account_access(user, db.get_account_with_secret(account_id))
     if account_id in fleet._remote_account_ids or fleet.has_online_remote_node():
         fleet.enqueue_remote_stop(account_id)
     await fleet.stop_account(account_id)
@@ -989,10 +1331,14 @@ async def stop_single_account(account_id: int):
 
 
 @app.post("/api/accounts/{account_id}/restart")
-async def restart_single_account(account_id: int):
-    acc = db.get_account_with_secret(account_id)
-    if not acc:
-        raise HTTPException(status_code=404, detail="Akun tidak ditemukan")
+async def restart_single_account(account_id: int, request: Request):
+    user = _require_user(request)
+    acc = _check_account_access(user, db.get_account_with_secret(account_id))
+    if not user.get("is_owner"):
+        if user.get("is_expired"):
+            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah habis. Redeem License Key untuk lanjut.")
+        if int(user.get("max_tabs") or 0) <= 0:
+            raise HTTPException(status_code=403, detail="Kuota tab kamu 0. Redeem License Key dari Owner terlebih dahulu.")
     profile_id = acc.get("profile_id")
     if not profile_id:
         profiles = db.list_profiles()
@@ -1010,17 +1356,16 @@ async def restart_single_account(account_id: int):
         await fleet.launch_naath_engine_fleet([account_id], profile_id)
         return {"ok": True, "target": "naath-engine"}
     if not dry_run and detect_rove_binary() is None:
-        raise HTTPException(status_code=400, detail="Binary 'rove' / 'naath-engine' lokal belum tersedia & belum ada Colab Node online.")
+        raise HTTPException(status_code=400, detail="Binary worker lokal belum tersedia & belum ada VPS Worker online.")
     await fleet.start_single(account_id, profile_id, dry_run=dry_run)
     fleet.push_event("info", f"Restart tab {acc['label']}.", account_id)
     return {"ok": True, "target": "local"}
 
 
 @app.get("/api/accounts/{account_id}/logs")
-async def get_account_logs(account_id: int):
-    acc = db.get_account_with_secret(account_id)
-    if not acc:
-        raise HTTPException(status_code=404, detail="Akun tidak ditemukan")
+async def get_account_logs(account_id: int, request: Request):
+    user = _require_user(request)
+    acc = _check_account_access(user, db.get_account_with_secret(account_id))
     return {
         "account_id": account_id,
         "label": acc["label"],
@@ -1031,7 +1376,8 @@ async def get_account_logs(account_id: int):
 
 
 @app.post("/api/scripts")
-async def create_script(payload: ScriptPayload):
+async def create_script(payload: ScriptPayload, request: Request):
+    _require_owner(request)
     try:
         sid = db.save_script(payload.name.strip(), payload.description.strip(), payload.code)
         fleet.push_event("info", f"Skrip '{payload.name}' disimpan.")
@@ -1041,7 +1387,8 @@ async def create_script(payload: ScriptPayload):
 
 
 @app.put("/api/scripts/{script_id}")
-async def update_script(script_id: int, payload: ScriptPayload):
+async def update_script(script_id: int, payload: ScriptPayload, request: Request):
+    _require_owner(request)
     if not db.get_script(script_id):
         raise HTTPException(status_code=404, detail="Skrip tidak ditemukan")
     db.save_script(payload.name.strip(), payload.description.strip(), payload.code, script_id=script_id)
@@ -1050,14 +1397,16 @@ async def update_script(script_id: int, payload: ScriptPayload):
 
 
 @app.delete("/api/scripts/{script_id}")
-async def remove_script(script_id: int):
+async def remove_script(script_id: int, request: Request):
+    _require_owner(request)
     if not db.delete_script(script_id):
         raise HTTPException(status_code=404, detail="Skrip tidak ditemukan")
     return {"ok": True}
 
 
 @app.post("/api/profiles")
-async def create_profile(payload: ProfilePayload):
+async def create_profile(payload: ProfilePayload, request: Request):
+    _require_owner(request)
     try:
         pid = db.save_profile(payload.model_dump())
         fleet.push_event("info", f"Profile '{payload.name}' dibuat.")
@@ -1067,7 +1416,8 @@ async def create_profile(payload: ProfilePayload):
 
 
 @app.put("/api/profiles/{profile_id}")
-async def update_profile(profile_id: int, payload: ProfilePayload):
+async def update_profile(profile_id: int, payload: ProfilePayload, request: Request):
+    _require_owner(request)
     if not db.get_profile(profile_id):
         raise HTTPException(status_code=404, detail="Profile tidak ditemukan")
     db.save_profile(payload.model_dump(), profile_id=profile_id)
@@ -1076,7 +1426,8 @@ async def update_profile(profile_id: int, payload: ProfilePayload):
 
 
 @app.delete("/api/profiles/{profile_id}")
-async def remove_profile(profile_id: int):
+async def remove_profile(profile_id: int, request: Request):
+    _require_owner(request)
     if not db.delete_profile(profile_id):
         raise HTTPException(status_code=404, detail="Profile tidak ditemukan")
     return {"ok": True}
@@ -1097,6 +1448,7 @@ def normalize_proxy_line(raw: str) -> tuple[str, str, str] | None:
 
 @app.post("/api/proxies/bulk")
 async def bulk_import_proxies(payload: ProxyBulkImport, request: Request):
+    user = _require_user(request)
     pool_type = "smart" if payload.pool_type == "smart" else "custom"
     if pool_type == "smart":
         _require_owner(request)
@@ -1113,6 +1465,7 @@ async def bulk_import_proxies(payload: ProxyBulkImport, request: Request):
             pool_type=pool_type,
             protocol=proto,
             country=payload.country.strip().upper(),
+            user_id=user["id"] if (pool_type == "custom" and user["id"] > 0) else None,
         )
         added += 1
     if added == 0:
@@ -1126,25 +1479,41 @@ async def bulk_import_proxies(payload: ProxyBulkImport, request: Request):
 
 
 @app.post("/api/proxies/test")
-async def test_proxies_api(payload: ProxyTestRequest | None = None):
+async def test_proxies_api(request: Request, payload: ProxyTestRequest | None = None):
+    user = _require_user(request)
     pids = payload.proxy_ids if payload else None
     ptype = payload.pool_type if payload else None
+    if ptype == "smart" and not user.get("is_owner"):
+        _require_owner(request)
+    if not user.get("is_owner"):
+        # Scope test to this user's own custom proxies
+        own_ids = {p["id"] for p in db.list_proxies(include_secret=False, pool_type="custom", user_id=user["id"])}
+        pids = [i for i in pids if i in own_ids] if pids else list(own_ids)
+        ptype = "custom"
     return await fleet.test_proxies(proxy_ids=pids, pool_type=ptype)
 
 
 @app.post("/api/proxies/spread")
-async def spread_proxies_api(payload: ProxySpreadRequest | None = None):
+async def spread_proxies_api(request: Request, payload: ProxySpreadRequest | None = None):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
     vid = payload.vault_id if payload else None
-    return fleet.spread_accounts_evenly(vault_id=vid)
+    if vid is not None:
+        _check_vault_access(user, db.get_vault(vid))
+    return fleet.spread_accounts_evenly(vault_id=vid, user_id=uid)
 
 
 @app.post("/api/proxies/{proxy_id}/rotate")
 async def rotate_proxy_api(proxy_id: int, request: Request):
+    user = _require_user(request)
     p = db.get_proxy(proxy_id)
     if not p:
         raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
-    if p.get("external_id"):
+    if p.get("pool_type") == "smart" or p.get("external_id"):
         _require_owner(request)
+    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
+    if p.get("external_id"):
         cfg = db.get_provider_config("urnetwork")
         if not cfg or not cfg.get("encrypted_secret"):
             raise HTTPException(status_code=400, detail="URnetwork API Key belum terhubung.")
@@ -1162,31 +1531,39 @@ async def rotate_proxy_api(proxy_id: int, request: Request):
 
 @app.patch("/api/proxies/{proxy_id}")
 async def patch_proxy(proxy_id: int, payload: ProxyToggle, request: Request):
+    user = _require_user(request)
     p = db.get_proxy(proxy_id)
     if not p:
         raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
     if p.get("pool_type") == "smart":
         _require_owner(request)
+    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
     db.toggle_proxy(proxy_id, payload.enabled)
     return {"ok": True}
 
 
 @app.delete("/api/proxies/{proxy_id}")
 async def remove_proxy(proxy_id: int, request: Request):
+    user = _require_user(request)
     p = db.get_proxy(proxy_id)
     if not p:
         raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
     if p.get("pool_type") == "smart":
         _require_owner(request)
+    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
     db.delete_proxy(proxy_id)
     return {"ok": True}
 
 
 @app.delete("/api/proxies")
 async def remove_all_proxies(request: Request, pool_type: str | None = None):
+    user = _require_user(request)
     if pool_type != "custom":
         _require_owner(request)
-    removed = db.clear_proxies(pool_type=pool_type)
+    uid = user["id"] if (pool_type == "custom" and user["id"] > 0) else None
+    removed = db.clear_proxies(pool_type=pool_type, user_id=uid)
     fleet.push_event("info", f"Menghapus {removed} proxy dari pool.")
     return {"removed": removed}
 
@@ -1438,23 +1815,31 @@ async def delete_premium_gateway_api(request: Request):
 
 
 @app.get("/api/game-settings")
-async def get_game_settings_api():
-    return db.get_game_settings()
+async def get_game_settings_api(request: Request):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    return db.get_game_settings(user_id=uid)
 
 
 @app.put("/api/game-settings")
-async def update_game_settings_api(payload: dict[str, Any]):
-    saved = db.save_game_settings(payload)
+async def update_game_settings_api(payload: dict[str, Any], request: Request):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    saved = db.save_game_settings(payload, user_id=uid)
     fleet.push_event("success", "Game Settings disimpan (otomatis masuk ke NAATH_SETTINGS saat Start/Restart).")
     return saved
 
 
 @app.post("/api/fleet/start")
-async def start_fleet(payload: FleetStartRequest):
-    accounts = db.list_accounts()
+async def start_fleet(payload: FleetStartRequest, request: Request):
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    accounts = db.list_accounts(user_id=uid)
+    own_id_set = {a["id"] for a in accounts}
     if payload.account_ids:
-        target_ids = payload.account_ids
+        target_ids = [aid for aid in payload.account_ids if aid in own_id_set]
     elif payload.vault_id is not None:
+        _check_vault_access(user, db.get_vault(payload.vault_id))
         target_ids = [
             a["id"]
             for a in accounts
@@ -1469,6 +1854,23 @@ async def start_fleet(payload: FleetStartRequest):
         ]
     if not target_ids:
         raise HTTPException(status_code=400, detail="Tidak ada akun aktif (non-spare) untuk dijalankan.")
+
+    # Enforce per-user Tab Quota & Subscription Expiry for Members
+    if not user.get("is_owner") and not payload.dry_run:
+        if user.get("is_expired"):
+            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah berakhir. Redeem License Key untuk memperpanjang.")
+        max_tabs = int(user.get("max_tabs") or 0)
+        if max_tabs <= 0:
+            raise HTTPException(status_code=403, detail="Kuota tab kamu 0. Klik 'Redeem Key' di sidebar atau hubungi Owner.")
+        currently_active = sum(
+            1 for a in accounts if a["status"] in ("running", "joining", "waiting") and a["id"] not in target_ids
+        )
+        allowed_new = max(0, max_tabs - currently_active)
+        if allowed_new <= 0:
+            raise HTTPException(status_code=403, detail=f"Kuota tab maksimal ({max_tabs} tabs) sudah terpakai semua.")
+        if len(target_ids) > allowed_new:
+            target_ids = target_ids[:allowed_new]
+
     try:
         if not payload.dry_run and payload.target == "naath-engine":
             return await fleet.launch_naath_engine_fleet(target_ids, payload.profile_id)
@@ -1489,10 +1891,22 @@ async def start_fleet(payload: FleetStartRequest):
 
 
 @app.post("/api/fleet/stop")
-async def stop_fleet():
-    if fleet.has_online_remote_node() or fleet._remote_account_ids:
-        fleet.enqueue_remote_stop(None)
-    stopped = await fleet.stop_all()
+async def stop_fleet(request: Request):
+    user = _require_user(request)
+    if user.get("is_owner"):
+        if fleet.has_online_remote_node() or fleet._remote_account_ids:
+            fleet.enqueue_remote_stop(None)
+        stopped = await fleet.stop_all()
+        return {"stopped": stopped}
+    # Non-owner: stop ONLY this user's accounts
+    own_accounts = db.list_accounts(user_id=user["id"])
+    stopped = 0
+    for a in own_accounts:
+        aid = a["id"]
+        if aid in fleet._remote_account_ids:
+            fleet.enqueue_remote_stop(aid)
+        await fleet.stop_account(aid, silent=True)
+        stopped += 1
     return {"stopped": stopped}
 
 
@@ -1741,10 +2155,19 @@ async def download_rove_binary():
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    tok = ws.cookies.get(SESSION_COOKIE_NAME, "")
+    user = parse_session_token(tok)
+    if not user or user.get("is_banned"):
+        await ws.close(code=4401)
+        return
     await ws.accept()
     try:
         while True:
-            await ws.send_json(build_state_snapshot())
+            fresh_user = db.get_user_by_id(user["id"])
+            if not fresh_user or fresh_user.get("is_banned"):
+                await ws.close(code=4403)
+                return
+            await ws.send_json(build_state_snapshot(fresh_user))
             await asyncio.sleep(1.0)
     except (WebSocketDisconnect, Exception):
         pass

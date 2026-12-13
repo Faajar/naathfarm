@@ -225,6 +225,36 @@ def init_db() -> None:
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 updated_at REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'member',
+                max_tabs INTEGER NOT NULL DEFAULT 0,
+                expires_at REAL,
+                is_banned INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS license_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                tabs INTEGER NOT NULL DEFAULT 50,
+                duration_days INTEGER NOT NULL DEFAULT 7,
+                note TEXT NOT NULL DEFAULT '',
+                redeemed_by INTEGER,
+                redeemed_at REAL,
+                created_at REAL NOT NULL,
+                FOREIGN KEY (redeemed_by) REFERENCES users(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS user_game_settings (
+                user_id INTEGER PRIMARY KEY,
+                settings_json TEXT NOT NULL,
+                updated_at REAL NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
 
@@ -240,6 +270,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE accounts ADD COLUMN assigned_proxy_id INTEGER")
         if "proxy_session_salt" not in acc_cols:
             conn.execute("ALTER TABLE accounts ADD COLUMN proxy_session_salt TEXT NOT NULL DEFAULT 's1'")
+        if "user_id" not in acc_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN user_id INTEGER")
 
         game_cols = {r["name"] for r in conn.execute("PRAGMA table_info(games)").fetchall()}
         if "enabled" not in game_cols:
@@ -250,9 +282,42 @@ def init_db() -> None:
             conn.execute("ALTER TABLE vaults ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'smart'")
         if "proxy_countries_json" not in vault_cols:
             conn.execute("ALTER TABLE vaults ADD COLUMN proxy_countries_json TEXT NOT NULL DEFAULT '[]'")
+        if "user_id" not in vault_cols:
+            # Rebuild vaults so UNIQUE is (user_id, name) instead of global name UNIQUE
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(
+                """
+                CREATE TABLE vaults_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER,
+                    name TEXT NOT NULL,
+                    game_id INTEGER,
+                    color TEXT NOT NULL DEFAULT '#10b981',
+                    proxy_group TEXT NOT NULL DEFAULT 'Default',
+                    proxy_mode TEXT NOT NULL DEFAULT 'smart',
+                    proxy_countries_json TEXT NOT NULL DEFAULT '[]',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    UNIQUE(user_id, name),
+                    FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE SET NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO vaults_new (id, user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
+                SELECT id, NULL, name, game_id, color, proxy_group,
+                       COALESCE(proxy_mode, 'smart'), COALESCE(proxy_countries_json, '[]'), notes, created_at
+                FROM vaults
+                """
+            )
+            conn.execute("DROP TABLE vaults")
+            conn.execute("ALTER TABLE vaults_new RENAME TO vaults")
+            conn.execute("PRAGMA foreign_keys = ON")
 
         proxy_cols = {r["name"] for r in conn.execute("PRAGMA table_info(proxies)").fetchall()}
         for col_name, col_def in (
+            ("user_id", "INTEGER"),
             ("pool_type", "TEXT NOT NULL DEFAULT 'custom'"),
             ("protocol", "TEXT NOT NULL DEFAULT 'http'"),
             ("country", "TEXT NOT NULL DEFAULT ''"),
@@ -369,12 +434,14 @@ def init_db() -> None:
             )
 
 
-def list_accounts() -> list[dict[str, Any]]:
+def list_accounts(user_id: int | None = None) -> list[dict[str, Any]]:
     with get_conn() as conn:
+        where = "WHERE a.user_id = ?" if user_id is not None else ""
+        params = (user_id,) if user_id is not None else ()
         rows = conn.execute(
-            """
+            f"""
             SELECT
-                a.id, a.label, a.group_name, a.vault_id, a.assigned_proxy_id, a.cookie_fp, a.is_spare, a.is_demo,
+                a.id, a.user_id, a.label, a.group_name, a.vault_id, a.assigned_proxy_id, a.cookie_fp, a.is_spare, a.is_demo,
                 a.status, a.last_error, a.profile_id, a.created_at, a.updated_at,
                 COALESCE(v.name, a.group_name) AS vault_name,
                 COALESCE(v.proxy_mode, 'smart') AS vault_proxy_mode,
@@ -390,7 +457,7 @@ def list_accounts() -> list[dict[str, Any]]:
                 COALESCE(t.primary_metric, '-') AS primary_metric,
                 COALESCE(t.secondary_metric, '-') AS secondary_metric,
                 COALESCE(t.activity, 'Idle') AS activity,
-                COALESCE(t.extra_json, '{}') AS extra_json,
+                COALESCE(t.extra_json, '{{}}') AS extra_json,
                 COALESCE(t.ram_mb, 0.0) AS ram_mb,
                 COALESCE(t.cpu_pct, 0.0) AS cpu_pct,
                 COALESCE(t.uptime_sec, 0) AS uptime_sec,
@@ -400,8 +467,10 @@ def list_accounts() -> list[dict[str, Any]]:
             LEFT JOIN games g ON g.id = v.game_id
             LEFT JOIN proxies p ON p.id = a.assigned_proxy_id
             LEFT JOIN telemetry t ON t.account_id = a.id
+            {where}
             ORDER BY a.id ASC
-            """
+            """,
+            params,
         ).fetchall()
         result = []
         for r in rows:
@@ -430,19 +499,26 @@ def add_account(
     is_spare: bool = False,
     is_demo: bool = False,
     vault_id: int | None = None,
+    user_id: int | None = None,
 ) -> int:
     now = time.time()
     with get_conn() as conn:
         vid = vault_id
         vname = group_name
+        uid = user_id
         if vid is not None:
-            vrow = conn.execute("SELECT id, name FROM vaults WHERE id = ?", (vid,)).fetchone()
-            if vrow:
+            vrow = conn.execute("SELECT id, name, user_id FROM vaults WHERE id = ?", (vid,)).fetchone()
+            if vrow and (uid is None or vrow["user_id"] in (None, uid)):
                 vname = vrow["name"]
+                if uid is None:
+                    uid = vrow["user_id"]
             else:
                 vid = None
         if vid is None:
-            vrow = conn.execute("SELECT id, name FROM vaults ORDER BY id ASC LIMIT 1").fetchone()
+            if uid is not None:
+                vrow = conn.execute("SELECT id, name FROM vaults WHERE user_id = ? ORDER BY id ASC LIMIT 1", (uid,)).fetchone()
+            else:
+                vrow = conn.execute("SELECT id, name FROM vaults ORDER BY id ASC LIMIT 1").fetchone()
             if vrow:
                 vid = int(vrow["id"])
                 if not vname or vname == "Default":
@@ -450,12 +526,12 @@ def add_account(
         cur = conn.execute(
             """
             INSERT INTO accounts (
-                label, group_name, vault_id, encrypted_cookie, cookie_fp,
+                user_id, label, group_name, vault_id, encrypted_cookie, cookie_fp,
                 is_spare, is_demo, status, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
             """,
-            (label, vname, vid, encrypted_cookie, cookie_fp, int(is_spare), int(is_demo), now, now),
+            (uid, label, vname, vid, encrypted_cookie, cookie_fp, int(is_spare), int(is_demo), now, now),
         )
         acc_id = cur.lastrowid
         conn.execute(
@@ -742,9 +818,13 @@ def delete_profile(profile_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def get_game_settings() -> dict[str, Any]:
+def get_game_settings(user_id: int | None = None) -> dict[str, Any]:
     with get_conn() as conn:
-        row = conn.execute("SELECT settings_json FROM game_settings WHERE id = 1").fetchone()
+        row = None
+        if user_id is not None:
+            row = conn.execute("SELECT settings_json FROM user_game_settings WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            row = conn.execute("SELECT settings_json FROM game_settings WHERE id = 1").fetchone()
         if not row:
             return json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
         try:
@@ -758,41 +838,52 @@ def get_game_settings() -> dict[str, Any]:
         return merged
 
 
-def save_game_settings(settings: dict[str, Any]) -> dict[str, Any]:
+def save_game_settings(settings: dict[str, Any], user_id: int | None = None) -> dict[str, Any]:
     merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
     for section in ("features", "options", "tuning"):
         if isinstance(settings.get(section), dict):
             merged[section].update(settings[section])
+    now = time.time()
     with get_conn() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO game_settings (id, settings_json, updated_at) VALUES (1, ?, ?)",
-            (json.dumps(merged), time.time()),
-        )
+        if user_id is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO user_game_settings (user_id, settings_json, updated_at) VALUES (?, ?, ?)",
+                (user_id, json.dumps(merged), now),
+            )
+        else:
+            conn.execute(
+                "INSERT OR REPLACE INTO game_settings (id, settings_json, updated_at) VALUES (1, ?, ?)",
+                (json.dumps(merged), now),
+            )
     return merged
 
 
-def list_proxies(include_secret: bool = False, pool_type: str | None = None) -> list[dict[str, Any]]:
+def list_proxies(
+    include_secret: bool = False,
+    pool_type: str | None = None,
+    user_id: int | None = None,
+) -> list[dict[str, Any]]:
     with get_conn() as conn:
+        conds: list[str] = []
+        params: list[Any] = []
         if pool_type:
-            rows = conn.execute(
-                """
-                SELECT p.*,
-                       (SELECT COUNT(*) FROM accounts a WHERE a.assigned_proxy_id = p.id) AS assigned_accounts
-                FROM proxies p
-                WHERE p.pool_type = ?
-                ORDER BY p.id ASC
-                """,
-                (pool_type,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT p.*,
-                       (SELECT COUNT(*) FROM accounts a WHERE a.assigned_proxy_id = p.id) AS assigned_accounts
-                FROM proxies p
-                ORDER BY p.id ASC
-                """
-            ).fetchall()
+            conds.append("p.pool_type = ?")
+            params.append(pool_type)
+        if user_id is not None:
+            # Show shared smart pool + this user's custom proxies
+            conds.append("(p.pool_type = 'smart' OR p.user_id = ?)")
+            params.append(user_id)
+        where = ("WHERE " + " AND ".join(conds)) if conds else ""
+        rows = conn.execute(
+            f"""
+            SELECT p.*,
+                   (SELECT COUNT(*) FROM accounts a WHERE a.assigned_proxy_id = p.id) AS assigned_accounts
+            FROM proxies p
+            {where}
+            ORDER BY p.id ASC
+            """,
+            params,
+        ).fetchall()
         res = []
         for r in rows:
             d = dict(r)
@@ -823,6 +914,7 @@ def add_proxy(
     protocol: str = "http",
     country: str = "",
     external_id: str = "",
+    user_id: int | None = None,
 ) -> int:
     with get_conn() as conn:
         if external_id:
@@ -838,10 +930,10 @@ def add_proxy(
                 return int(existing["id"])
         cur = conn.execute(
             """
-            INSERT INTO proxies (display, encrypted_url, group_name, pool_type, protocol, country, external_id, enabled, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+            INSERT INTO proxies (user_id, display, encrypted_url, group_name, pool_type, protocol, country, external_id, enabled, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
-            (display, encrypted_url, group_name, pool_type, protocol, country.upper(), external_id, time.time()),
+            (user_id if pool_type != "smart" else None, display, encrypted_url, group_name, pool_type, protocol, country.upper(), external_id, time.time()),
         )
         return int(cur.lastrowid)
 
@@ -924,9 +1016,15 @@ def delete_proxy(proxy_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def clear_proxies(pool_type: str | None = None) -> int:
+def clear_proxies(pool_type: str | None = None, user_id: int | None = None) -> int:
     with get_conn() as conn:
-        if pool_type:
+        if pool_type == "custom" and user_id is not None:
+            conn.execute(
+                "UPDATE accounts SET assigned_proxy_id = NULL WHERE assigned_proxy_id IN (SELECT id FROM proxies WHERE pool_type = 'custom' AND user_id = ?)",
+                (user_id,),
+            )
+            cur = conn.execute("DELETE FROM proxies WHERE pool_type = 'custom' AND user_id = ?", (user_id,))
+        elif pool_type:
             conn.execute(
                 "UPDATE accounts SET assigned_proxy_id = NULL WHERE assigned_proxy_id IN (SELECT id FROM proxies WHERE pool_type = ?)",
                 (pool_type,),
@@ -1055,10 +1153,12 @@ def delete_game(game_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def list_vaults() -> list[dict[str, Any]]:
+def list_vaults(user_id: int | None = None) -> list[dict[str, Any]]:
     with get_conn() as conn:
+        where = "WHERE v.user_id = ?" if user_id is not None else ""
+        params = (user_id,) if user_id is not None else ()
         rows = conn.execute(
-            """
+            f"""
             SELECT v.*,
                    COALESCE(g.name, 'Universal') AS game_name,
                    COALESCE(g.slug, 'universal') AS game_slug,
@@ -1069,8 +1169,10 @@ def list_vaults() -> list[dict[str, Any]]:
                    (SELECT COUNT(*) FROM accounts a WHERE a.vault_id = v.id AND a.status = 'issue') AS issue_accounts
             FROM vaults v
             LEFT JOIN games g ON g.id = v.game_id
+            {where}
             ORDER BY v.id ASC
-            """
+            """,
+            params,
         ).fetchall()
         res = []
         for r in rows:
@@ -1107,6 +1209,7 @@ def save_vault(
     proxy_countries: list[str] | None = None,
     notes: str = "",
     vault_id: int | None = None,
+    user_id: int | None = None,
 ) -> int:
     now = time.time()
     mode = proxy_mode if proxy_mode in ("smart", "countries", "premium", "custom", "direct") else "smart"
@@ -1125,17 +1228,25 @@ def save_vault(
             return vault_id
         cur = conn.execute(
             """
-            INSERT INTO vaults (name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO vaults (user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (name.strip(), game_id, color, proxy_group.strip() or "Default", mode, countries_json, notes.strip(), now),
+            (user_id, name.strip(), game_id, color, proxy_group.strip() or "Default", mode, countries_json, notes.strip(), now),
         )
         return int(cur.lastrowid)
 
 
 def delete_vault(vault_id: int, delete_accounts_inside: bool = False) -> bool:
     with get_conn() as conn:
-        fallback = conn.execute("SELECT id, name FROM vaults WHERE id != ? ORDER BY id ASC LIMIT 1", (vault_id,)).fetchone()
+        cur_v = conn.execute("SELECT user_id FROM vaults WHERE id = ?", (vault_id,)).fetchone()
+        uid = cur_v["user_id"] if cur_v else None
+        if uid is not None:
+            fallback = conn.execute(
+                "SELECT id, name FROM vaults WHERE id != ? AND user_id = ? ORDER BY id ASC LIMIT 1",
+                (vault_id, uid),
+            ).fetchone()
+        else:
+            fallback = conn.execute("SELECT id, name FROM vaults WHERE id != ? ORDER BY id ASC LIMIT 1", (vault_id,)).fetchone()
         if delete_accounts_inside or not fallback:
             conn.execute("DELETE FROM accounts WHERE vault_id = ?", (vault_id,))
         else:
@@ -1157,3 +1268,220 @@ def move_account_to_vault(account_id: int, vault_id: int) -> bool:
             (int(v["id"]), v["name"], time.time(), account_id),
         )
         return cur.rowcount > 0
+
+
+# ---------- Multi-User Auth & License Keys CRUD ----------
+
+def count_users() -> int:
+    with get_conn() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+
+
+def _serialize_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if not row:
+        return None
+    d = dict(row)
+    d["is_banned"] = bool(d.get("is_banned", 0))
+    d["is_owner"] = d.get("role") == "owner"
+    exp = d.get("expires_at")
+    d["is_expired"] = bool(exp is not None and exp < time.time() and not d["is_owner"])
+    return d
+
+
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _serialize_user(row)
+
+
+def get_user_by_username(username: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username.strip(),)).fetchone()
+        return _serialize_user(row)
+
+
+def create_user(
+    username: str,
+    password_hash: str,
+    role: str = "member",
+    max_tabs: int = 0,
+    expires_at: float | None = None,
+) -> int:
+    now = time.time()
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, role, max_tabs, expires_at, is_banned, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (username.strip(), password_hash, role, int(max_tabs), expires_at, now),
+        )
+        uid = int(cur.lastrowid)
+        if role == "member":
+            # Provision a clean default vault for the new customer
+            apl = conn.execute("SELECT id FROM games WHERE enabled = 1 ORDER BY id ASC LIMIT 1").fetchone()
+            gid = int(apl["id"]) if apl else None
+            conn.execute(
+                """
+                INSERT INTO vaults (user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
+                VALUES (?, 'Main Vault', ?, '#10b981', 'Default', 'smart', '[]', 'Default farming vault', ?)
+                """,
+                (uid, gid, now),
+            )
+        return uid
+
+
+def claim_legacy_data_for_owner(owner_id: int) -> None:
+    """Attach pre-existing single-tenant vaults, accounts, and custom proxies to the newly created Owner."""
+    with get_conn() as conn:
+        conn.execute("UPDATE vaults SET user_id = ? WHERE user_id IS NULL", (owner_id,))
+        conn.execute("UPDATE accounts SET user_id = ? WHERE user_id IS NULL", (owner_id,))
+        conn.execute("UPDATE proxies SET user_id = ? WHERE pool_type != 'smart' AND user_id IS NULL", (owner_id,))
+        # Ensure owner has at least 1 vault
+        if conn.execute("SELECT COUNT(*) FROM vaults WHERE user_id = ?", (owner_id,)).fetchone()[0] == 0:
+            apl = conn.execute("SELECT id FROM games WHERE enabled = 1 ORDER BY id ASC LIMIT 1").fetchone()
+            gid = int(apl["id"]) if apl else None
+            conn.execute(
+                """
+                INSERT INTO vaults (user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
+                VALUES (?, 'Main Vault', ?, '#10b981', 'Default', 'smart', '[]', 'Owner primary vault', ?)
+                """,
+                (owner_id, gid, time.time()),
+            )
+
+
+def list_users_admin() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.role, u.max_tabs, u.expires_at, u.is_banned, u.created_at,
+                   (SELECT COUNT(*) FROM vaults v WHERE v.user_id = u.id) AS vault_count,
+                   (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id) AS total_accounts,
+                   (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id AND a.status IN ('running', 'joining', 'waiting')) AS active_tabs
+            FROM users u
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+        res = []
+        now = time.time()
+        for r in rows:
+            d = dict(r)
+            d["is_banned"] = bool(d.get("is_banned", 0))
+            d["is_owner"] = d.get("role") == "owner"
+            exp = d.get("expires_at")
+            d["is_expired"] = bool(exp is not None and exp < now and not d["is_owner"])
+            res.append(d)
+        return res
+
+
+def update_user_admin(
+    user_id: int,
+    max_tabs: int | None = None,
+    extend_days: int | None = None,
+    clear_expiry: bool = False,
+    is_banned: bool | None = None,
+) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return False
+        new_tabs = int(max_tabs) if max_tabs is not None else int(row["max_tabs"])
+        new_exp = row["expires_at"]
+        if clear_expiry:
+            new_exp = None
+        elif extend_days is not None and extend_days > 0:
+            base = max(time.time(), float(new_exp or 0.0))
+            new_exp = base + int(extend_days) * 86400.0
+        new_ban = int(bool(is_banned)) if is_banned is not None else int(row["is_banned"])
+        conn.execute(
+            "UPDATE users SET max_tabs = ?, expires_at = ?, is_banned = ? WHERE id = ?",
+            (new_tabs, new_exp, new_ban, user_id),
+        )
+        return True
+
+
+def create_license_keys(tabs: int, duration_days: int = 7, count: int = 1, note: str = "") -> list[dict[str, Any]]:
+    import secrets as _sec
+    now = time.time()
+    created: list[dict[str, Any]] = []
+    with get_conn() as conn:
+        for _ in range(max(1, min(50, count))):
+            rand = _sec.token_hex(3).upper()
+            code = f"NF-{int(duration_days)}D-{int(tabs)}T-{rand}"
+            cur = conn.execute(
+                """
+                INSERT INTO license_keys (code, tabs, duration_days, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (code, int(tabs), int(duration_days), note.strip(), now),
+            )
+            created.append(
+                {
+                    "id": int(cur.lastrowid),
+                    "code": code,
+                    "tabs": int(tabs),
+                    "duration_days": int(duration_days),
+                    "note": note.strip(),
+                }
+            )
+    return created
+
+
+def list_license_keys() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT k.*, u.username AS redeemed_by_username
+            FROM license_keys k
+            LEFT JOIN users u ON u.id = k.redeemed_by
+            ORDER BY k.id DESC
+            LIMIT 100
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_license_key(key_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM license_keys WHERE id = ? AND redeemed_by IS NULL", (key_id,))
+        return cur.rowcount > 0
+
+
+def redeem_license_key(user_id: int, raw_code: str) -> dict[str, Any]:
+    code = raw_code.strip().upper()
+    now = time.time()
+    with get_conn() as conn:
+        krow = conn.execute("SELECT * FROM license_keys WHERE code = ?", (code,)).fetchone()
+        if not krow:
+            raise ValueError("License Key tidak ditemukan.")
+        if krow["redeemed_by"] is not None:
+            raise ValueError("License Key sudah pernah digunakan.")
+        urow = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not urow:
+            raise ValueError("User tidak ditemukan.")
+
+        cur_exp = float(urow["expires_at"] or 0.0)
+        cur_tabs = int(urow["max_tabs"] or 0)
+        # If previous subscription expired, reset tabs to the new key's tabs; otherwise add tabs & extend expiry!
+        if cur_exp > now:
+            new_tabs = cur_tabs + int(krow["tabs"])
+            new_exp = cur_exp + int(krow["duration_days"]) * 86400.0
+        else:
+            new_tabs = int(krow["tabs"])
+            new_exp = now + int(krow["duration_days"]) * 86400.0
+
+        conn.execute(
+            "UPDATE license_keys SET redeemed_by = ?, redeemed_at = ? WHERE id = ?",
+            (user_id, now, int(krow["id"])),
+        )
+        conn.execute(
+            "UPDATE users SET max_tabs = ?, expires_at = ? WHERE id = ?",
+            (new_tabs, new_exp, user_id),
+        )
+        return {
+            "code": code,
+            "added_tabs": int(krow["tabs"]),
+            "duration_days": int(krow["duration_days"]),
+            "max_tabs": new_tabs,
+            "expires_at": new_exp,
+        }

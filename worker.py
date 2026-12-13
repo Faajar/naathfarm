@@ -230,10 +230,10 @@ class FleetManager:
             return self.proxy_bridge.local_url_for_account(account_id)
         return upstream
 
-    def spread_accounts_evenly(self, vault_id: int | None = None) -> dict[str, Any]:
-        accounts = [a for a in db.list_accounts() if vault_id is None or a.get("vault_id") == vault_id]
-        all_proxies = db.list_proxies(include_secret=False)
-        vault_cache = {v["id"]: v for v in db.list_vaults()}
+    def spread_accounts_evenly(self, vault_id: int | None = None, user_id: int | None = None) -> dict[str, Any]:
+        accounts = [a for a in db.list_accounts(user_id=user_id) if vault_id is None or a.get("vault_id") == vault_id]
+        all_proxies = db.list_proxies(include_secret=False, user_id=user_id)
+        vault_cache = {v["id"]: v for v in db.list_vaults(user_id=user_id)}
         load_map: dict[int, int] = {p["id"]: 0 for p in all_proxies}
         moved = 0
         for a in accounts:
@@ -711,14 +711,14 @@ class FleetManager:
             self.push_event("info", f"[Bench Rust] {text[-180:]}")
         return {"ok": proc.returncode == 0, "stats": stats, "output": text}
 
-    async def check_all_cookies(self, vault_id: int | None = None) -> dict[str, Any]:
-        """Validate stored non-demo Vault cookies (optionally scoped to one vault_id)."""
+    async def check_all_cookies(self, vault_id: int | None = None, user_id: int | None = None) -> dict[str, Any]:
+        """Validate stored non-demo Vault cookies (optionally scoped to one vault_id & user_id)."""
         import urllib.error
         import urllib.request
 
         accounts = [
             a
-            for a in db.list_accounts()
+            for a in db.list_accounts(user_id=user_id)
             if not a.get("is_demo") and (vault_id is None or a.get("vault_id") == vault_id)
         ]
         if not accounts:

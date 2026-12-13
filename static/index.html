@@ -7,9 +7,66 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214h" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214l" />
 </head>
 <body>
+  <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
+  <div id="authOverlay" class="nf-auth-overlay hidden">
+    <div class="nf-auth-card">
+      <div class="nf-auth-brand">
+        <div class="ws-sb-logo" style="width:40px;height:40px;font-size:15px;">NF</div>
+        <div>
+          <div style="font-size:20px;font-weight:800;letter-spacing:-0.02em;">NaathFarm</div>
+          <div class="muted-xs" id="authBrandSub">Automated Roblox Fleet Control</div>
+        </div>
+      </div>
+
+      <!-- Mode A: First-Time Owner Setup -->
+      <div id="authSetupBox" class="form-stack hidden">
+        <div class="nf-sticky-banner" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);">
+          <strong>Setup Pertama Kali:</strong> Buat akun <strong>Owner</strong> kamu (Username &amp; Password). Semua Vault, akun, dan proxy yang sudah ada akan otomatis tersambung ke akun Owner ini.
+        </div>
+        <div class="field">
+          <label>Username Owner</label>
+          <input type="text" id="setupUsername" placeholder="misal: naath" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label>Password (min. 6 karakter)</label>
+          <input type="password" id="setupPassword" placeholder="••••••••" autocomplete="new-password" />
+        </div>
+        <div class="field">
+          <label>Konfirmasi Password</label>
+          <input type="password" id="setupPassword2" placeholder="••••••••" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitOwnerSetup()" />
+        </div>
+        <div id="authSetupError" class="error-banner hidden"></div>
+        <button class="btn btn-cyan" style="width:100%;justify-content:center;padding:11px;" onclick="submitOwnerSetup()">Buat Akun Owner &amp; Masuk</button>
+      </div>
+
+      <!-- Mode B: Normal Sign In / Create Account -->
+      <div id="authNormalBox" class="form-stack hidden">
+        <div class="ws-seg-toggle" style="width:100%;display:grid;grid-template-columns:1fr 1fr;">
+          <button class="ws-seg-btn active" id="btnAuthTabLogin" onclick="switchAuthTab('login')" style="justify-content:center;">Sign In</button>
+          <button class="ws-seg-btn" id="btnAuthTabRegister" onclick="switchAuthTab('register')" style="justify-content:center;">Create Account</button>
+        </div>
+
+        <div class="field">
+          <label>Username</label>
+          <input type="text" id="authUsername" placeholder="Username kamu" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label>Password</label>
+          <input type="password" id="authPassword" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+        </div>
+        <div class="field hidden" id="authKeyFieldWrap">
+          <label>License Key Sewa Mingguan (Opsional — bisa redeem nanti)</label>
+          <input type="text" id="authLicenseKey" class="mono" placeholder="NF-7D-100T-XXXXXX" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+        </div>
+        <div id="authErrorBanner" class="error-banner hidden"></div>
+        <button class="btn btn-cyan" id="btnAuthSubmit" style="width:100%;justify-content:center;padding:11px;" onclick="submitAuthForm()">Sign In</button>
+      </div>
+    </div>
+  </div>
+
   <div class="app-shell">
     <!-- ==================== W SERVICE-STYLE LEFT SIDEBAR ==================== -->
     <aside class="ws-sidebar">
@@ -83,6 +140,12 @@
           <span class="nf-owner-tag">OWNER</span>
         </button>
 
+        <button class="nav-tab ws-sb-item nf-owner-nav hidden" id="navAdminUsers" data-view="admin-users">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Users &amp; Keys</span>
+          <span class="nf-owner-tag">OWNER</span>
+        </button>
+
         <button class="ws-sb-item nf-owner-nav hidden" id="navConnectNode" onclick="openColabBridge()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
           <span>VPS Cluster</span>
@@ -102,16 +165,16 @@
           <div class="ws-sb-meter-sub mono" id="sbResMeta">0 MB RAM · CPU 0%</div>
         </div>
 
-        <button class="ws-sb-cta" onclick="switchMainView('overview')">
+        <button class="ws-sb-cta" id="sbPrimaryCta" onclick="handleSidebarPrimaryCta()">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-          Manage Fleet
+          <span id="sbPrimaryCtaLabel">Manage Fleet</span>
         </button>
 
-        <button class="ws-sb-profile" id="ownerProfileCard" onclick="openOwnerAuthModal()" title="Owner Access / Switch View">
-          <div class="ws-sb-user-ava" id="ownerProfileAva">U</div>
+        <button class="ws-sb-profile" id="ownerProfileCard" onclick="openOwnerAuthModal()" title="Account &amp; Logout">
+          <div class="ws-sb-user-ava" id="ownerProfileAva">N</div>
           <div class="ws-sb-user-info">
-            <div class="ws-sb-user-name" id="ownerProfileName">Member</div>
-            <div class="ws-sb-user-role" id="ownerProfileRole">User View · Locked</div>
+            <div class="ws-sb-user-name" id="ownerProfileName">Loading...</div>
+            <div class="ws-sb-user-role" id="ownerProfileRole">-</div>
           </div>
           <span class="pulse-dot" id="wsDot" title="Live connection"></span>
         </button>
@@ -1191,7 +1254,6 @@
           <p class="ws-ts-sub">Hanya Owner yang bisa menambah, mengedit, menyembunyikan, atau menghapus game. User lain hanya bisa memilih game yang kamu aktifkan di sini.</p>
         </div>
         <div class="btn-group">
-          <button class="btn btn-ghost btn-sm" onclick="ownerLogout()">Lock (Preview User View)</button>
           <button class="btn btn-cyan btn-sm" onclick="openGameModal()">+ Add Game</button>
         </div>
       </div>
@@ -1217,6 +1279,104 @@
               </tr>
             </thead>
             <tbody id="adminGamesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: OWNER USERS & LICENSE KEYS ==================== -->
+    <section id="view-admin-users" class="view">
+      <div class="ws-ts-header" style="margin-bottom:16px;">
+        <div>
+          <h1 class="ws-ts-title">Users &amp; License Keys <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER ONLY</span></h1>
+          <p class="ws-ts-sub">Kelola kuota tab &amp; masa sewa mingguan customer, serta generate License Key (<code>NF-7D-100T-XXXX</code>) siap kirim ke buyer.</p>
+        </div>
+      </div>
+
+      <div class="two-col" style="margin-bottom:18px;">
+        <!-- License Key Generator -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Generate License Key Sewa</h2>
+              <p class="card-subtitle">Kirim kode ke customer — begitu mereka Redeem, kuota tab &amp; masa aktif otomatis bertambah.</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Jumlah Tab</label>
+                <input type="number" id="genKeyTabs" min="1" max="50000" value="100" />
+              </div>
+              <div class="field">
+                <label>Durasi (Hari · 7 = 1 Minggu)</label>
+                <input type="number" id="genKeyDays" min="1" max="365" value="7" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>Jumlah Key (1–20)</label>
+                <input type="number" id="genKeyCount" min="1" max="20" value="1" />
+              </div>
+              <div class="field">
+                <label>Catatan (Opsional)</label>
+                <input type="text" id="genKeyNote" placeholder="misal: Buyer Discord @abc" />
+              </div>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-cyan btn-sm" onclick="generateLicenseKeys()">+ Generate License Key</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- License Keys List -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Daftar License Keys</h2>
+              <p class="card-subtitle">Klik Copy untuk langsung kirim ke buyer.</p>
+            </div>
+            <span class="mono muted-xs" id="adminKeysCount">0 keys</span>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Paket</th>
+                  <th>Status</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="adminKeysBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Registered Users Table -->
+      <div class="card table-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Daftar Customer &amp; Kuota Tab</h2>
+            <p class="card-subtitle">Setiap customer punya Vault, Accounts, My Proxies, dan TrackStats terisolasi 100%.</p>
+          </div>
+          <span class="mono muted-xs" id="adminUsersCount">0 users</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Tabs (Active / Max)</th>
+                <th>Vaults / Akun</th>
+                <th>Masa Aktif</th>
+                <th>Status</th>
+                <th class="text-right">Aksi Owner</th>
+              </tr>
+            </thead>
+            <tbody id="adminUsersBody"></tbody>
           </table>
         </div>
       </div>
@@ -1363,33 +1523,28 @@
     </div>
   </div>
 
-  <!-- Owner Access Modal -->
+  <!-- Account / Redeem Key / Logout Modal -->
   <div id="ownerAuthModal" class="modal-backdrop hidden" onclick="if(event.target.id==='ownerAuthModal') closeOwnerAuthModal()">
     <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3 id="ownerAuthTitle">Owner Access</h3>
-          <div class="muted-xs" id="ownerAuthSub">Masukkan Owner Key untuk mengelola katalog game NaathFarm.</div>
+          <h3 id="ownerAuthTitle">Akun Saya</h3>
+          <div class="muted-xs" id="ownerAuthSub">Informasi paket tab, redeem License Key, atau logout.</div>
         </div>
         <button class="btn-icon" onclick="closeOwnerAuthModal()">✕</button>
       </div>
-      <div class="form-stack" style="padding:18px 20px;" id="ownerAuthLockedBody">
-        <div class="field">
-          <label>Owner Key (tersimpan aman di <code>data/.owner.key</code>)</label>
-          <input type="password" id="ownerKeyInput" class="mono" placeholder="nf_owner_..." onkeydown="if(event.key==='Enter') submitOwnerLogin()" />
+      <div class="form-stack" style="padding:18px 20px;">
+        <div class="nf-sticky-banner" id="acctModalSummary" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.06);"></div>
+        <div class="field" id="redeemKeyWrap">
+          <label>Redeem License Key Sewa (tambah kuota tab &amp; perpanjang masa aktif)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="redeemKeyInput" class="mono" placeholder="NF-7D-100T-XXXXXX" style="flex:1;" onkeydown="if(event.key==='Enter') submitRedeemKey()" />
+            <button class="btn btn-cyan btn-sm" onclick="submitRedeemKey()">Redeem</button>
+          </div>
         </div>
-        <div class="form-actions" style="justify-content:flex-end;">
-          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Batal</button>
-          <button class="btn btn-cyan btn-sm" onclick="submitOwnerLogin()">Unlock Owner Mode</button>
-        </div>
-      </div>
-      <div class="form-stack hidden" style="padding:18px 20px;" id="ownerAuthUnlockedBody">
-        <div class="muted-xs" style="line-height:1.6;">
-          Kamu sedang login sebagai <strong>Owner</strong>. Menu <strong>Game Catalog</strong> aktif di sidebar dan hanya kamu yang bisa menambah/mengedit/menghapus game.
-        </div>
-        <div class="form-actions" style="justify-content:flex-end;">
-          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal(); switchMainView('admin-games');">Buka Game Catalog</button>
-          <button class="btn btn-danger-ghost btn-sm" onclick="ownerLogout()">Lock (User View)</button>
+        <div class="form-actions" style="justify-content:space-between;margin-top:6px;">
+          <button class="btn btn-danger-ghost btn-sm" onclick="logoutCurrentUser()">Sign Out</button>
+          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Tutup</button>
         </div>
       </div>
     </div>
@@ -1457,6 +1612,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214k"></script>
+  <script src="/static/app.js?v=20261214l"></script>
 </body>
 </html>

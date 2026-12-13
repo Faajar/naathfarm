@@ -17,7 +17,11 @@ let resultsSubTab = "trackstats"; // "performance" | "trackstats"
 let selectedVaultId = null; // null = All Vaults
 let selectedGameId = null; // null = first game (Anime Pixel Legends)
 let isOwner = false;
+let currentUser = null;
+let authTab = "login"; // "login" | "register"
 let adminGames = [];
+let adminUsers = [];
+let adminKeys = [];
 let proxySubTab = "smart"; // "smart" | "custom"
 let vaultSelectedCountries = new Set();
 
@@ -30,6 +34,7 @@ const VIEW_BREADCRUMBS = {
   scripts: ["Automation", "Scripts"],
   profiles: ["Automation", "Launch Profiles"],
   "admin-games": ["Owner", "Game Catalog"],
+  "admin-users": ["Owner", "Users & Keys"],
 };
 
 function switchMainView(viewName) {
@@ -209,20 +214,146 @@ async function moveAccountVault(accountId, newVaultId) {
   }
 }
 
-async function checkOwnerSession() {
+function fmtExpiry(ts) {
+  if (!ts) return "No expiry";
+  const diff = ts - Date.now() / 1000;
+  if (diff <= 0) return "Expired";
+  const days = Math.floor(diff / 86400);
+  const hrs = Math.floor((diff % 86400) / 3600);
+  if (days > 0) return `${days}d ${hrs}h left`;
+  return `${Math.max(1, hrs)}h left`;
+}
+
+function showAuthOverlay(needsSetup) {
+  document.getElementById("authOverlay")?.classList.remove("hidden");
+  document.getElementById("authSetupBox")?.classList.toggle("hidden", !needsSetup);
+  document.getElementById("authNormalBox")?.classList.toggle("hidden", needsSetup);
+  const sub = document.getElementById("authBrandSub");
+  if (sub) sub.textContent = needsSetup ? "Initial Owner Account Setup" : "Sign in to your NaathFarm workspace";
+}
+
+function hideAuthOverlay() {
+  document.getElementById("authOverlay")?.classList.add("hidden");
+}
+
+function switchAuthTab(tab) {
+  authTab = tab;
+  document.getElementById("btnAuthTabLogin")?.classList.toggle("active", tab === "login");
+  document.getElementById("btnAuthTabRegister")?.classList.toggle("active", tab === "register");
+  document.getElementById("authKeyFieldWrap")?.classList.toggle("hidden", tab !== "register");
+  const btn = document.getElementById("btnAuthSubmit");
+  if (btn) btn.textContent = tab === "register" ? "Create Account" : "Sign In";
+  document.getElementById("authErrorBanner")?.classList.add("hidden");
+}
+
+async function submitOwnerSetup() {
+  const username = (document.getElementById("setupUsername")?.value || "").trim();
+  const password = document.getElementById("setupPassword")?.value || "";
+  const password2 = document.getElementById("setupPassword2")?.value || "";
+  const errEl = document.getElementById("authSetupError");
+  const showErr = (m) => {
+    if (errEl) {
+      errEl.textContent = m;
+      errEl.classList.remove("hidden");
+    }
+  };
+  if (username.length < 3) return showErr("Username minimal 3 karakter.");
+  if (password.length < 6) return showErr("Password minimal 6 karakter.");
+  if (password !== password2) return showErr("Konfirmasi password tidak cocok.");
+  errEl?.classList.add("hidden");
+  try {
+    const res = await api("/api/auth/setup-owner", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    currentUser = res.user;
+    isOwner = true;
+    hideAuthOverlay();
+    await onAuthenticatedBoot();
+    showToast(`Selamat datang Owner ${username}!`);
+  } catch (err) {
+    showErr(err.message);
+  }
+}
+
+async function submitAuthForm() {
+  const username = (document.getElementById("authUsername")?.value || "").trim();
+  const password = document.getElementById("authPassword")?.value || "";
+  const license_key = (document.getElementById("authLicenseKey")?.value || "").trim();
+  const errEl = document.getElementById("authErrorBanner");
+  const showErr = (m) => {
+    if (errEl) {
+      errEl.textContent = m;
+      errEl.classList.remove("hidden");
+    }
+  };
+  if (!username || !password) return showErr("Username & password wajib diisi.");
+  errEl?.classList.add("hidden");
+  try {
+    const endpoint = authTab === "register" ? "/api/auth/register" : "/api/auth/login";
+    const body = authTab === "register" ? { username, password, license_key } : { username, password };
+    const res = await api(endpoint, { method: "POST", body: JSON.stringify(body) });
+    currentUser = res.user;
+    isOwner = !!res.is_owner;
+    hideAuthOverlay();
+    await onAuthenticatedBoot();
+    if (res.key_warning) {
+      showToast(`Akun dibuat, tapi key gagal: ${res.key_warning}`, true);
+    } else if (res.redeemed) {
+      showToast(`Selamat datang ${currentUser.username}! +${res.redeemed.added_tabs} tabs aktif.`);
+    } else {
+      showToast(`Login berhasil sebagai ${currentUser.username}!`);
+    }
+  } catch (err) {
+    showErr(err.message);
+  }
+}
+
+async function logoutCurrentUser() {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+  } catch (_) {}
+  if (ws) {
+    try { ws.onclose = null; ws.close(); } catch (_) {}
+    ws = null;
+  }
+  currentUser = null;
+  isOwner = false;
+  state = null;
+  adminGames = [];
+  adminUsers = [];
+  adminKeys = [];
+  closeOwnerAuthModal();
+  showAuthOverlay(false);
+}
+
+async function bootstrapAuth() {
   try {
     const res = await api("/api/auth/me");
-    isOwner = !!res.is_owner;
-    if (isOwner) {
-      await fetchAdminGames();
-    } else {
-      adminGames = [];
+    if (res.needs_setup) {
+      showAuthOverlay(true);
+      return;
     }
-    renderOwnerUi();
+    if (!res.authenticated) {
+      showAuthOverlay(false);
+      return;
+    }
+    currentUser = res.user;
+    isOwner = !!res.is_owner;
+    hideAuthOverlay();
+    await onAuthenticatedBoot();
   } catch (_) {
-    isOwner = false;
-    renderOwnerUi();
+    showAuthOverlay(false);
   }
+}
+
+async function onAuthenticatedBoot() {
+  if (isOwner) {
+    await Promise.all([fetchAdminGames(), fetchAdminUsersAndKeys()]);
+  }
+  renderOwnerUi();
+  await refreshOnce();
+  connectWS();
 }
 
 async function fetchAdminGames() {
@@ -236,50 +367,73 @@ async function fetchAdminGames() {
   }
 }
 
+async function fetchAdminUsersAndKeys() {
+  if (!isOwner) return;
+  try {
+    const [uRes, kRes] = await Promise.all([api("/api/admin/users"), api("/api/admin/keys")]);
+    adminUsers = uRes.users || [];
+    adminKeys = kRes.keys || [];
+    renderAdminUsers();
+  } catch (_) {}
+}
+
+function handleSidebarPrimaryCta() {
+  if (!isOwner && currentUser && (Number(currentUser.max_tabs || 0) <= 0 || currentUser.is_expired)) {
+    openOwnerAuthModal();
+  } else {
+    switchMainView("overview");
+  }
+}
+
 function renderOwnerUi() {
-  const navBtn = document.getElementById("navAdminGames");
-  if (navBtn) navBtn.classList.toggle("hidden", !isOwner);
-  const navNode = document.getElementById("navConnectNode");
-  if (navNode) navNode.classList.toggle("hidden", !isOwner);
+  document.getElementById("navAdminGames")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("navAdminUsers")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("navConnectNode")?.classList.toggle("hidden", !isOwner);
+  // Hide Owner-only Scripts & Profiles editing tabs from non-owner members
+  document.querySelector('.nav-tab[data-view="scripts"]')?.classList.toggle("hidden", !isOwner);
+  document.querySelector('.nav-tab[data-view="profiles"]')?.classList.toggle("hidden", !isOwner);
 
   const card = document.getElementById("ownerProfileCard");
   if (card) card.classList.toggle("owner-active", isOwner);
   const ava = document.getElementById("ownerProfileAva");
   const nameEl = document.getElementById("ownerProfileName");
   const roleEl = document.getElementById("ownerProfileRole");
-  if (ava) ava.textContent = isOwner ? "N" : "U";
-  if (nameEl) nameEl.textContent = isOwner ? "Naath" : "Member";
-  if (roleEl) roleEl.textContent = isOwner ? "Owner Mode · Unlocked" : "User View · Locked";
+  const uname = currentUser?.username || (isOwner ? "Owner" : "Member");
+  if (ava) ava.textContent = uname[0]?.toUpperCase() || "U";
+  if (nameEl) nameEl.textContent = uname;
+  if (roleEl) {
+    if (isOwner) roleEl.textContent = "Workspace Owner";
+    else roleEl.textContent = `${currentUser?.max_tabs || 0} tabs · ${fmtExpiry(currentUser?.expires_at)}`;
+  }
 
-  // If user just locked Owner Mode while viewing admin-games, redirect to trackstats
-  if (!isOwner && document.getElementById("view-admin-games")?.classList.contains("active")) {
+  const ctaLabel = document.getElementById("sbPrimaryCtaLabel");
+  if (ctaLabel) {
+    ctaLabel.textContent = !isOwner && (Number(currentUser?.max_tabs || 0) <= 0 || currentUser?.is_expired) ? "Redeem License Key" : "Manage Fleet";
+  }
+
+  if (!isOwner && (document.getElementById("view-admin-games")?.classList.contains("active") || document.getElementById("view-admin-users")?.classList.contains("active"))) {
     switchMainView("trackstats");
   }
   renderAdminGames();
+  renderAdminUsers();
   renderProxies();
 }
 
 function openOwnerAuthModal() {
-  const locked = document.getElementById("ownerAuthLockedBody");
-  const unlocked = document.getElementById("ownerAuthUnlockedBody");
   const title = document.getElementById("ownerAuthTitle");
   const sub = document.getElementById("ownerAuthSub");
-  if (isOwner) {
-    if (title) title.textContent = "Owner Mode Aktif";
-    if (sub) sub.textContent = "Kamu memiliki akses penuh ke Game Catalog NaathFarm.";
-    locked?.classList.add("hidden");
-    unlocked?.classList.remove("hidden");
-  } else {
-    if (title) title.textContent = "Owner Access";
-    if (sub) sub.textContent = "Masukkan Owner Key untuk membuka kontrol Game Catalog.";
-    locked?.classList.remove("hidden");
-    unlocked?.classList.add("hidden");
-    const inp = document.getElementById("ownerKeyInput");
-    if (inp) {
-      inp.value = "";
-      setTimeout(() => inp.focus(), 60);
-    }
+  const sum = document.getElementById("acctModalSummary");
+  const uname = currentUser?.username || "User";
+  if (title) title.textContent = `Akun: ${uname}`;
+  if (sub) sub.textContent = isOwner ? "Role: Workspace Owner (Full Access)" : "Role: Customer Member (Isolated Workspace)";
+  if (sum) {
+    sum.innerHTML = isOwner
+      ? `<strong>Owner Mode Aktif</strong> — Kuota tab <strong>Unlimited</strong>, akses penuh ke <strong>Game Catalog</strong>, <strong>Users &amp; Keys</strong>, <strong>VPS Cluster</strong>, dan <strong>Smart Proxy</strong>.`
+      : `Kuota Tab: <strong>${currentUser?.max_tabs || 0} tabs</strong> · Masa Aktif: <strong>${fmtExpiry(currentUser?.expires_at)}</strong>.`;
   }
+  document.getElementById("redeemKeyWrap")?.classList.toggle("hidden", isOwner);
+  const inp = document.getElementById("redeemKeyInput");
+  if (inp) inp.value = "";
   document.getElementById("ownerAuthModal")?.classList.remove("hidden");
 }
 
@@ -287,33 +441,167 @@ function closeOwnerAuthModal() {
   document.getElementById("ownerAuthModal")?.classList.add("hidden");
 }
 
-async function submitOwnerLogin() {
-  const key = (document.getElementById("ownerKeyInput")?.value || "").trim();
-  if (!key) return showToast("Masukkan Owner Key dulu.", true);
+async function submitRedeemKey() {
+  const code = (document.getElementById("redeemKeyInput")?.value || "").trim();
+  if (!code) return showToast("Masukkan License Key dulu.", true);
   try {
-    await api("/api/auth/owner-login", {
+    const res = await api("/api/auth/redeem", {
       method: "POST",
-      body: JSON.stringify({ owner_key: key }),
+      body: JSON.stringify({ code }),
     });
-    isOwner = true;
-    closeOwnerAuthModal();
-    await fetchAdminGames();
+    currentUser = res.user;
+    document.getElementById("redeemKeyInput").value = "";
     renderOwnerUi();
-    showToast("Owner Mode aktif! Menu Game Catalog terbuka di sidebar.");
+    await refreshOnce();
+    showToast(`Berhasil! +${res.added_tabs} tabs (${res.duration_days} hari) aktif.`);
+    closeOwnerAuthModal();
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
-async function ownerLogout() {
+function renderAdminUsers() {
+  const uBody = document.getElementById("adminUsersBody");
+  const uCnt = document.getElementById("adminUsersCount");
+  if (uCnt) uCnt.textContent = `${adminUsers.length} users`;
+  if (uBody) {
+    uBody.innerHTML =
+      adminUsers.length === 0
+        ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">Belum ada user.</td></tr>`
+        : adminUsers
+            .map((u) => {
+              const expTxt = u.is_owner ? "Unlimited" : fmtExpiry(u.expires_at);
+              const stCls = u.is_banned ? "issue" : u.is_expired ? "waiting" : "running";
+              const stTxt = u.is_banned ? "Banned" : u.is_expired ? "Expired" : "Active";
+              return `
+            <tr>
+              <td class="mono" style="font-weight:700;">${escHtml(u.username)}</td>
+              <td><span class="ws-rarity-tag ${u.is_owner ? "rar-Mythic" : "rar-Rare"}">${u.is_owner ? "OWNER" : "MEMBER"}</span></td>
+              <td class="mono">${u.active_tabs || 0} / ${u.is_owner ? "∞" : u.max_tabs}</td>
+              <td class="mono muted-xs">${u.vault_count || 0} vault · ${u.total_accounts || 0} akun</td>
+              <td class="mono muted-xs">${escHtml(expTxt)}</td>
+              <td><span class="status-badge ${stCls}">${stTxt}</span></td>
+              <td class="text-right">
+                ${
+                  u.is_owner
+                    ? `<span class="muted-xs">-</span>`
+                    : `<button class="btn-xs btn-ghost" onclick="editUserQuota(${u.id}, ${u.max_tabs})">Set Tabs</button>
+                       <button class="btn-xs btn-cyan" onclick="extendUserDays(${u.id}, 7)">+7 Hari</button>
+                       <button class="btn-xs btn-danger-ghost" onclick="toggleUserBan(${u.id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>`
+                }
+              </td>
+            </tr>`;
+            })
+            .join("");
+  }
+
+  const kBody = document.getElementById("adminKeysBody");
+  const kCnt = document.getElementById("adminKeysCount");
+  if (kCnt) kCnt.textContent = `${adminKeys.length} keys`;
+  if (kBody) {
+    kBody.innerHTML =
+      adminKeys.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:18px;">Belum ada License Key. Generate di kiri untuk kirim ke buyer.</td></tr>`
+        : adminKeys
+            .map((k) => {
+              const used = !!k.redeemed_by;
+              return `
+            <tr>
+              <td>
+                <div class="mono" style="font-weight:700;color:${used ? "var(--muted)" : "var(--emerald)"};">${escHtml(k.code)}</div>
+                ${k.note ? `<div class="muted-xs">${escHtml(k.note)}</div>` : ""}
+              </td>
+              <td class="mono">${k.tabs} tabs · ${k.duration_days}d</td>
+              <td><span class="status-badge ${used ? "idle" : "running"}">${used ? `Used (${escHtml(k.redeemed_by_username || "?")})` : "Available"}</span></td>
+              <td class="text-right">
+                ${
+                  used
+                    ? ""
+                    : `<button class="btn-xs btn-cyan" onclick="copyText('${escHtml(k.code)}')">Copy</button>
+                       <button class="btn-xs btn-danger-ghost" onclick="deleteLicenseKey(${k.id})">Hapus</button>`
+                }
+              </td>
+            </tr>`;
+            })
+            .join("");
+  }
+}
+
+function copyText(txt) {
+  navigator.clipboard.writeText(txt);
+  showToast(`Disalin: ${txt}`);
+}
+
+async function generateLicenseKeys() {
+  const tabs = Number(document.getElementById("genKeyTabs")?.value) || 100;
+  const duration_days = Number(document.getElementById("genKeyDays")?.value) || 7;
+  const count = Number(document.getElementById("genKeyCount")?.value) || 1;
+  const note = (document.getElementById("genKeyNote")?.value || "").trim();
   try {
-    await api("/api/auth/owner-logout", { method: "POST" });
-  } catch (_) {}
-  isOwner = false;
-  adminGames = [];
-  closeOwnerAuthModal();
-  renderOwnerUi();
-  showToast("Owner Mode dikunci (sekarang di User View).");
+    const res = await api("/api/admin/keys", {
+      method: "POST",
+      body: JSON.stringify({ tabs, duration_days, count, note }),
+    });
+    document.getElementById("genKeyNote").value = "";
+    await fetchAdminUsersAndKeys();
+    const first = res.keys?.[0]?.code || "";
+    showToast(`${res.keys.length} License Key dibuat${first ? ` (${first})` : ""}!`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteLicenseKey(keyId) {
+  try {
+    await api(`/api/admin/keys/${keyId}`, { method: "DELETE" });
+    await fetchAdminUsersAndKeys();
+    showToast("License Key dihapus.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function editUserQuota(uid, curTabs) {
+  const raw = prompt("Masukkan kuota Max Tabs baru untuk user ini:", String(curTabs || 100));
+  if (raw === null) return;
+  const max_tabs = Number(raw);
+  if (!Number.isFinite(max_tabs) || max_tabs < 0) return showToast("Angka tidak valid.", true);
+  try {
+    await api(`/api/admin/users/${uid}`, {
+      method: "PATCH",
+      body: JSON.stringify({ max_tabs }),
+    });
+    await fetchAdminUsersAndKeys();
+    showToast(`Kuota user diperbarui ke ${max_tabs} tabs.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function extendUserDays(uid, days) {
+  try {
+    await api(`/api/admin/users/${uid}`, {
+      method: "PATCH",
+      body: JSON.stringify({ extend_days: days }),
+    });
+    await fetchAdminUsersAndKeys();
+    showToast(`Masa aktif user ditambah +${days} hari!`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function toggleUserBan(uid, is_banned) {
+  try {
+    await api(`/api/admin/users/${uid}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_banned }),
+    });
+    await fetchAdminUsersAndKeys();
+    showToast(is_banned ? "User di-ban." : "User diaktifkan kembali.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
 }
 
 function renderAdminGames() {
@@ -749,6 +1037,8 @@ document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.classList.add("active");
     document.getElementById(`view-${btn.dataset.view}`).classList.add("active");
     updateBreadcrumb(btn.dataset.view);
+    if (btn.dataset.view === "admin-users" && isOwner) fetchAdminUsersAndKeys();
+    if (btn.dataset.view === "admin-games" && isOwner) fetchAdminGames();
     renderAll();
   });
 });
@@ -810,10 +1100,14 @@ function connectWS() {
     }
   };
 
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     dot.classList.remove("online");
-    txt.textContent = "Menyambung ulang...";
-    setTimeout(connectWS, 2000);
+    if (ev.code === 4401 || ev.code === 4403) {
+      showAuthOverlay(false);
+      return;
+    }
+    if (txt) txt.textContent = "Menyambung ulang...";
+    if (currentUser) setTimeout(connectWS, 2000);
   };
 }
 
@@ -866,11 +1160,18 @@ function renderTopBar() {
   const sbDot = document.getElementById("sbNodeDot");
   if (sbDot) sbDot.classList.toggle("online", nodes.length > 0);
 
-  const maxTabs = 1200;
-  setTxt("sbTabsMeter", `${s.running} / ${maxTabs}`);
+  if (state.user) {
+    currentUser = state.user;
+    isOwner = !!state.user.is_owner;
+  }
+  const maxTabs = isOwner ? 1200 : Number(currentUser?.max_tabs || 0);
+  setTxt("sbTabsMeter", isOwner ? `${s.running} / ∞` : `${s.running} / ${maxTabs}`);
   const fill = document.getElementById("sbTabsFill");
-  if (fill) fill.style.width = `${Math.min(100, Math.max(s.running > 0 ? 3 : 0, (s.running / maxTabs) * 100))}%`;
-  setTxt("sbResMeta", `${s.total_tab_ram_mb} MB RAM · CPU ${h.cpu_pct}%`);
+  if (fill) {
+    const pct = maxTabs > 0 ? Math.min(100, Math.max(s.running > 0 ? 3 : 0, (s.running / maxTabs) * 100)) : 0;
+    fill.style.width = `${pct}%`;
+  }
+  setTxt("sbResMeta", isOwner ? `${s.total_tab_ram_mb} MB RAM · CPU ${h.cpu_pct}%` : `${s.total_tab_ram_mb} MB RAM · ${fmtExpiry(currentUser?.expires_at)}`);
 
   // Sidebar Vaults
   const vaults = state.vaults || [];
@@ -2862,10 +3163,13 @@ async function clearAllProxies(poolType = "custom") {
 
 async function refreshOnce() {
   state = await api("/api/state");
+  if (state.user) {
+    currentUser = state.user;
+    isOwner = !!state.user.is_owner;
+  }
+  renderOwnerUi();
   renderAll();
 }
 
 // Boot
-checkOwnerSession();
-refreshOnce().catch(console.error);
-connectWS();
+bootstrapAuth();
