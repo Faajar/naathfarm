@@ -212,9 +212,18 @@ def init_db() -> None:
                 game_id INTEGER,
                 color TEXT NOT NULL DEFAULT '#10b981',
                 proxy_group TEXT NOT NULL DEFAULT 'Default',
+                proxy_mode TEXT NOT NULL DEFAULT 'smart',
+                proxy_countries_json TEXT NOT NULL DEFAULT '[]',
                 notes TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS provider_configs (
+                provider TEXT PRIMARY KEY,
+                encrypted_secret TEXT NOT NULL DEFAULT '',
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                updated_at REAL NOT NULL
             );
             """
         )
@@ -227,10 +236,36 @@ def init_db() -> None:
         acc_cols = {r["name"] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()}
         if "vault_id" not in acc_cols:
             conn.execute("ALTER TABLE accounts ADD COLUMN vault_id INTEGER")
+        if "assigned_proxy_id" not in acc_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN assigned_proxy_id INTEGER")
+        if "proxy_session_salt" not in acc_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN proxy_session_salt TEXT NOT NULL DEFAULT 's1'")
 
         game_cols = {r["name"] for r in conn.execute("PRAGMA table_info(games)").fetchall()}
         if "enabled" not in game_cols:
             conn.execute("ALTER TABLE games ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+
+        vault_cols = {r["name"] for r in conn.execute("PRAGMA table_info(vaults)").fetchall()}
+        if "proxy_mode" not in vault_cols:
+            conn.execute("ALTER TABLE vaults ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'smart'")
+        if "proxy_countries_json" not in vault_cols:
+            conn.execute("ALTER TABLE vaults ADD COLUMN proxy_countries_json TEXT NOT NULL DEFAULT '[]'")
+
+        proxy_cols = {r["name"] for r in conn.execute("PRAGMA table_info(proxies)").fetchall()}
+        for col_name, col_def in (
+            ("pool_type", "TEXT NOT NULL DEFAULT 'custom'"),
+            ("protocol", "TEXT NOT NULL DEFAULT 'http'"),
+            ("country", "TEXT NOT NULL DEFAULT ''"),
+            ("ping_ms", "REAL NOT NULL DEFAULT 0.0"),
+            ("health", "TEXT NOT NULL DEFAULT 'untested'"),
+            ("exit_ip", "TEXT NOT NULL DEFAULT ''"),
+            ("external_id", "TEXT NOT NULL DEFAULT ''"),
+            ("bytes_used", "INTEGER NOT NULL DEFAULT 0"),
+            ("fail_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_checked_at", "REAL NOT NULL DEFAULT 0"),
+        ):
+            if col_name not in proxy_cols:
+                conn.execute(f"ALTER TABLE proxies ADD COLUMN {col_name} {col_def}")
 
         now_boot = time.time()
         # Seed default games if empty
@@ -339,12 +374,19 @@ def list_accounts() -> list[dict[str, Any]]:
         rows = conn.execute(
             """
             SELECT
-                a.id, a.label, a.group_name, a.vault_id, a.cookie_fp, a.is_spare, a.is_demo,
+                a.id, a.label, a.group_name, a.vault_id, a.assigned_proxy_id, a.cookie_fp, a.is_spare, a.is_demo,
                 a.status, a.last_error, a.profile_id, a.created_at, a.updated_at,
                 COALESCE(v.name, a.group_name) AS vault_name,
+                COALESCE(v.proxy_mode, 'smart') AS vault_proxy_mode,
+                COALESCE(v.proxy_group, 'Default') AS vault_proxy_group,
                 COALESCE(v.game_id, 0) AS game_id,
                 COALESCE(g.slug, 'universal') AS game_slug,
                 COALESCE(g.name, 'Universal') AS game_name,
+                COALESCE(p.display, '') AS proxy_display,
+                COALESCE(p.country, '') AS proxy_country,
+                COALESCE(p.protocol, '') AS proxy_protocol,
+                COALESCE(p.ping_ms, 0.0) AS proxy_ping_ms,
+                COALESCE(p.health, '') AS proxy_health,
                 COALESCE(t.primary_metric, '-') AS primary_metric,
                 COALESCE(t.secondary_metric, '-') AS secondary_metric,
                 COALESCE(t.activity, 'Idle') AS activity,
@@ -356,6 +398,7 @@ def list_accounts() -> list[dict[str, Any]]:
             FROM accounts a
             LEFT JOIN vaults v ON v.id = a.vault_id
             LEFT JOIN games g ON g.id = v.game_id
+            LEFT JOIN proxies p ON p.id = a.assigned_proxy_id
             LEFT JOIN telemetry t ON t.account_id = a.id
             ORDER BY a.id ASC
             """
@@ -728,9 +771,28 @@ def save_game_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
-def list_proxies(include_secret: bool = False) -> list[dict[str, Any]]:
+def list_proxies(include_secret: bool = False, pool_type: str | None = None) -> list[dict[str, Any]]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM proxies ORDER BY id ASC").fetchall()
+        if pool_type:
+            rows = conn.execute(
+                """
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM accounts a WHERE a.assigned_proxy_id = p.id) AS assigned_accounts
+                FROM proxies p
+                WHERE p.pool_type = ?
+                ORDER BY p.id ASC
+                """,
+                (pool_type,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM accounts a WHERE a.assigned_proxy_id = p.id) AS assigned_accounts
+                FROM proxies p
+                ORDER BY p.id ASC
+                """
+            ).fetchall()
         res = []
         for r in rows:
             d = dict(r)
@@ -741,13 +803,112 @@ def list_proxies(include_secret: bool = False) -> list[dict[str, Any]]:
         return res
 
 
-def add_proxy(display: str, encrypted_url: str, group_name: str = "Default") -> int:
+def get_proxy(proxy_id: int, include_secret: bool = False) -> dict[str, Any] | None:
     with get_conn() as conn:
+        row = conn.execute("SELECT * FROM proxies WHERE id = ?", (proxy_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d["enabled"])
+        if not include_secret:
+            d.pop("encrypted_url", None)
+        return d
+
+
+def add_proxy(
+    display: str,
+    encrypted_url: str,
+    group_name: str = "Default",
+    pool_type: str = "custom",
+    protocol: str = "http",
+    country: str = "",
+    external_id: str = "",
+) -> int:
+    with get_conn() as conn:
+        if external_id:
+            existing = conn.execute("SELECT id FROM proxies WHERE external_id = ?", (external_id,)).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE proxies SET display = ?, encrypted_url = ?, group_name = ?, pool_type = ?, protocol = ?, country = ?
+                    WHERE id = ?
+                    """,
+                    (display, encrypted_url, group_name, pool_type, protocol, country.upper(), int(existing["id"])),
+                )
+                return int(existing["id"])
         cur = conn.execute(
-            "INSERT INTO proxies (display, encrypted_url, group_name, enabled, created_at) VALUES (?, ?, ?, 1, ?)",
-            (display, encrypted_url, group_name, time.time()),
+            """
+            INSERT INTO proxies (display, encrypted_url, group_name, pool_type, protocol, country, external_id, enabled, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (display, encrypted_url, group_name, pool_type, protocol, country.upper(), external_id, time.time()),
         )
         return int(cur.lastrowid)
+
+
+def update_proxy_health(
+    proxy_id: int,
+    health: str,
+    ping_ms: float | None = None,
+    country: str | None = None,
+    exit_ip: str | None = None,
+    fail_delta: int = 0,
+    reset_fails: bool = False,
+) -> None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT country, fail_count FROM proxies WHERE id = ?", (proxy_id,)).fetchone()
+        if not row:
+            return
+        new_fails = 0 if reset_fails else max(0, int(row["fail_count"]) + fail_delta)
+        new_country = country.upper() if country else row["country"]
+        conn.execute(
+            """
+            UPDATE proxies
+            SET health = ?,
+                ping_ms = COALESCE(?, ping_ms),
+                country = ?,
+                exit_ip = COALESCE(?, exit_ip),
+                fail_count = ?,
+                last_checked_at = ?
+            WHERE id = ?
+            """,
+            (health, ping_ms, new_country, exit_ip, new_fails, time.time(), proxy_id),
+        )
+
+
+def add_proxy_bytes(proxy_id: int, delta_bytes: int) -> None:
+    if delta_bytes <= 0:
+        return
+    with get_conn() as conn:
+        conn.execute("UPDATE proxies SET bytes_used = bytes_used + ? WHERE id = ?", (int(delta_bytes), proxy_id))
+
+
+def set_account_proxy(account_id: int, proxy_id: int | None) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE accounts SET assigned_proxy_id = ? WHERE id = ?", (proxy_id, account_id))
+
+
+def rotate_account_session_salt(account_id: int, new_salt: str) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE accounts SET proxy_session_salt = ? WHERE id = ?", (new_salt[:12], account_id))
+
+
+def add_provider_bytes(provider: str, delta_bytes: int) -> None:
+    if delta_bytes <= 0:
+        return
+    with get_conn() as conn:
+        row = conn.execute("SELECT meta_json FROM provider_configs WHERE provider = ?", (provider,)).fetchone()
+        if not row:
+            return
+        try:
+            meta = json.loads(row["meta_json"] or "{}")
+        except json.JSONDecodeError:
+            meta = {}
+        meta["bytes_used"] = int(meta.get("bytes_used") or 0) + int(delta_bytes)
+        conn.execute(
+            "UPDATE provider_configs SET meta_json = ?, updated_at = ? WHERE provider = ?",
+            (json.dumps(meta), time.time(), provider),
+        )
 
 
 def toggle_proxy(proxy_id: int, enabled: bool) -> bool:
@@ -758,14 +919,57 @@ def toggle_proxy(proxy_id: int, enabled: bool) -> bool:
 
 def delete_proxy(proxy_id: int) -> bool:
     with get_conn() as conn:
+        conn.execute("UPDATE accounts SET assigned_proxy_id = NULL WHERE assigned_proxy_id = ?", (proxy_id,))
         cur = conn.execute("DELETE FROM proxies WHERE id = ?", (proxy_id,))
         return cur.rowcount > 0
 
 
-def clear_proxies() -> int:
+def clear_proxies(pool_type: str | None = None) -> int:
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM proxies")
+        if pool_type:
+            conn.execute(
+                "UPDATE accounts SET assigned_proxy_id = NULL WHERE assigned_proxy_id IN (SELECT id FROM proxies WHERE pool_type = ?)",
+                (pool_type,),
+            )
+            cur = conn.execute("DELETE FROM proxies WHERE pool_type = ?", (pool_type,))
+        else:
+            conn.execute("UPDATE accounts SET assigned_proxy_id = NULL")
+            cur = conn.execute("DELETE FROM proxies")
         return cur.rowcount
+
+
+def get_provider_config(provider: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM provider_configs WHERE provider = ?", (provider,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            d["meta"] = json.loads(d.pop("meta_json", "{}"))
+        except json.JSONDecodeError:
+            d["meta"] = {}
+        return d
+
+
+def save_provider_config(provider: str, encrypted_secret: str, meta: dict[str, Any] | None = None) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO provider_configs (provider, encrypted_secret, meta_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(provider) DO UPDATE SET
+                encrypted_secret = excluded.encrypted_secret,
+                meta_json = excluded.meta_json,
+                updated_at = excluded.updated_at
+            """,
+            (provider, encrypted_secret, json.dumps(meta or {}), time.time()),
+        )
+
+
+def delete_provider_config(provider: str) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM provider_configs WHERE provider = ?", (provider,))
+        return cur.rowcount > 0
 
 
 # ---------- Games & Multi-Vault CRUD ----------
@@ -868,13 +1072,30 @@ def list_vaults() -> list[dict[str, Any]]:
             ORDER BY v.id ASC
             """
         ).fetchall()
-        return [dict(r) for r in rows]
+        res = []
+        for r in rows:
+            d = dict(r)
+            d["proxy_mode"] = d.get("proxy_mode") or "smart"
+            try:
+                d["proxy_countries"] = json.loads(d.pop("proxy_countries_json", "[]") or "[]")
+            except json.JSONDecodeError:
+                d["proxy_countries"] = []
+            res.append(d)
+        return res
 
 
 def get_vault(vault_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM vaults WHERE id = ?", (vault_id,)).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        d = dict(row)
+        d["proxy_mode"] = d.get("proxy_mode") or "smart"
+        try:
+            d["proxy_countries"] = json.loads(d.pop("proxy_countries_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            d["proxy_countries"] = []
+        return d
 
 
 def save_vault(
@@ -882,27 +1103,32 @@ def save_vault(
     game_id: int | None = None,
     color: str = "#10b981",
     proxy_group: str = "Default",
+    proxy_mode: str = "smart",
+    proxy_countries: list[str] | None = None,
     notes: str = "",
     vault_id: int | None = None,
 ) -> int:
     now = time.time()
+    mode = proxy_mode if proxy_mode in ("smart", "countries", "premium", "custom", "direct") else "smart"
+    countries_json = json.dumps([str(c).upper() for c in (proxy_countries or []) if str(c).strip()])
     with get_conn() as conn:
         if vault_id:
             conn.execute(
                 """
-                UPDATE vaults SET name = ?, game_id = ?, color = ?, proxy_group = ?, notes = ?
+                UPDATE vaults
+                SET name = ?, game_id = ?, color = ?, proxy_group = ?, proxy_mode = ?, proxy_countries_json = ?, notes = ?
                 WHERE id = ?
                 """,
-                (name.strip(), game_id, color, proxy_group.strip() or "Default", notes.strip(), vault_id),
+                (name.strip(), game_id, color, proxy_group.strip() or "Default", mode, countries_json, notes.strip(), vault_id),
             )
             conn.execute("UPDATE accounts SET group_name = ? WHERE vault_id = ?", (name.strip(), vault_id))
             return vault_id
         cur = conn.execute(
             """
-            INSERT INTO vaults (name, game_id, color, proxy_group, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO vaults (name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (name.strip(), game_id, color, proxy_group.strip() or "Default", notes.strip(), now),
+            (name.strip(), game_id, color, proxy_group.strip() or "Default", mode, countries_json, notes.strip(), now),
         )
         return int(cur.lastrowid)
 

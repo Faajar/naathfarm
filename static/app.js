@@ -18,6 +18,8 @@ let selectedVaultId = null; // null = All Vaults
 let selectedGameId = null; // null = first game (Anime Pixel Legends)
 let isOwner = false;
 let adminGames = [];
+let proxySubTab = "smart"; // "smart" | "custom"
+let vaultSelectedCountries = new Set();
 
 const VIEW_BREADCRUMBS = {
   overview: ["Home", "Fleet Control"],
@@ -69,6 +71,36 @@ function selectGameTrack(gameId) {
   renderTrackStatsView();
 }
 
+function toggleVaultProxyFields() {
+  const mode = document.getElementById("vaultProxyModeSelect")?.value || "smart";
+  document.getElementById("vaultProxyGroupWrap")?.classList.toggle("hidden", mode !== "custom");
+  document.getElementById("vaultProxyCountriesWrap")?.classList.toggle("hidden", mode !== "countries");
+  if (mode === "countries") renderVaultCountryPicker();
+}
+
+function toggleVaultCountry(code) {
+  const cc = String(code || "").toUpperCase();
+  if (vaultSelectedCountries.has(cc)) vaultSelectedCountries.delete(cc);
+  else vaultSelectedCountries.add(cc);
+  renderVaultCountryPicker();
+}
+
+function renderVaultCountryPicker() {
+  const box = document.getElementById("vaultCountryPicker");
+  if (!box) return;
+  const countries = state?.smartproxy?.countries || [];
+  box.innerHTML = countries
+    .map((c) => {
+      const sel = vaultSelectedCountries.has(c.code);
+      return `<button type="button" class="nf-cc-chip ${sel ? "selected" : ""}" onclick="toggleVaultCountry('${escHtml(c.code)}')">
+        <span class="mono">${escHtml(c.code)}</span>
+        <span>${escHtml(c.name)}</span>
+        <span class="nf-load-pill ${escHtml(c.status.toLowerCase())}" style="padding:1px 5px;font-size:9.5px;">${escHtml(c.status)}</span>
+      </button>`;
+    })
+    .join("");
+}
+
 function openVaultModal(vaultId = null) {
   const games = state?.games || [];
   const gSel = document.getElementById("vaultGameSelect");
@@ -86,6 +118,12 @@ function openVaultModal(vaultId = null) {
   else if (selectedGameId && gSel) gSel.value = String(selectedGameId);
   const cSel = document.getElementById("vaultColorSelect");
   if (cSel) cSel.value = existing ? existing.color || "#10b981" : "#10b981";
+  const pmSel = document.getElementById("vaultProxyModeSelect");
+  if (pmSel) pmSel.value = existing ? existing.proxy_mode || "smart" : "smart";
+  const pgInp = document.getElementById("vaultProxyGroupInput");
+  if (pgInp) pgInp.value = existing ? existing.proxy_group || "Default" : "Default";
+  vaultSelectedCountries = new Set((existing?.proxy_countries || []).map((x) => String(x).toUpperCase()));
+  toggleVaultProxyFields();
   document.getElementById("vaultModal").classList.remove("hidden");
 }
 
@@ -98,19 +136,22 @@ async function saveVaultForm() {
   const name = document.getElementById("vaultNameInput").value.trim();
   const game_id = Number(document.getElementById("vaultGameSelect").value) || null;
   const color = document.getElementById("vaultColorSelect").value || "#10b981";
+  const proxy_mode = document.getElementById("vaultProxyModeSelect")?.value || "smart";
+  const proxy_group = document.getElementById("vaultProxyGroupInput")?.value.trim() || "Default";
+  const proxy_countries = [...vaultSelectedCountries];
   const notes = document.getElementById("vaultNotesInput").value.trim();
   if (!name) return showToast("Nama Vault wajib diisi.", true);
   try {
     if (editId) {
       await api(`/api/vaults/${editId}`, {
         method: "PUT",
-        body: JSON.stringify({ name, game_id, color, notes }),
+        body: JSON.stringify({ name, game_id, color, proxy_mode, proxy_group, proxy_countries, notes }),
       });
       showToast(`Vault '${name}' diperbarui.`);
     } else {
       const res = await api("/api/vaults", {
         method: "POST",
-        body: JSON.stringify({ name, game_id, color, notes }),
+        body: JSON.stringify({ name, game_id, color, proxy_mode, proxy_group, proxy_countries, notes }),
       });
       selectedVaultId = res.id;
       showToast(`Vault '${name}' berhasil dibuat!`);
@@ -213,6 +254,7 @@ function renderOwnerUi() {
     switchMainView("trackstats");
   }
   renderAdminGames();
+  renderProxies();
 }
 
 function openOwnerAuthModal() {
@@ -1614,7 +1656,19 @@ function renderVault() {
 
     const vaultCards = vaults
       .map(
-        (v) => `
+        (v) => {
+          const pm = v.proxy_mode || "smart";
+          const pmLabel =
+            pm === "direct"
+              ? "Direct"
+              : pm === "premium"
+              ? "Premium Residential"
+              : pm === "custom"
+              ? `My Proxies · ${v.proxy_group || "Default"}`
+              : pm === "countries" && (v.proxy_countries || []).length > 0
+              ? `Countries: ${(v.proxy_countries || []).join(", ")}`
+              : "Standard Smart Proxy";
+          return `
       <div class="nf-vault-card ${selectedVaultId === v.id ? "active" : ""}" onclick="selectVaultTab(${v.id})">
         <div class="nf-vault-top">
           <div class="nf-vault-title">
@@ -1625,14 +1679,15 @@ function renderVault() {
         </div>
         <div class="nf-vault-meta">
           <span>${escHtml(v.game_name)}</span>
-          ${v.issue_accounts > 0 ? `<span class="text-red mono">${v.issue_accounts} issue</span>` : `<span class="mono">${v.place_id || "Custom"}</span>`}
+          ${v.issue_accounts > 0 ? `<span class="text-red mono">${v.issue_accounts} issue</span>` : `<span class="mono">${escHtml(pmLabel)}</span>`}
         </div>
         <div class="nf-vault-actions" onclick="event.stopPropagation()">
           <button class="btn-xs btn-cyan" onclick="startVaultFleet(${v.id})">Start</button>
           <button class="btn-xs btn-ghost" onclick="openVaultModal(${v.id})">Edit</button>
           ${vaults.length > 1 ? `<button class="btn-xs btn-danger-ghost" onclick="deleteVaultById(${v.id})">Hapus</button>` : ""}
         </div>
-      </div>`
+      </div>`;
+        }
       )
       .join("");
 
@@ -1673,7 +1728,7 @@ function renderVault() {
   const tbody = document.getElementById("vaultTableBody");
   if (!tbody) return;
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Vault ini masih kosong. Paste cookie di kiri untuk import akun.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">Vault ini masih kosong. Paste cookie di kiri untuk import akun.</td></tr>`;
     return;
   }
   tbody.innerHTML = filtered
@@ -1690,6 +1745,16 @@ function renderVault() {
       const moveOpts = vaults
         .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
         .join("");
+      let proxyHtml = `<span class="nf-proxy-badge direct">Direct</span>`;
+      if (a.vault_proxy_mode === "premium") {
+        proxyHtml = `<span class="nf-proxy-badge premium" title="Residential Sticky Gateway (per-account session)">Premium Sticky</span>`;
+      } else if (a.proxy_display) {
+        const cc = a.proxy_country || (a.proxy_protocol || "PRX").toUpperCase();
+        const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
+        proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
+      } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
+        proxyHtml = `<span class="nf-proxy-badge direct" title="Akan otomatis pilih proxy saat Start">Standard Auto</span>`;
+      }
       return `
     <tr>
       <td class="mono" style="font-weight:600;">${escHtml(a.label)}${a.is_demo ? '<span class="demo-tag">DEMO</span>' : ""}</td>
@@ -1698,6 +1763,7 @@ function renderVault() {
           ${moveOpts}
         </select>
       </td>
+      <td>${proxyHtml}</td>
       <td><span class="status-badge ${escHtml(healthCls)}"${errTitle}>${escHtml(healthText)}</span></td>
       <td class="mono" style="color:var(--emerald);">${escHtml(a.cookie_fp)}</td>
       <td>
@@ -2562,50 +2628,454 @@ async function importGameSettings() {
   }
 }
 
-// ---------- Proxies Pool ----------
+// ---------- SmartProxy & My Proxies ----------
+
+function fmtBytes(b) {
+  const n = Number(b || 0);
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)} GB`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} MB`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function switchProxySub(sub) {
+  proxySubTab = sub;
+  document.getElementById("btnProxySubSmart")?.classList.toggle("active", sub === "smart");
+  document.getElementById("btnProxySubPremium")?.classList.toggle("active", sub === "premium");
+  document.getElementById("btnProxySubCustom")?.classList.toggle("active", sub === "custom");
+  document.getElementById("proxySubSmart")?.classList.toggle("hidden", sub !== "smart");
+  document.getElementById("proxySubPremium")?.classList.toggle("hidden", sub !== "premium");
+  document.getElementById("proxySubCustom")?.classList.toggle("hidden", sub !== "custom");
+  renderProxies();
+}
+
+const PREMIUM_PRESETS = {
+  dataimpulse: {
+    name: "DataImpulse Residential",
+    tpl: "http://USER__cr.{country_lower};sessid.{session};sesstime.{ttl}:PASS@gw.dataimpulse.com:823",
+    cost: 1.0,
+  },
+  evomi: {
+    name: "Evomi Residential",
+    tpl: "http://USER:PASS_country-{country}_session-{session}_lifetime-{ttl}m@rp.evomi.com:1000",
+    cost: 1.25,
+  },
+  iproyal: {
+    name: "IPRoyal Residential",
+    tpl: "http://USER:PASS_country-{country_lower}_session-{session}_lifetime-{ttl}m@geo.iproyal.com:12321",
+    cost: 2.0,
+  },
+  decodo: {
+    name: "Decodo / Smartproxy",
+    tpl: "http://USER-country-{country_lower}-session-{session}-sessionduration-{ttl}:PASS@gate.decodo.com:7000",
+    cost: 2.5,
+  },
+};
+
+function applyPremiumPreset(key) {
+  const p = PREMIUM_PRESETS[key];
+  if (!p) return;
+  const nEl = document.getElementById("premProviderNameInput");
+  const tEl = document.getElementById("premTemplateInput");
+  const cEl = document.getElementById("premCostInput");
+  if (nEl) nEl.value = p.name;
+  if (tEl) tEl.value = p.tpl;
+  if (cEl) cEl.value = String(p.cost);
+}
+
+async function savePremiumGateway() {
+  const payload = {
+    provider_name: document.getElementById("premProviderNameInput")?.value.trim() || "Residential Gateway",
+    template_url: document.getElementById("premTemplateInput")?.value.trim() || "",
+    default_country: (document.getElementById("premCountryInput")?.value || "SG").trim().toUpperCase(),
+    session_ttl_min: Number(document.getElementById("premTtlInput")?.value) || 60,
+    quota_gb: Number(document.getElementById("premQuotaInput")?.value) || 0,
+    cost_per_gb: Number(document.getElementById("premCostInput")?.value) || 1.0,
+    depletion_mode: document.querySelector('input[name="premDepletion"]:checked')?.value || "fallback_standard",
+  };
+  try {
+    const res = await api("/api/premium-proxy/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    document.getElementById("premTemplateInput").value = "";
+    showToast(`Premium Gateway tersimpan (${res.display_host || "OK"})!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function testPremiumGateway() {
+  showToast("Mengetes koneksi Residential Gateway...");
+  try {
+    const res = await api("/api/premium-proxy/test", { method: "POST" });
+    if (res.ok) {
+      showToast(`Premium Gateway OK! ${res.country || "?"} · ${Math.round(res.ping_ms)} ms (${res.exit_ip || ""})`);
+    } else {
+      showToast(`Gateway gagal: ${res.error}`, true);
+    }
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function topupPremiumQuota(addGb, resetUsed = false) {
+  try {
+    const res = await api("/api/premium-proxy/topup", {
+      method: "POST",
+      body: JSON.stringify({ add_gb: addGb, reset_used: resetUsed }),
+    });
+    showToast(`Quota Premium diperbarui: ${res.quota_gb} GB.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function savePremiumFallback(mode) {
+  try {
+    await api("/api/premium-proxy/fallback", {
+      method: "POST",
+      body: JSON.stringify({ depletion_mode: mode }),
+    });
+    showToast(mode === "pause" ? "Saat kuota habis: Pause akun Premium." : "Saat kuota habis: Otomatis pindah ke Standard Proxy.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deletePremiumGateway() {
+  if (!confirm("Hapus konfigurasi Premium Proxy Gateway?")) return;
+  try {
+    await api("/api/premium-proxy/config", { method: "DELETE" });
+    showToast("Premium Proxy Gateway dihapus.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function updateProxyLineCount() {
+  const txt = document.getElementById("bulkProxiesInput")?.value || "";
+  const lines = txt
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  const el = document.getElementById("proxyValidCount");
+  if (el) el.textContent = `${lines.length} baris`;
+}
 
 function renderProxies() {
   if (!state) return;
+  const allList = state.proxies || [];
+  const smartList = allList.filter((p) => p.pool_type === "smart");
+  const customList = allList.filter((p) => p.pool_type !== "smart");
+  const sp = state.smartproxy || {};
+
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+
+  setTxt("customProxyTabCnt", customList.length);
+  setTxt("spKpiPool", sp.smart_count || 0);
+  setTxt("spKpiPoolSub", `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}`);
+  setTxt("spKpiHealthy", sp.healthy_count || 0);
+  setTxt("spKpiUrStatus", sp.urnetwork_connected ? "URnetwork: Connected ✓" : "URnetwork: Not connected");
+  setTxt("spKpiAssigned", sp.accounts_assigned || 0);
+  setTxt("spKpiTraffic", fmtBytes(sp.total_bytes || 0));
+  setTxt("spBridgePill", sp.bridge_port ? `Local Bridge :${sp.bridge_port} (HTTPS/SOCKS5h)` : "Bridge: starting...");
+
+  // Country Congestion Grid
+  const cGrid = document.getElementById("spCountryGrid");
+  if (cGrid) {
+    const countries = sp.countries || [];
+    cGrid.innerHTML = countries
+      .map((c) => {
+        const cls = (c.status || "None").toLowerCase();
+        const pingTxt = c.avg_ping_ms > 0 ? ` · ${c.avg_ping_ms}ms` : "";
+        return `
+        <div class="nf-country-card ${c.count > 0 ? "has-nodes" : ""}">
+          <div class="nf-country-left">
+            <span class="nf-cc-badge">${escHtml(c.code)}</span>
+            <div style="min-width:0;">
+              <div class="nf-country-name">${escHtml(c.name)}</div>
+              <div class="muted-xs mono">${c.count} node${pingTxt}</div>
+            </div>
+          </div>
+          <span class="nf-load-pill ${escHtml(cls)}">${escHtml(c.status)}</span>
+        </div>`;
+      })
+      .join("");
+  }
+
+  // Owner-only URnetwork & Smart Pool Table
+  const urPanel = document.getElementById("urOwnerPanel");
+  const spTableCard = document.getElementById("smartPoolTableCard");
+  if (urPanel) urPanel.classList.toggle("hidden", !isOwner);
+  if (spTableCard) spTableCard.classList.toggle("hidden", !isOwner);
+
+  // Render Premium Proxy sub-view
+  const prem = sp.premium || {};
+  const premConfigured = !!prem.configured;
+  setTxt("premProxyBadge", premConfigured ? "Active" : "Setup");
+  const qGb = Number(prem.quota_gb || 0);
+  const uGb = Number(prem.used_gb || 0);
+  const lGb = Number(prem.left_gb || 0);
+  setTxt("premLeftBig", qGb > 0 ? `${lGb.toFixed(2)} GB left` : (premConfigured ? "Unlimited Quota" : "0.00 GB left"));
+  setTxt("premUsedSub", qGb > 0 ? `${uGb.toFixed(3)} of ${qGb.toFixed(2)} GB used` : `${fmtBytes(prem.bytes_used || 0)} used`);
+  setTxt("premProviderTag", premConfigured ? `${prem.provider_name} · ${prem.display_host}` : "Gateway: Belum dikonfigurasi Owner");
+  const pBar = document.getElementById("premQuotaBar");
+  if (pBar) {
+    const pct = qGb > 0 ? Math.min(100, Math.max(0, (lGb / qGb) * 100)) : (premConfigured ? 100 : 0);
+    pBar.style.width = `${pct}%`;
+  }
+  setTxt("premKpiStatus", premConfigured ? "Active" : "Off");
+  setTxt("premKpiPing", prem.last_ping_ms > 0 ? `${prem.last_country || "?"} · ${Math.round(prem.last_ping_ms)} ms` : "Belum dites");
+  setTxt("premKpiUsed", fmtBytes(prem.bytes_used || 0));
+  setTxt("premKpiCost", `Est. $${(uGb * Number(prem.cost_per_gb || 0.7)).toFixed(3)}`);
+  setTxt("premKpiAccs", prem.accounts_total || 0);
+  setTxt("premKpiRunning", `${prem.accounts_running || 0} running now`);
+  setTxt("premKpiTtl", `${prem.session_ttl_min || 60} min`);
+  setTxt("premKpiRate", `$${Number(prem.cost_per_gb || 0.7).toFixed(2)} / GB`);
+
+  const depMode = prem.depletion_mode || "fallback_standard";
+  document.getElementById("radPremFallback")?.classList.toggle("active", depMode !== "pause");
+  document.getElementById("radPremPause")?.classList.toggle("active", depMode === "pause");
+  const radEl = document.querySelector(`input[name="premDepletion"][value="${depMode}"]`);
+  if (radEl) radEl.checked = true;
+
+  document.getElementById("premOwnerPanel")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("btnTestPremGw")?.classList.toggle("hidden", !isOwner || !premConfigured);
+
+  if (isOwner) {
+    const urConn = !!sp.urnetwork_connected;
+    document.getElementById("urConnectForm")?.classList.toggle("hidden", urConn);
+    document.getElementById("urProvisionBox")?.classList.toggle("hidden", !urConn);
+    document.getElementById("urConnectedBtns")?.classList.toggle("hidden", !urConn);
+
+    const spBody = document.getElementById("smartProxyTableBody");
+    if (spBody) {
+      if (smartList.length === 0) {
+        spBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px;">Smart Pool masih kosong. Hubungkan <strong>URnetwork (ur.io)</strong> atau paste URL proxy di atas.</td></tr>`;
+      } else {
+        spBody.innerHTML = smartList
+          .map((p) => {
+            const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
+            return `
+          <tr>
+            <td class="mono" style="font-weight:600;" title="${escHtml(p.exit_ip || "")}">${escHtml(p.display)}</td>
+            <td class="mono muted-xs">${escHtml((p.protocol || "http").toUpperCase())}</td>
+            <td class="mono">${escHtml(p.country || "-")}</td>
+            <td class="mono">${p.ping_ms > 0 ? Math.round(p.ping_ms) + " ms" : "-"}</td>
+            <td><span class="status-badge ${hCls}">${escHtml(p.health || "untested")}</span></td>
+            <td class="mono">${p.assigned_accounts || 0}</td>
+            <td class="mono muted-xs">${fmtBytes(p.bytes_used || 0)}</td>
+            <td class="text-right">
+              <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
+              ${p.external_id ? `<button class="btn-xs btn-ghost" onclick="rotateProxy(${p.id})">Rotate</button>` : ""}
+              <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
+              <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Hapus</button>
+            </td>
+          </tr>`;
+          })
+          .join("");
+      }
+    }
+  }
+
+  // Custom My Proxies Table
   const tbody = document.getElementById("proxyTableBody");
   if (!tbody) return;
-  const list = state.proxies || [];
-  if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:20px;">Belum ada proxy di pool.</td></tr>`;
+  if (customList.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Belum ada My Proxies. Vault dengan mode <strong>Smart Proxy</strong> tetap jalan otomatis tanpa ini.</td></tr>`;
     return;
   }
-  tbody.innerHTML = list
-    .map(
-      (p) => `
+  tbody.innerHTML = customList
+    .map((p) => {
+      const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
+      const ccPing = `${p.country || "-"}${p.ping_ms > 0 ? ` · ${Math.round(p.ping_ms)}ms` : ""}`;
+      return `
     <tr>
-      <td class="mono" style="font-weight:600;">${escHtml(p.display)}</td>
+      <td class="mono" style="font-weight:600;" title="${escHtml(p.exit_ip || "")}">${escHtml(p.display)}</td>
       <td style="color:var(--muted);">${escHtml(p.group_name)}</td>
-      <td>
-        <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">
-          ${p.enabled ? "Aktif" : "Mati"}
-        </button>
-      </td>
+      <td class="mono muted-xs">${escHtml(ccPing)}</td>
+      <td><span class="status-badge ${hCls}">${escHtml(p.health || "untested")}</span></td>
+      <td class="mono">${p.assigned_accounts || 0}</td>
       <td class="text-right">
+        <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
+        <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
         <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Hapus</button>
       </td>
-    </tr>`
-    )
+    </tr>`;
+    })
     .join("");
 }
 
-async function bulkImportProxies() {
-  const raw_lines = document.getElementById("bulkProxiesInput").value;
-  const group_name = document.getElementById("importProxyGroup").value.trim() || "Default";
+async function bulkImportProxies(poolType = "custom") {
+  const isSmart = poolType === "smart";
+  const ta = document.getElementById(isSmart ? "smartPoolPasteInput" : "bulkProxiesInput");
+  const raw_lines = ta?.value || "";
+  const group_name = isSmart ? "SmartPool" : (document.getElementById("importProxyGroup")?.value.trim() || "Default");
+  const country = (document.getElementById(isSmart ? "smartPoolCountry" : "importProxyCountry")?.value || "").trim().toUpperCase();
   if (!raw_lines.trim()) return showToast("Tempel minimal 1 proxy dulu.", true);
   try {
     const res = await api("/api/proxies/bulk", {
       method: "POST",
-      body: JSON.stringify({ raw_lines, group_name }),
+      body: JSON.stringify({ raw_lines, group_name, pool_type: poolType, country }),
     });
-    document.getElementById("bulkProxiesInput").value = "";
-    showToast(`${res.added} proxy terenkripsi & masuk ke Proxy Pool!`);
+    if (ta) ta.value = "";
+    updateProxyLineCount();
+    showToast(`${res.added} proxy terenkripsi & tersimpan di ${isSmart ? "Smart Proxy Pool" : "My Proxies"}!`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
+  }
+}
+
+async function testProxiesNow(poolType = null) {
+  const btn = document.getElementById(poolType === "smart" ? "btnTestSmartProxies" : "btnTestCustomProxies");
+  const orig = btn?.textContent || "Test";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Testing...";
+  }
+  try {
+    const res = await api("/api/proxies/test", {
+      method: "POST",
+      body: JSON.stringify({ pool_type: poolType }),
+    });
+    showToast(`Test selesai (${res.total}): ${res.healthy} Healthy · ${res.busy} Busy · ${res.dead} Dead`, res.healthy === 0 && res.total > 0);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+}
+
+async function testSingleProxy(id) {
+  showToast(`Mengetes Proxy #${id}...`);
+  try {
+    const res = await api("/api/proxies/test", {
+      method: "POST",
+      body: JSON.stringify({ proxy_ids: [id] }),
+    });
+    const r = res.results?.[0];
+    if (r?.ok) {
+      showToast(`Proxy #${id} OK! ${r.country || "?"} · ${Math.round(r.ping_ms)} ms (${r.exit_ip || ""})`);
+    } else {
+      showToast(`Proxy #${id} gagal: ${r?.error || "timeout"}`, true);
+    }
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function rotateProxy(id) {
+  showToast(`Me-rotate exit IP Proxy #${id}...`);
+  try {
+    await api(`/api/proxies/${id}/rotate`, { method: "POST" });
+    showToast(`Exit IP Proxy #${id} berhasil di-rotate!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function spreadAccountsProxies() {
+  try {
+    const res = await api("/api/proxies/spread", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    showToast(`${res.total} akun disebar merata (${res.reassigned} diperbarui).`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function connectUrnetwork() {
+  const raw = (document.getElementById("urCredentialInput")?.value || "").trim();
+  if (!raw) return showToast("Masukkan URnetwork API Key (urn_...) atau Auth Code dulu.", true);
+  const btn = document.getElementById("btnUrConnect");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Menghubungkan...";
+  }
+  const payload = raw.startsWith("urn_") ? { api_key: raw } : { auth_code: raw };
+  try {
+    const res = await api("/api/urnetwork/connect", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    document.getElementById("urCredentialInput").value = "";
+    showToast(`URnetwork terhubung! ${res.synced} proxy disinkronkan ke Smart Pool.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Connect & Sync ur.io";
+    }
+  }
+}
+
+async function syncUrnetwork() {
+  showToast("Sinkronisasi proxy dari ur.io...");
+  try {
+    const res = await api("/api/urnetwork/sync", { method: "POST" });
+    showToast(`Sync ur.io selesai: ${res.synced} proxy di Smart Pool!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function disconnectUrnetwork() {
+  if (!confirm("Putuskan koneksi API URnetwork?")) return;
+  try {
+    await api("/api/urnetwork/disconnect", { method: "DELETE" });
+    showToast("Koneksi URnetwork diputuskan.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function provisionUrnetwork() {
+  const rawC = document.getElementById("urProvCountries")?.value || "AUTO";
+  const countries = rawC.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const protocol = document.getElementById("urProvProto")?.value || "socks5h";
+  const count_per_country = Number(document.getElementById("urProvCount")?.value) || 1;
+  const btn = document.getElementById("btnUrProvision");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Membuat proxy...";
+  }
+  try {
+    const res = await api("/api/urnetwork/provision", {
+      method: "POST",
+      body: JSON.stringify({ countries, count_per_country, protocol, residential_only: true, unique_exit: true }),
+    });
+    showToast(`URnetwork: ${res.created} sticky proxy dibuat` + (res.errors?.length ? ` (${res.errors[0]})` : "!"), res.created === 0);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "+ Auto-Create Sticky Residential Proxies";
+    }
   }
 }
 
@@ -2627,9 +3097,10 @@ async function deleteProxy(id) {
   }
 }
 
-async function clearAllProxies() {
+async function clearAllProxies(poolType = "custom") {
+  if (!confirm(`Hapus semua proxy di ${poolType === "smart" ? "Smart Proxy Pool" : "My Proxies"}?`)) return;
   try {
-    const res = await api("/api/proxies", { method: "DELETE" });
+    const res = await api(`/api/proxies?pool_type=${encodeURIComponent(poolType)}`, { method: "DELETE" });
     showToast(`Menghapus ${res.removed} proxy.`);
     await refreshOnce();
   } catch (err) {

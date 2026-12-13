@@ -20,6 +20,7 @@ from config import (
     lock_file_permissions,
 )
 import db
+from proxy_bridge import SmartProxyBridge, expand_gateway_template, test_proxy_health
 from vault import CookieVault
 
 TRACKSTATS_PREFIX = "[TRACKSTATS]"
@@ -73,16 +74,239 @@ class FleetManager:
         self._launch_task: asyncio.Task | None = None
         self._monitor_task: asyncio.Task | None = None
         self._running = False
+        self.proxy_bridge = SmartProxyBridge(
+            resolve_upstream=self.resolve_account_upstream_proxy,
+            on_traffic=self._on_proxy_traffic,
+            on_failure=self._on_proxy_failure,
+        )
+
+    def _on_proxy_traffic(self, proxy_id: int, delta_bytes: int) -> None:
+        try:
+            if proxy_id == -999:
+                db.add_provider_bytes("premium_gateway", delta_bytes)
+            elif proxy_id > 0:
+                db.add_proxy_bytes(proxy_id, delta_bytes)
+        except Exception:
+            pass
+
+    def _on_proxy_failure(self, account_id: int, proxy_id: int, err: str) -> None:
+        try:
+            if proxy_id == -999:
+                import secrets as _sec
+                db.rotate_account_session_salt(account_id, _sec.token_hex(3))
+                self.push_event("warn", f"Premium Gateway: rotate sticky session untuk akun #{account_id} ({err[:80]}).", account_id)
+                return
+            p = db.get_proxy(proxy_id)
+            fails = int(p.get("fail_count", 0)) + 1 if p else 1
+            health = "dead" if fails >= 3 else "unstable"
+            db.update_proxy_health(proxy_id, health=health, fail_delta=1)
+            db.set_account_proxy(account_id, None)
+            self.push_event("warn", f"SmartProxy failover: Proxy #{proxy_id} ({health}) -> pindah akun #{account_id}.", account_id)
+        except Exception:
+            pass
+
+    def _candidates_for_vault(self, vault_obj: dict[str, Any] | None, all_proxies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        enabled = [p for p in all_proxies if p["enabled"] and p.get("health") != "dead"]
+        if not enabled:
+            enabled = [p for p in all_proxies if p["enabled"]]
+        if not enabled:
+            return []
+
+        mode = (vault_obj or {}).get("proxy_mode") or "smart"
+        if mode == "direct":
+            return []
+
+        smart_pool = [p for p in enabled if p.get("pool_type") == "smart"]
+        custom_pool = [p for p in enabled if p.get("pool_type") != "smart"]
+
+        if mode == "custom":
+            grp = ((vault_obj or {}).get("proxy_group") or "Default").strip()
+            in_grp = [p for p in custom_pool if (p.get("group_name") or "Default") == grp]
+            if in_grp:
+                return in_grp
+            if custom_pool:
+                return custom_pool
+            return smart_pool or enabled
+
+        if mode == "countries":
+            wanted = {str(c).upper() for c in ((vault_obj or {}).get("proxy_countries") or []) if str(c).strip()}
+            base = smart_pool or enabled
+            if wanted:
+                matched = [p for p in base if (p.get("country") or "").upper() in wanted]
+                if matched:
+                    return matched
+            return base
+
+        return smart_pool or enabled
+
+    def _score_proxy(self, p: dict[str, Any]) -> float:
+        health = p.get("health") or "untested"
+        penalty = 0.0
+        if health == "dead":
+            penalty += 10000.0
+        elif health == "unstable":
+            penalty += 500.0
+        elif health == "busy":
+            penalty += 80.0
+        penalty += float(p.get("fail_count") or 0) * 60.0
+        load = float(p.get("assigned_accounts") or 0) * 25.0
+        ping = float(p.get("ping_ms") or 120.0) / 10.0
+        return penalty + load + ping
+
+    def _resolve_premium_gateway(self, acc: dict[str, Any], vault_obj: dict[str, Any] | None) -> tuple[str, str | None]:
+        """Return (status, expanded_url) where status is 'ok' | 'fallback_standard' | 'pause'."""
+        cfg = db.get_provider_config("premium_gateway")
+        if not cfg or not cfg.get("encrypted_secret"):
+            return "fallback_standard", None
+        meta = cfg.get("meta") or {}
+        quota_gb = float(meta.get("quota_gb") or 0.0)
+        bytes_used = int(meta.get("bytes_used") or 0)
+        used_gb = bytes_used / 1_000_000_000.0
+        depletion = meta.get("depletion_mode") or "fallback_standard"
+        if quota_gb > 0.0 and used_gb >= quota_gb:
+            return ("pause" if depletion == "pause" else "fallback_standard"), None
+
+        try:
+            tpl = self.vault.decrypt(cfg["encrypted_secret"])
+        except Exception:
+            return "fallback_standard", None
+        countries = (vault_obj or {}).get("proxy_countries") or []
+        default_cc = meta.get("default_country") or "SG"
+        cc = countries[acc["id"] % len(countries)] if countries else default_cc
+        salt = acc.get("proxy_session_salt") or "s1"
+        ttl = int(meta.get("session_ttl_min") or 60)
+        expanded = expand_gateway_template(tpl, acc["id"], session_salt=salt, country=cc, session_ttl_min=ttl)
+        return "ok", expanded
+
+    def resolve_account_upstream_proxy(self, account_id: int) -> tuple[int | None, str | None]:
+        acc = db.get_account_with_secret(account_id)
+        if not acc:
+            return None, None
+        vault_obj = db.get_vault(acc["vault_id"]) if acc.get("vault_id") else None
+        mode = (vault_obj or {}).get("proxy_mode") or "smart"
+        if mode == "direct":
+            return None, None
+
+        if mode == "premium":
+            st, prem_url = self._resolve_premium_gateway(acc, vault_obj)
+            if st == "ok" and prem_url:
+                return -999, prem_url
+            if st == "pause":
+                return None, None
+            # Else fall through gracefully to Standard Smart Proxy Pool
+
+        all_proxies = db.list_proxies(include_secret=True)
+        candidates = self._candidates_for_vault(vault_obj, all_proxies)
+        if not candidates:
+            return None, None
+
+        assigned_id = acc.get("assigned_proxy_id")
+        chosen = None
+        if assigned_id:
+            for c in candidates:
+                if c["id"] == assigned_id and c.get("health") not in ("dead", "unstable"):
+                    chosen = c
+                    break
+
+        if chosen is None:
+            chosen = min(candidates, key=self._score_proxy)
+            db.set_account_proxy(account_id, int(chosen["id"]))
+
+        try:
+            return int(chosen["id"]), self.vault.decrypt(chosen["encrypted_url"])
+        except Exception:
+            return None, None
 
     def pick_proxy_url(self, account_id: int) -> str | None:
-        proxies = [p for p in db.list_proxies(include_secret=True) if p["enabled"]]
+        _, url = self.resolve_account_upstream_proxy(account_id)
+        return url
+
+    def get_worker_proxy_url(self, account_id: int) -> str | None:
+        """Return local SmartProxy Bridge URL so rove.exe / urllib work with socks5h://, https:// (URnetwork), & http://."""
+        pid, upstream = self.resolve_account_upstream_proxy(account_id)
+        if not pid or not upstream:
+            return None
+        if self.proxy_bridge.port:
+            return self.proxy_bridge.local_url_for_account(account_id)
+        return upstream
+
+    def spread_accounts_evenly(self, vault_id: int | None = None) -> dict[str, Any]:
+        accounts = [a for a in db.list_accounts() if vault_id is None or a.get("vault_id") == vault_id]
+        all_proxies = db.list_proxies(include_secret=False)
+        vault_cache = {v["id"]: v for v in db.list_vaults()}
+        load_map: dict[int, int] = {p["id"]: 0 for p in all_proxies}
+        moved = 0
+        for a in accounts:
+            v = vault_cache.get(a.get("vault_id"))
+            if v and v.get("proxy_mode") == "direct":
+                if a.get("assigned_proxy_id") is not None:
+                    db.set_account_proxy(a["id"], None)
+                    moved += 1
+                continue
+            cands = self._candidates_for_vault(v, all_proxies)
+            if not cands:
+                continue
+            chosen = min(
+                cands,
+                key=lambda p: (
+                    1 if p.get("health") in ("unstable", "dead") else 0,
+                    load_map.get(p["id"], 0),
+                    float(p.get("ping_ms") or 120.0),
+                ),
+            )
+            load_map[chosen["id"]] = load_map.get(chosen["id"], 0) + 1
+            if a.get("assigned_proxy_id") != chosen["id"]:
+                db.set_account_proxy(a["id"], int(chosen["id"]))
+                moved += 1
+        self.push_event("success", f"SmartProxy: {len(accounts)} akun disebar merata ({moved} berpindah proxy).")
+        return {"total": len(accounts), "reassigned": moved}
+
+    async def test_proxies(self, proxy_ids: list[int] | None = None, pool_type: str | None = None) -> dict[str, Any]:
+        proxies = db.list_proxies(include_secret=True, pool_type=pool_type)
+        if proxy_ids:
+            wanted = set(proxy_ids)
+            proxies = [p for p in proxies if p["id"] in wanted]
         if not proxies:
-            return None
-        chosen = proxies[account_id % len(proxies)]
-        try:
-            return self.vault.decrypt(chosen["encrypted_url"])
-        except Exception:
-            return None
+            return {"total": 0, "healthy": 0, "busy": 0, "dead": 0, "results": []}
+
+        sem = asyncio.Semaphore(16)
+        results: list[dict[str, Any]] = []
+        counts = {"total": len(proxies), "healthy": 0, "busy": 0, "dead": 0}
+
+        async def _probe_one(p: dict[str, Any]) -> None:
+            pid = int(p["id"])
+            try:
+                raw_url = self.vault.decrypt(p["encrypted_url"])
+            except Exception as exc:
+                counts["dead"] += 1
+                db.update_proxy_health(pid, health="dead", fail_delta=1)
+                results.append({"id": pid, "ok": False, "error": f"Decrypt error: {exc}"})
+                return
+            async with sem:
+                res = await test_proxy_health(raw_url, timeout=10.0)
+            if res["ok"]:
+                ping = float(res["ping_ms"])
+                health = "busy" if ping >= 900.0 else "healthy"
+                counts[health] += 1
+                db.update_proxy_health(
+                    pid,
+                    health=health,
+                    ping_ms=ping,
+                    country=res["country"] or p.get("country") or "",
+                    exit_ip=res["exit_ip"] or "",
+                    reset_fails=True,
+                )
+            else:
+                counts["dead"] += 1
+                db.update_proxy_health(pid, health="dead", ping_ms=float(res["ping_ms"]), fail_delta=1)
+            results.append({"id": pid, **res})
+
+        await asyncio.gather(*(_probe_one(p) for p in proxies))
+        self.push_event(
+            "success" if counts["healthy"] > 0 else "warn",
+            f"Proxy Check ({counts['total']}): {counts['healthy']} Healthy · {counts['busy']} Slow/Busy · {counts['dead']} Dead",
+        )
+        return {**counts, "results": results}
 
     def register_remote_heartbeat(
         self,
@@ -236,6 +460,7 @@ class FleetManager:
 
     async def start_background_tasks(self) -> None:
         self._running = True
+        await self.proxy_bridge.start()
         if self._monitor_task is None or self._monitor_task.done():
             self._monitor_task = asyncio.create_task(self._monitor_loop())
 
@@ -246,6 +471,7 @@ class FleetManager:
         if self._monitor_task and not self._monitor_task.done():
             self._monitor_task.cancel()
         await self.stop_all()
+        await self.proxy_bridge.stop()
 
     def get_logs(self, account_id: int) -> list[str]:
         worker = self.workers.get(account_id)
@@ -550,7 +776,7 @@ class FleetManager:
                 counts["other_error"] += 1
                 db.set_account_status(aid, "issue", f"Decrypt error: {exc}")
                 return
-            proxy_url = self.pick_proxy_url(aid)
+            proxy_url = self.get_worker_proxy_url(aid)
             async with sem:
                 kind, primary, activity, err = await asyncio.to_thread(_probe, cookie, proxy_url)
             counts[kind] += 1
@@ -747,7 +973,7 @@ class FleetManager:
                     env["ROVE_DATA_ROOT"] = str(data_root)
                 if profile.get("no_game_scripts"):
                     env["ROVE_NO_GAME_SCRIPTS"] = "1"
-                proxy_url = self.pick_proxy_url(aid)
+                proxy_url = self.get_worker_proxy_url(aid)
                 if proxy_url:
                     env["ROVE_PROXY"] = proxy_url
                 if profile.get("afk"):

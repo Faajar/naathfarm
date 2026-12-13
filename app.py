@@ -32,6 +32,8 @@ from config import (
     lock_file_permissions,
 )
 import db
+from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_proxy_url, test_proxy_health
+import urnetwork
 from vault import CookieVault
 from worker import FleetManager
 
@@ -169,6 +171,8 @@ class VaultPayload(BaseModel):
     game_id: int | None = None
     color: str = Field(default="#10b981", max_length=16)
     proxy_group: str = Field(default="Default", max_length=40)
+    proxy_mode: str = Field(default="smart", max_length=20)
+    proxy_countries: list[str] = Field(default_factory=list)
     notes: str = Field(default="", max_length=200)
 
 
@@ -202,10 +206,53 @@ class ProfilePayload(BaseModel):
 class ProxyBulkImport(BaseModel):
     raw_lines: str
     group_name: str = Field(default="Default", max_length=40)
+    pool_type: str = Field(default="custom", max_length=16)
+    country: str = Field(default="", max_length=8)
 
 
 class ProxyToggle(BaseModel):
     enabled: bool
+
+
+class ProxyTestRequest(BaseModel):
+    proxy_ids: list[int] | None = None
+    pool_type: str | None = None
+
+
+class ProxySpreadRequest(BaseModel):
+    vault_id: int | None = None
+
+
+class UrConnectPayload(BaseModel):
+    api_key: str = ""
+    auth_code: str = ""
+
+
+class UrProvisionPayload(BaseModel):
+    countries: list[str] = Field(default_factory=lambda: ["AUTO"])
+    count_per_country: int = Field(default=1, ge=1, le=20)
+    protocol: str = Field(default="socks5h", max_length=16)
+    residential_only: bool = True
+    unique_exit: bool = True
+
+
+class PremiumGatewayPayload(BaseModel):
+    provider_name: str = Field(default="Residential Gateway", max_length=64)
+    template_url: str = Field(default="", max_length=500)
+    default_country: str = Field(default="SG", max_length=8)
+    session_ttl_min: int = Field(default=60, ge=10, le=1440)
+    quota_gb: float = Field(default=0.0, ge=0.0, le=100000.0)
+    cost_per_gb: float = Field(default=0.70, ge=0.0, le=50.0)
+    depletion_mode: str = Field(default="fallback_standard", max_length=24)
+
+
+class PremiumTopupPayload(BaseModel):
+    add_gb: float = Field(ge=0.0, le=100000.0)
+    reset_used: bool = False
+
+
+class PremiumFallbackPayload(BaseModel):
+    depletion_mode: str = Field(default="fallback_standard", max_length=24)
 
 
 class FleetStartRequest(BaseModel):
@@ -466,6 +513,105 @@ def build_state_snapshot() -> dict[str, Any]:
         if len(rarity_holders[r]) > 0 or r in ("Secret", "Mythic", "Legendary", "Epic", "Rare")
     ]
 
+    proxies_list = db.list_proxies(include_secret=False)
+    ur_cfg = db.get_provider_config("urnetwork")
+    smart_proxies = [p for p in proxies_list if p.get("pool_type") == "smart"]
+    custom_proxies = [p for p in proxies_list if p.get("pool_type") != "smart"]
+
+    country_buckets: dict[str, list[dict[str, Any]]] = {}
+    for p in (smart_proxies or proxies_list):
+        if not p["enabled"]:
+            continue
+        cc = (p.get("country") or "").upper()
+        if cc:
+            country_buckets.setdefault(cc, []).append(p)
+    countries_summary: list[dict[str, Any]] = []
+    seen_cc: set[str] = set()
+    for cinfo in urnetwork.POPULAR_COUNTRIES:
+        cc = cinfo["code"]
+        seen_cc.add(cc)
+        plist = country_buckets.get(cc, [])
+        healthy_n = sum(1 for p in plist if p.get("health") in ("healthy", "untested"))
+        unstable_n = sum(1 for p in plist if p.get("health") in ("unstable", "dead"))
+        assigned_n = sum(int(p.get("assigned_accounts") or 0) for p in plist)
+        pings = [float(p["ping_ms"]) for p in plist if float(p.get("ping_ms") or 0) > 0]
+        avg_ping = round(sum(pings) / len(pings), 0) if pings else 0
+        if not plist:
+            load_label = "None"
+        elif unstable_n >= len(plist):
+            load_label = "Unstable"
+        elif assigned_n >= len(plist) * 15 or avg_ping >= 850:
+            load_label = "Busy"
+        elif assigned_n >= len(plist) * 5 or avg_ping >= 450:
+            load_label = "Average"
+        else:
+            load_label = "Quiet"
+        countries_summary.append(
+            {
+                "code": cc,
+                "name": cinfo["name"],
+                "count": len(plist),
+                "healthy": healthy_n,
+                "accounts": assigned_n,
+                "avg_ping_ms": avg_ping,
+                "status": load_label,
+            }
+        )
+    for cc, plist in sorted(country_buckets.items()):
+        if cc in seen_cc:
+            continue
+        countries_summary.append(
+            {
+                "code": cc,
+                "name": cc,
+                "count": len(plist),
+                "healthy": sum(1 for p in plist if p.get("health") in ("healthy", "untested")),
+                "accounts": sum(int(p.get("assigned_accounts") or 0) for p in plist),
+                "avg_ping_ms": 0,
+                "status": "Quiet",
+            }
+        )
+
+    prem_cfg = db.get_provider_config("premium_gateway")
+    prem_meta = (prem_cfg or {}).get("meta") or {}
+    prem_bytes = int(prem_meta.get("bytes_used") or 0)
+    prem_used_gb = round(prem_bytes / 1_000_000_000.0, 4)
+    prem_quota_gb = float(prem_meta.get("quota_gb") or 0.0)
+    prem_left_gb = round(max(0.0, prem_quota_gb - prem_used_gb), 3) if prem_quota_gb > 0 else 0.0
+    prem_accounts = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium")
+    prem_running = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium" and a["status"] == "running")
+
+    smartproxy_summary = {
+        "bridge_port": fleet.proxy_bridge.port,
+        "smart_count": len(smart_proxies),
+        "smart_enabled": sum(1 for p in smart_proxies if p["enabled"]),
+        "custom_count": len(custom_proxies),
+        "healthy_count": sum(1 for p in proxies_list if p["enabled"] and p.get("health") in ("healthy", "untested")),
+        "accounts_assigned": sum(1 for a in accounts if a.get("assigned_proxy_id") or a.get("vault_proxy_mode") == "premium"),
+        "total_bytes": sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes,
+        "urnetwork_connected": ur_cfg is not None,
+        "urnetwork_meta": (ur_cfg or {}).get("meta", {}),
+        "countries": countries_summary,
+        "premium": {
+            "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
+            "provider_name": prem_meta.get("provider_name") or "Not configured",
+            "display_host": prem_meta.get("display_host") or "",
+            "default_country": prem_meta.get("default_country") or "SG",
+            "session_ttl_min": int(prem_meta.get("session_ttl_min") or 60),
+            "quota_gb": prem_quota_gb,
+            "bytes_used": prem_bytes,
+            "used_gb": prem_used_gb,
+            "left_gb": prem_left_gb,
+            "cost_per_gb": float(prem_meta.get("cost_per_gb") or 0.70),
+            "depletion_mode": prem_meta.get("depletion_mode") or "fallback_standard",
+            "last_ping_ms": float(prem_meta.get("last_ping_ms") or 0.0),
+            "last_exit_ip": prem_meta.get("last_exit_ip") or "",
+            "last_country": prem_meta.get("last_country") or "",
+            "accounts_total": prem_accounts,
+            "accounts_running": prem_running,
+        },
+    }
+
     return {
         "host": fleet.host_metrics(),
         "remote_nodes": fleet.get_online_remote_nodes(),
@@ -510,7 +656,8 @@ def build_state_snapshot() -> dict[str, Any]:
         "vaults": db.list_vaults(),
         "scripts": db.list_scripts(),
         "profiles": db.list_profiles(),
-        "proxies": db.list_proxies(include_secret=False),
+        "proxies": proxies_list,
+        "smartproxy": smartproxy_summary,
         "game_settings": db.get_game_settings(),
         "events": list(fleet.events),
     }
@@ -783,9 +930,11 @@ async def create_vault_api(payload: VaultPayload):
             game_id=payload.game_id,
             color=payload.color,
             proxy_group=payload.proxy_group,
+            proxy_mode=payload.proxy_mode,
+            proxy_countries=payload.proxy_countries,
             notes=payload.notes,
         )
-        fleet.push_event("success", f"Vault baru '{payload.name}' dibuat.")
+        fleet.push_event("success", f"Vault baru '{payload.name}' dibuat ({payload.proxy_mode} proxy).")
         return {"id": vid}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -801,6 +950,8 @@ async def update_vault_api(vault_id: int, payload: VaultPayload):
             game_id=payload.game_id,
             color=payload.color,
             proxy_group=payload.proxy_group,
+            proxy_mode=payload.proxy_mode,
+            proxy_countries=payload.proxy_countries,
             notes=payload.notes,
             vault_id=vault_id,
         )
@@ -931,66 +1082,359 @@ async def remove_profile(profile_id: int):
     return {"ok": True}
 
 
-def normalize_proxy_line(raw: str) -> tuple[str, str] | None:
-    """Parse flexible proxy formats: http://u:p@ip:port, ip:port:user:pass, user:pass@ip:port, ip:port."""
+def normalize_proxy_line(raw: str) -> tuple[str, str, str] | None:
+    """Parse flexible proxy formats: socks5h://, socks5://, https://<token>.<host>:<port> (URnetwork), http://, ip:port:user:pass."""
     s = raw.strip()
     if not s or s.startswith("#"):
         return None
-    if s.startswith(("http://", "https://", "socks5://")):
-        url = s
-        after = s.split("://", 1)[1]
-        if "@" in after:
-            host = after.split("@", 1)[1].split("/", 1)[0]
-            return f"{host} (auth)", url
-        return after.split("/", 1)[0], url
-    if "@" in s:
-        host = s.split("@", 1)[1].split("/", 1)[0]
-        return f"{host} (auth)", f"http://{s}"
-    parts = s.split(":")
-    if len(parts) == 4:
-        ip, port, user, pwd = (p.strip() for p in parts)
-        if ip and port.isdigit():
-            return f"{ip}:{port} (auth)", f"http://{user}:{pwd}@{ip}:{port}"
-    if len(parts) == 2 and parts[1].strip().isdigit():
-        return f"{parts[0].strip()}:{parts[1].strip()}", f"http://{parts[0].strip()}:{parts[1].strip()}"
-    return None
+    try:
+        parsed = parse_proxy_url(s)
+        display, proto = mask_proxy_display(parsed["url"])
+        return display, parsed["url"], proto
+    except Exception:
+        return None
 
 
 @app.post("/api/proxies/bulk")
-async def bulk_import_proxies(payload: ProxyBulkImport):
+async def bulk_import_proxies(payload: ProxyBulkImport, request: Request):
+    pool_type = "smart" if payload.pool_type == "smart" else "custom"
+    if pool_type == "smart":
+        _require_owner(request)
     added = 0
     for raw in payload.raw_lines.splitlines():
         parsed = normalize_proxy_line(raw)
         if not parsed:
             continue
-        display, url = parsed
-        db.add_proxy(display, vault.encrypt(url), payload.group_name.strip() or "Default")
+        display, url, proto = parsed
+        db.add_proxy(
+            display=display,
+            encrypted_url=vault.encrypt(url),
+            group_name=payload.group_name.strip() or ("SmartPool" if pool_type == "smart" else "Default"),
+            pool_type=pool_type,
+            protocol=proto,
+            country=payload.country.strip().upper(),
+        )
         added += 1
     if added == 0:
-        raise HTTPException(status_code=400, detail="Format proxy tidak dikenali. Gunakan ip:port:user:pass atau http://user:pass@ip:port.")
-    fleet.push_event("success", f"Berhasil import {added} proxy ke Proxy Pool (terenkripsi AES-256-GCM).")
-    return {"added": added}
+        raise HTTPException(
+            status_code=400,
+            detail="Format proxy tidak dikenali. Gunakan socks5h://token:x@host:port, https://token.host:port, http://user:pass@ip:port, atau ip:port:user:pass.",
+        )
+    label = "Smart Proxy Pool" if pool_type == "smart" else "My Proxies"
+    fleet.push_event("success", f"Berhasil import {added} proxy ke {label} (AES-256-GCM).")
+    return {"added": added, "pool_type": pool_type}
+
+
+@app.post("/api/proxies/test")
+async def test_proxies_api(payload: ProxyTestRequest | None = None):
+    pids = payload.proxy_ids if payload else None
+    ptype = payload.pool_type if payload else None
+    return await fleet.test_proxies(proxy_ids=pids, pool_type=ptype)
+
+
+@app.post("/api/proxies/spread")
+async def spread_proxies_api(payload: ProxySpreadRequest | None = None):
+    vid = payload.vault_id if payload else None
+    return fleet.spread_accounts_evenly(vault_id=vid)
+
+
+@app.post("/api/proxies/{proxy_id}/rotate")
+async def rotate_proxy_api(proxy_id: int, request: Request):
+    p = db.get_proxy(proxy_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
+    if p.get("external_id"):
+        _require_owner(request)
+        cfg = db.get_provider_config("urnetwork")
+        if not cfg or not cfg.get("encrypted_secret"):
+            raise HTTPException(status_code=400, detail="URnetwork API Key belum terhubung.")
+        token = vault.decrypt(cfg["encrypted_secret"])
+        try:
+            await urnetwork.rotate_ur_proxy_exit(token, p["external_id"])
+            res = await fleet.test_proxies(proxy_ids=[proxy_id])
+            fleet.push_event("success", f"URnetwork exit IP untuk Proxy #{proxy_id} berhasil di-rotate.")
+            return {"ok": True, "rotated": True, "test": res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    res = await fleet.test_proxies(proxy_ids=[proxy_id])
+    return {"ok": True, "rotated": False, "test": res}
 
 
 @app.patch("/api/proxies/{proxy_id}")
-async def patch_proxy(proxy_id: int, payload: ProxyToggle):
-    if not db.toggle_proxy(proxy_id, payload.enabled):
+async def patch_proxy(proxy_id: int, payload: ProxyToggle, request: Request):
+    p = db.get_proxy(proxy_id)
+    if not p:
         raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
+    if p.get("pool_type") == "smart":
+        _require_owner(request)
+    db.toggle_proxy(proxy_id, payload.enabled)
     return {"ok": True}
 
 
 @app.delete("/api/proxies/{proxy_id}")
-async def remove_proxy(proxy_id: int):
-    if not db.delete_proxy(proxy_id):
+async def remove_proxy(proxy_id: int, request: Request):
+    p = db.get_proxy(proxy_id)
+    if not p:
         raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
+    if p.get("pool_type") == "smart":
+        _require_owner(request)
+    db.delete_proxy(proxy_id)
     return {"ok": True}
 
 
 @app.delete("/api/proxies")
-async def remove_all_proxies():
-    removed = db.clear_proxies()
+async def remove_all_proxies(request: Request, pool_type: str | None = None):
+    if pool_type != "custom":
+        _require_owner(request)
+    removed = db.clear_proxies(pool_type=pool_type)
     fleet.push_event("info", f"Menghapus {removed} proxy dari pool.")
     return {"removed": removed}
+
+
+# ---------- URnetwork (ur.io) SmartProxy Provider Endpoints (Owner Only) ----------
+
+async def _sync_urnetwork_token(token: str) -> int:
+    proxies = await urnetwork.list_ur_proxies(token)
+    synced = 0
+    for item in proxies:
+        chosen = item.get("socks_url") or item.get("https_url")
+        if not chosen:
+            continue
+        try:
+            display, proto = mask_proxy_display(chosen)
+        except Exception:
+            continue
+        db.add_proxy(
+            display=display,
+            encrypted_url=vault.encrypt(chosen),
+            group_name="URnetwork",
+            pool_type="smart",
+            protocol=proto,
+            country=item.get("country") or "",
+            external_id=item.get("external_id") or "",
+        )
+        synced += 1
+    return synced
+
+
+@app.post("/api/urnetwork/connect")
+async def connect_urnetwork_api(payload: UrConnectPayload, request: Request):
+    _require_owner(request)
+    raw_in = (payload.api_key or payload.auth_code or "").strip()
+    if not raw_in:
+        raise HTTPException(status_code=400, detail="Masukkan URnetwork API Key (urn_...) atau Auth Code dari ur.io.")
+
+    token = ""
+    # Auto-detect credential type:
+    # 1. Long-lived API key starts with "urn_"
+    # 2. Raw JWT starts with "eyJ" (3 dot-separated parts)
+    # 3. Everything else (including long URnetwork Auth Codes!) -> exchange via POST /auth/code-login
+    is_api_key = raw_in.startswith("urn_")
+    is_jwt = raw_in.startswith("eyJ") and raw_in.count(".") == 2
+
+    if is_api_key:
+        token = raw_in
+    elif is_jwt:
+        # Try as Bearer JWT first; if rejected, try exchanging as auth_code
+        try:
+            synced = await _sync_urnetwork_token(raw_in)
+            token = raw_in
+        except Exception:
+            token = ""
+    if not token:
+        try:
+            token = await urnetwork.exchange_auth_code_for_api_key(raw_in)
+        except Exception as exc:
+            # Final fallback: try raw_in directly as Bearer token in case it's a custom API key format
+            try:
+                await _sync_urnetwork_token(raw_in)
+                token = raw_in
+            except Exception:
+                msg = f"Gagal auth URnetwork: {exc}"
+                fleet.push_event("error", msg)
+                raise HTTPException(status_code=400, detail=msg)
+
+    try:
+        synced = await _sync_urnetwork_token(token)
+    except Exception as exc:
+        msg = f"Gagal sync proxy URnetwork: {exc}"
+        fleet.push_event("error", msg)
+        raise HTTPException(status_code=400, detail=msg)
+
+    db.save_provider_config(
+        "urnetwork",
+        vault.encrypt(token),
+        {"synced_count": synced, "key_prefix": token[:10] + "…"},
+    )
+    fleet.push_event("success", f"[Owner] URnetwork (ur.io) terhubung! {synced} proxy disinkronkan ke Smart Proxy Pool.")
+    return {"ok": True, "synced": synced}
+
+
+@app.delete("/api/urnetwork/disconnect")
+async def disconnect_urnetwork_api(request: Request):
+    _require_owner(request)
+    db.delete_provider_config("urnetwork")
+    fleet.push_event("info", "[Owner] Koneksi API URnetwork diputuskan.")
+    return {"ok": True}
+
+
+@app.post("/api/urnetwork/sync")
+async def sync_urnetwork_api(request: Request):
+    _require_owner(request)
+    cfg = db.get_provider_config("urnetwork")
+    if not cfg or not cfg.get("encrypted_secret"):
+        raise HTTPException(status_code=400, detail="URnetwork belum terhubung.")
+    token = vault.decrypt(cfg["encrypted_secret"])
+    try:
+        synced = await _sync_urnetwork_token(token)
+        db.save_provider_config(
+            "urnetwork",
+            cfg["encrypted_secret"],
+            {**(cfg.get("meta") or {}), "synced_count": synced},
+        )
+        fleet.push_event("success", f"[Owner] Sync URnetwork selesai: {synced} proxy aktif di Smart Proxy Pool.")
+        return {"ok": True, "synced": synced}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/urnetwork/provision")
+async def provision_urnetwork_api(payload: UrProvisionPayload, request: Request):
+    _require_owner(request)
+    cfg = db.get_provider_config("urnetwork")
+    if not cfg or not cfg.get("encrypted_secret"):
+        raise HTTPException(status_code=400, detail="Hubungkan URnetwork API Key dulu.")
+    token = vault.decrypt(cfg["encrypted_secret"])
+    created_ids: list[int] = []
+    errors: list[str] = []
+    countries = payload.countries or ["AUTO"]
+    for cc in countries:
+        for idx in range(payload.count_per_country):
+            try:
+                res = await urnetwork.create_ur_proxy(
+                    token=token,
+                    country_query=cc,
+                    protocol=payload.protocol,
+                    residential_only=payload.residential_only,
+                    unique_exit=payload.unique_exit,
+                    device_name=f"NaathFarm-{cc.upper()}-{idx + 1}",
+                )
+                display, proto = mask_proxy_display(res["url"])
+                pid = db.add_proxy(
+                    display=display,
+                    encrypted_url=vault.encrypt(res["url"]),
+                    group_name="URnetwork",
+                    pool_type="smart",
+                    protocol=proto,
+                    country=res["country"],
+                    external_id=res["external_id"],
+                )
+                created_ids.append(pid)
+            except Exception as exc:
+                errors.append(f"{cc}: {exc}")
+    if created_ids:
+        await fleet.test_proxies(proxy_ids=created_ids)
+    fleet.push_event(
+        "success" if created_ids else "error",
+        f"[Owner] Provision URnetwork: {len(created_ids)} proxy baru dibuat" + (f" ({len(errors)} gagal)" if errors else "."),
+    )
+    return {"created": len(created_ids), "proxy_ids": created_ids, "errors": errors[:5]}
+
+
+# ---------- Premium Proxy (Residential Sticky Gateway) Endpoints ----------
+
+@app.post("/api/premium-proxy/config")
+async def save_premium_gateway_api(payload: PremiumGatewayPayload, request: Request):
+    _require_owner(request)
+    existing = db.get_provider_config("premium_gateway")
+    prev_meta = (existing or {}).get("meta") or {}
+    tpl = payload.template_url.strip()
+
+    if tpl:
+        # Validate template parses cleanly after expanding sample placeholders
+        sample = expand_gateway_template(tpl, 1, "t1", payload.default_country or "SG", payload.session_ttl_min)
+        try:
+            display_host, _ = mask_proxy_display(sample)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Format Gateway Template tidak valid: {exc}")
+        enc_secret = vault.encrypt(tpl)
+    elif existing and existing.get("encrypted_secret"):
+        enc_secret = existing["encrypted_secret"]
+        display_host = prev_meta.get("display_host", "")
+    else:
+        raise HTTPException(status_code=400, detail="Masukkan URL Gateway Template dulu (misal http://user-session-{session}:pass@gate.provider.com:7000).")
+
+    mode = "pause" if payload.depletion_mode == "pause" else "fallback_standard"
+    meta = {
+        **prev_meta,
+        "provider_name": payload.provider_name.strip() or "Residential Gateway",
+        "display_host": display_host,
+        "default_country": (payload.default_country or "SG").strip().upper(),
+        "session_ttl_min": payload.session_ttl_min,
+        "quota_gb": payload.quota_gb,
+        "cost_per_gb": payload.cost_per_gb,
+        "depletion_mode": mode,
+        "bytes_used": int(prev_meta.get("bytes_used") or 0),
+    }
+    db.save_provider_config("premium_gateway", enc_secret, meta)
+    fleet.push_event("success", f"[Owner] Premium Proxy Gateway '{meta['provider_name']}' disimpan (AES-256-GCM).")
+    return {"ok": True, "display_host": display_host}
+
+
+@app.post("/api/premium-proxy/test")
+async def test_premium_gateway_api(request: Request):
+    _require_owner(request)
+    cfg = db.get_provider_config("premium_gateway")
+    if not cfg or not cfg.get("encrypted_secret"):
+        raise HTTPException(status_code=400, detail="Premium Proxy Gateway belum dikonfigurasi.")
+    meta = cfg.get("meta") or {}
+    tpl = vault.decrypt(cfg["encrypted_secret"])
+    cc = meta.get("default_country") or "SG"
+    ttl = int(meta.get("session_ttl_min") or 60)
+    sample = expand_gateway_template(tpl, 999, secrets.token_hex(2), cc, ttl)
+    res = await test_proxy_health(sample, timeout=12.0)
+    if res["ok"]:
+        meta["last_ping_ms"] = res["ping_ms"]
+        meta["last_exit_ip"] = res["exit_ip"]
+        meta["last_country"] = res["country"] or cc
+        db.save_provider_config("premium_gateway", cfg["encrypted_secret"], meta)
+        fleet.push_event("success", f"Premium Gateway OK! {meta['last_country']} · {round(res['ping_ms'])} ms ({res['exit_ip']})")
+    else:
+        fleet.push_event("error", f"Premium Gateway test gagal: {res['error']}")
+    return res
+
+
+@app.post("/api/premium-proxy/topup")
+async def topup_premium_gateway_api(payload: PremiumTopupPayload, request: Request):
+    _require_owner(request)
+    cfg = db.get_provider_config("premium_gateway")
+    if not cfg:
+        raise HTTPException(status_code=400, detail="Simpan konfigurasi Premium Proxy Gateway dulu.")
+    meta = cfg.get("meta") or {}
+    if payload.reset_used:
+        meta["bytes_used"] = 0
+    meta["quota_gb"] = round(float(meta.get("quota_gb") or 0.0) + float(payload.add_gb), 2)
+    db.save_provider_config("premium_gateway", cfg["encrypted_secret"], meta)
+    fleet.push_event("success", f"[Owner] Quota Premium Proxy ditambah +{payload.add_gb} GB (total {meta['quota_gb']} GB).")
+    return {"ok": True, "quota_gb": meta["quota_gb"]}
+
+
+@app.post("/api/premium-proxy/fallback")
+async def set_premium_fallback_api(payload: PremiumFallbackPayload):
+    cfg = db.get_provider_config("premium_gateway")
+    mode = "pause" if payload.depletion_mode == "pause" else "fallback_standard"
+    if cfg:
+        meta = {**(cfg.get("meta") or {}), "depletion_mode": mode}
+        db.save_provider_config("premium_gateway", cfg["encrypted_secret"], meta)
+    return {"ok": True, "depletion_mode": mode}
+
+
+@app.delete("/api/premium-proxy/config")
+async def delete_premium_gateway_api(request: Request):
+    _require_owner(request)
+    db.delete_provider_config("premium_gateway")
+    fleet.push_event("info", "[Owner] Konfigurasi Premium Proxy Gateway dihapus.")
+    return {"ok": True}
 
 
 @app.get("/api/game-settings")

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214f" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214h" />
 </head>
 <body>
   <div class="app-shell">
@@ -627,6 +627,7 @@
                 <tr>
                   <th>Label</th>
                   <th>Vault</th>
+                  <th>Proxy</th>
                   <th>Status</th>
                   <th>Fingerprint</th>
                   <th>Role</th>
@@ -640,37 +641,155 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW: PROXIES ==================== -->
+    <!-- ==================== VIEW: STANDARD | PREMIUM | MY PROXIES ==================== -->
     <section id="view-proxies" class="view">
-      <div class="two-col">
-        <div class="card">
+      <div class="ws-subnav">
+        <button class="ws-subnav-btn active" id="btnProxySubSmart" onclick="switchProxySub('smart')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          Standard Proxy
+        </button>
+        <button class="ws-subnav-btn" id="btnProxySubPremium" onclick="switchProxySub('premium')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2l3.1 6.3L22 9.3l-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1L12 2z"/></svg>
+          Premium Proxy
+          <span class="tab-pill" id="premProxyBadge">Ready</span>
+        </button>
+        <button class="ws-subnav-btn" id="btnProxySubCustom" onclick="switchProxySub('custom')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18"/></svg>
+          My Proxies <span class="tab-pill" id="customProxyTabCnt">0</span>
+        </button>
+      </div>
+
+      <!-- SUB-VIEW 1: STANDARD PROXY (INCLUDED SMART POOL + URNETWORK) -->
+      <div id="proxySubSmart">
+        <div class="ws-ts-header" style="margin-bottom:16px;">
+          <div>
+            <h1 class="ws-ts-title">Standard Proxy</h1>
+            <p class="ws-ts-sub">Pool bawaan <strong>Smart Proxy</strong> (URnetwork / static sticky) — otomatis pilih proxy paling sehat &amp; rendah ping untuk tiap akun dengan failover otomatis.</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-ghost btn-sm" id="btnSpreadSmart" onclick="spreadAccountsProxies()">Spread Evenly</button>
+            <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Standard Pool</button>
+          </div>
+        </div>
+
+        <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px;">
+          <div class="ws-kpi-card active">
+            <div class="ws-kpi-label">Smart Pool</div>
+            <div class="ws-kpi-val mono text-emerald" id="spKpiPool">0</div>
+            <div class="ws-kpi-sub mono" id="spKpiPoolSub">0 enabled · bridge ready</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Healthy Proxies</div>
+            <div class="ws-kpi-val mono text-cyan" id="spKpiHealthy">0</div>
+            <div class="ws-kpi-sub mono" id="spKpiUrStatus">URnetwork: Not connected</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Accounts Protected</div>
+            <div class="ws-kpi-val mono" id="spKpiAssigned">0</div>
+            <div class="ws-kpi-sub">sticky per-account binding</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Web Traffic</div>
+            <div class="ws-kpi-val mono" id="spKpiTraffic">0 MB</div>
+            <div class="ws-kpi-sub">sign-in &amp; API only (game direct)</div>
+          </div>
+        </div>
+
+        <!-- Country Congestion / Availability Grid -->
+        <div class="card" style="margin-bottom:18px;">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Import Proxy Pool (AES-256-GCM)</h2>
-              <p class="card-subtitle">Otomatis dibagikan round-robin ke setiap akun untuk HTTP/HTTPS/SOCKS5 proxy routing.</p>
+              <h2 class="card-title">Country Availability &amp; Load</h2>
+              <p class="card-subtitle">Status real-time per negara — pilih mode <strong>Smart Proxy</strong> (otomatis) atau <strong>Chosen Countries</strong> di pengaturan tiap Vault.</p>
+            </div>
+            <span class="mono muted-xs" id="spBridgePill">Bridge: active</span>
+          </div>
+          <div id="spCountryGrid" class="nf-country-grid"></div>
+        </div>
+
+        <!-- Owner-Only URnetwork (ur.io) Provider Setup -->
+        <div class="card hidden" id="urOwnerPanel" style="margin-bottom:18px;border-color:rgba(16,185,129,0.32);">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">URnetwork (ur.io) SmartProxy Backend <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
+              <p class="card-subtitle">Hubungkan langganan <strong>ur.io</strong> kamu (HTTPS Free/Pro atau SOCKS5h UR Pro) agar otomatis jadi <strong>Smart Proxy Pool</strong> NaathFarm.</p>
+            </div>
+            <div class="btn-group" id="urConnectedBtns">
+              <button class="btn btn-cyan btn-sm" onclick="syncUrnetwork()">Sync dari ur.io</button>
+              <button class="btn btn-danger-ghost btn-sm" onclick="disconnectUrnetwork()">Putuskan API</button>
             </div>
           </div>
-          <div class="form-stack">
-            <div class="field">
-              <label>Group Proxy</label>
-              <input type="text" id="importProxyGroup" value="Default" placeholder="misal: Residential-ID / US" />
+
+          <div class="two-col" style="margin-top:4px;">
+            <!-- Left: Connect API Key or Auth Code + Auto-Provision -->
+            <div class="form-stack">
+              <div id="urConnectForm" class="form-stack">
+                <div class="nf-sticky-banner">
+                  <strong>Cara paling gampang konek ur.io:</strong> Buka <code>ur.io/app/account/settings</code> → buat <strong>Auth Code</strong> (5 menit) ATAU <strong>API Key (<code>urn_...</code>)</strong>, lalu paste di bawah. Kunci disimpan terenkripsi AES-256-GCM.
+                </div>
+                <div class="field">
+                  <label>URnetwork API Key (<code>urn_...</code>) atau 5-Min Auth Code</label>
+                  <input type="password" id="urCredentialInput" class="mono" placeholder="urn_... atau 6-digit / auth code dari ur.io" />
+                </div>
+                <div class="form-actions">
+                  <button class="btn btn-cyan btn-sm" id="btnUrConnect" onclick="connectUrnetwork()">Connect &amp; Sync ur.io</button>
+                </div>
+              </div>
+
+              <div id="urProvisionBox" class="form-stack hidden">
+                <div class="nf-sticky-banner" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);">
+                  <strong>URnetwork Terhubung!</strong> Kamu bisa langsung bikin proxy <strong>Sticky Residential</strong> otomatis ke Smart Pool tanpa buka dashboard ur.io.
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label>Negara Target (pisahkan koma, misal: <code>SG,JP,ID,US</code> atau <code>AUTO</code>)</label>
+                    <input type="text" id="urProvCountries" value="SG,JP,ID,US" class="mono" />
+                  </div>
+                  <div class="field">
+                    <label>Protokol &amp; Jumlah / Negara</label>
+                    <div style="display:flex;gap:8px;">
+                      <select id="urProvProto" style="flex:1;">
+                        <option value="socks5h">SOCKS5h (UR Pro · Terbaik)</option>
+                        <option value="https">HTTPS (Semua Paket)</option>
+                      </select>
+                      <input type="number" id="urProvCount" min="1" max="10" value="1" style="width:68px;" />
+                    </div>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button class="btn btn-cyan btn-sm" id="btnUrProvision" onclick="provisionUrnetwork()">+ Auto-Create Sticky Residential Proxies</button>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <label>Bulk Paste Proxy (format bebas — 1 per baris: <code>ip:port:user:pass</code>, <code>http://user:pass@ip:port</code>, atau <code>ip:port</code>)</label>
-              <textarea id="bulkProxiesInput" rows="8" class="mono" placeholder="123.45.67.89:8080:myuser:mypass&#10;http://myuser:mypass@98.76.54.32:3128"></textarea>
-            </div>
-            <div class="form-actions">
-              <button class="btn btn-cyan" onclick="bulkImportProxies()">Enkripsi &amp; Simpan Proxy</button>
-              <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies()" style="margin-left:8px;">Hapus Semua</button>
+
+            <!-- Right: Quick Manual Paste ur.io URL directly to Smart Pool -->
+            <div class="form-stack">
+              <div class="field">
+                <label>Atau Paste Langsung URL Proxy dari <code>ur.io/app/proxies</code> ke Smart Pool</label>
+                <textarea id="smartPoolPasteInput" rows="5" class="mono" placeholder="https://<token>.<host>:443&#10;socks5h://<token>:x@<host>:1080"></textarea>
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label>Kode Negara (Opsional, auto-deteksi saat Test)</label>
+                  <input type="text" id="smartPoolCountry" placeholder="SG / JP / ID / US" maxlength="4" class="mono" />
+                </div>
+                <div class="field" style="justify-content:flex-end;">
+                  <button class="btn btn-cyan btn-sm" onclick="bulkImportProxies('smart')" style="margin-top:auto;">+ Tambah ke Smart Pool</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="card">
+        <!-- Smart Pool Table (Owner sees full controls; Member sees summary) -->
+        <div class="card hidden" id="smartPoolTableCard">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Daftar Proxy Aktif</h2>
-              <p class="card-subtitle">Username &amp; password proxy tidak pernah ditampilkan ulang di UI.</p>
+              <h2 class="card-title">Smart Proxy Nodes <span class="nf-owner-tag" style="margin-left:6px;">OWNER</span></h2>
+              <p class="card-subtitle">Token/password dienkripsi AES-256-GCM dan disamarkan. Klik <strong>Rotate</strong> untuk ganti Exit IP URnetwork.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies('smart')">Hapus Smart Pool</button>
             </div>
           </div>
           <div class="table-wrap compact-scroll">
@@ -678,13 +797,234 @@
               <thead>
                 <tr>
                   <th>Endpoint</th>
-                  <th>Group</th>
-                  <th>Status</th>
+                  <th>Proto</th>
+                  <th>Country</th>
+                  <th>Ping</th>
+                  <th>Health</th>
+                  <th>Accounts</th>
+                  <th>Traffic</th>
                   <th class="text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody id="proxyTableBody"></tbody>
+              <tbody id="smartProxyTableBody"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW 2: PREMIUM PROXY (RESIDENTIAL STICKY GATEWAY — 10,000+ TABS) -->
+      <div id="proxySubPremium" class="hidden">
+        <div class="ws-ts-header" style="margin-bottom:16px;">
+          <div>
+            <h1 class="ws-ts-title">Premium Proxy</h1>
+            <p class="ws-ts-sub">Residential Sticky Gateway bayar-per-GB — tiap akun otomatis dapat IP residential sticky unik (<code>{session}</code>), siap untuk <strong>ribuan hingga puluhan ribu tab</strong>.</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-cyan btn-sm hidden" id="btnTestPremGw" onclick="testPremiumGateway()">Test Gateway</button>
+          </div>
+        </div>
+
+        <!-- Quota Balance Bar (W Service-style) -->
+        <div class="card" style="margin-bottom:18px;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
+            <div>
+              <span style="font-size:20px;font-weight:800;" class="mono text-emerald" id="premLeftBig">0.00 GB left</span>
+              <span class="muted-xs mono" style="margin-left:10px;" id="premUsedSub">0.00 of 0.00 GB used</span>
+            </div>
+            <span class="mono muted-xs" id="premProviderTag">Gateway: Belum diatur</span>
+          </div>
+          <div class="ws-sb-meter-bar" style="height:8px;margin-bottom:10px;">
+            <div class="ws-sb-meter-fill" id="premQuotaBar" style="width:0%;"></div>
+          </div>
+          <div class="muted-xs" style="line-height:1.5;">
+            1 GB = 1,000 MB · Rata-rata 1 akun Roblox hanya memakai <strong>2–10 MB/hari</strong> (~100–500 account-days per GB). Hanya menghitung HTTP sign-in &amp; web API; <strong>traffic game tidak dihitung</strong>.
+          </div>
+        </div>
+
+        <!-- 4 Premium Stat Cards -->
+        <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px;">
+          <div class="ws-kpi-card active">
+            <div class="ws-kpi-label">Gateway Status</div>
+            <div class="ws-kpi-val mono text-emerald" id="premKpiStatus">Off</div>
+            <div class="ws-kpi-sub mono" id="premKpiPing">Ping: -</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Used Traffic</div>
+            <div class="ws-kpi-val mono text-cyan" id="premKpiUsed">0 MB</div>
+            <div class="ws-kpi-sub mono" id="premKpiCost">Est. $0.00</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Accounts on Premium</div>
+            <div class="ws-kpi-val mono" id="premKpiAccs">0</div>
+            <div class="ws-kpi-sub mono" id="premKpiRunning">0 running now</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Sticky TTL &amp; Rate</div>
+            <div class="ws-kpi-val mono" id="premKpiTtl">60 min</div>
+            <div class="ws-kpi-sub mono" id="premKpiRate">$0.70 / GB</div>
+          </div>
+        </div>
+
+        <!-- Depletion Fallback Policy (W Service-style) -->
+        <div class="card" style="margin-bottom:18px;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">When traffic runs out</h2>
+              <p class="card-subtitle">Atur perilaku akun Premium Vault secara otomatis saat kuota GB mencapai batas.</p>
+            </div>
+          </div>
+          <div class="nf-radio-grid">
+            <label class="nf-radio-card" id="radPremFallback">
+              <input type="radio" name="premDepletion" value="fallback_standard" onchange="savePremiumFallback('fallback_standard')" checked />
+              <div>
+                <strong>Switch to Standard Proxy (Recommended)</strong>
+                <div class="muted-xs">Akun tetap jalan otomatis pakai Standard Proxy tanpa berhenti, lalu kembali ke Premium saat kuota ditambah.</div>
+              </div>
+            </label>
+            <label class="nf-radio-card" id="radPremPause">
+              <input type="radio" name="premDepletion" value="pause" onchange="savePremiumFallback('pause')" />
+              <div>
+                <strong>Pause Premium accounts</strong>
+                <div class="muted-xs">Hentikan routing Premium sementara sampai kuota GB diisi kembali oleh Owner.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Owner-Only Residential Gateway Setup -->
+        <div class="card hidden" id="premOwnerPanel" style="border-color:rgba(16,185,129,0.34);">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Residential Sticky Gateway Config <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
+              <p class="card-subtitle">1 baris URL template = <strong>ribuan hingga puluhan ribu IP residential sticky unik</strong> (otomatis ganti <code>{session}</code> per akun &amp; <code>{country_lower}</code>).</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-ghost btn-sm" onclick="topupPremiumQuota(50, false)">+50 GB</button>
+              <button class="btn btn-ghost btn-sm" onclick="topupPremiumQuota(100, false)">+100 GB</button>
+              <button class="btn btn-danger-ghost btn-sm" onclick="deletePremiumGateway()">Reset Gateway</button>
+            </div>
+          </div>
+
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Preset Provider (auto-isi format sticky)</label>
+                <select id="premPresetSelect" onchange="applyPremiumPreset(this.value)">
+                  <option value="custom">Custom Sticky Gateway Template</option>
+                  <option value="dataimpulse">DataImpulse (~$1/GB · Residential Sticky)</option>
+                  <option value="evomi">Evomi (~$1–$1.5/GB · Residential Sticky)</option>
+                  <option value="iproyal">IPRoyal (~$1.75–$3/GB · Residential Sticky)</option>
+                  <option value="decodo">Decodo / Smartproxy (~$2–$3.5/GB · Sticky)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Nama Provider (tampil di UI)</label>
+                <input type="text" id="premProviderNameInput" value="DataImpulse Residential" placeholder="misal: DataImpulse / Decodo" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Gateway URL Template (Placeholder: <code>{session}</code>, <code>{account_id}</code>, <code>{country}</code>, <code>{country_lower}</code>, <code>{ttl}</code> — dienkripsi AES-256-GCM)</label>
+              <input type="text" id="premTemplateInput" class="mono" placeholder="http://USER__cr.{country_lower};sessid.{session};sesstime.{ttl}:PASS@gw.dataimpulse.com:823" />
+            </div>
+
+            <div class="form-row-4">
+              <div class="field">
+                <label>Default Country</label>
+                <input type="text" id="premCountryInput" value="SG" maxlength="4" class="mono" />
+              </div>
+              <div class="field">
+                <label>Sticky TTL (menit)</label>
+                <input type="number" id="premTtlInput" min="10" max="1440" value="60" />
+              </div>
+              <div class="field">
+                <label>Quota Limit (GB · 0=Unlim)</label>
+                <input type="number" id="premQuotaInput" min="0" step="1" value="50" />
+              </div>
+              <div class="field">
+                <label>Harga / GB ($)</label>
+                <input type="number" id="premCostInput" min="0" step="0.05" value="1.00" />
+              </div>
+            </div>
+
+            <div class="form-actions" style="justify-content:flex-end;">
+              <button class="btn btn-ghost btn-sm" onclick="testPremiumGateway()">Test Gateway</button>
+              <button class="btn btn-cyan btn-sm" onclick="savePremiumGateway()">Simpan Gateway (AES-256-GCM)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW 3: MY PROXIES (CUSTOM BYO STICKY PROXIES) -->
+      <div id="proxySubCustom" class="hidden">
+        <div class="ws-ts-header" style="margin-bottom:14px;">
+          <div>
+            <h1 class="ws-ts-title">My Proxies</h1>
+            <p class="ws-ts-sub">Proxy milikmu sendiri untuk Vault yang diset ke mode <strong>My Proxies</strong>. Vault dengan mode <strong>Smart Proxy</strong> tidak perlu mengisi ini.</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-ghost btn-sm" onclick="spreadAccountsProxies()">Spread Evenly</button>
+            <button class="btn btn-cyan btn-sm" id="btnTestCustomProxies" onclick="testProxiesNow('custom')">Test My Proxies</button>
+          </div>
+        </div>
+
+        <div class="nf-sticky-banner" style="margin-bottom:16px;">
+          <strong>Gunakan Sticky Proxy (IP tetap minimal 30 menit).</strong> Rotating proxy (ganti IP tiap koneksi) bikin akun disconnect &amp; rejoin terus. Mendukung <code>socks5h://token:x@host:port</code>, <code>https://token.host:port</code> (URnetwork), <code>http://user:pass@ip:port</code>, dan <code>ip:port:user:pass</code>.
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Tambah My Proxies (AES-256-GCM)</h2>
+                <p class="card-subtitle">Kredensial langsung dienkripsi dan tidak pernah ditampilkan ulang.</p>
+              </div>
+              <span class="mono muted-xs" id="proxyValidCount">0 baris</span>
+            </div>
+            <div class="form-stack">
+              <div class="form-row-2">
+                <div class="field">
+                  <label>Group Proxy</label>
+                  <input type="text" id="importProxyGroup" value="Default" placeholder="misal: UR-SG / Residential-ID" />
+                </div>
+                <div class="field">
+                  <label>Kode Negara (opsional)</label>
+                  <input type="text" id="importProxyCountry" placeholder="SG / US / ID" maxlength="4" class="mono" />
+                </div>
+              </div>
+              <div class="field">
+                <label>Paste Proxy (1 per baris)</label>
+                <textarea id="bulkProxiesInput" rows="7" class="mono" oninput="updateProxyLineCount()" placeholder="socks5h://<token>:x@<host>:1080&#10;https://<token>.<host>:443&#10;123.45.67.89:8080:myuser:mypass"></textarea>
+              </div>
+              <div class="form-actions">
+                <button class="btn btn-cyan" onclick="bulkImportProxies('custom')">Enkripsi &amp; Simpan Proxy</button>
+                <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies('custom')" style="margin-left:8px;">Hapus Semua</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Daftar My Proxies</h2>
+                <p class="card-subtitle">Klik <strong>Test</strong> untuk cek ping real-time, Exit IP, &amp; deteksi negara otomatis.</p>
+              </div>
+            </div>
+            <div class="table-wrap compact-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Endpoint</th>
+                    <th>Group</th>
+                    <th>Country / Ping</th>
+                    <th>Health</th>
+                    <th>Acc</th>
+                    <th class="text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="proxyTableBody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -986,6 +1326,26 @@
             </select>
           </div>
         </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Mode Proxy Vault</label>
+            <select id="vaultProxyModeSelect" onchange="toggleVaultProxyFields()">
+              <option value="smart">Standard Proxy — Smart Auto (Recommended)</option>
+              <option value="countries">Standard Proxy — Chosen Countries</option>
+              <option value="premium">Premium Proxy — Residential Sticky (Per-GB)</option>
+              <option value="custom">My Proxies — Custom Group</option>
+              <option value="direct">Direct — Tanpa Proxy</option>
+            </select>
+          </div>
+          <div class="field hidden" id="vaultProxyGroupWrap">
+            <label>Nama Group My Proxies</label>
+            <input type="text" id="vaultProxyGroupInput" value="Default" placeholder="Default" />
+          </div>
+        </div>
+        <div class="field hidden" id="vaultProxyCountriesWrap">
+          <label>Pilih Negara (klik untuk pilih/batal)</label>
+          <div id="vaultCountryPicker" class="nf-country-picker"></div>
+        </div>
         <div class="field">
           <label>Catatan (Opsional)</label>
           <input type="text" id="vaultNotesInput" placeholder="misal: 50 akun farm gem + proxy residential" />
@@ -1092,6 +1452,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214f"></script>
+  <script src="/static/app.js?v=20261214h"></script>
 </body>
 </html>
