@@ -1,0 +1,38 @@
+# === NEVER COMMIT SECRETS, COOKIES, DATABASES OR KEYS ===
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.key
+*.token
+.env
+.env.*
+runtime_secrets/
+runtime_scripts/
+
+# === Python ===
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# === Rust / Build Artifacts / Binaries ===
+naath-engine/target/
+**/target/
+rove-slim/rove-src/
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+
+# === OS / IDE ===
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

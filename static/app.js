@@ -1,0 +1,2648 @@
+let state = null;
+let statusFilter = "all";
+let selectedScriptId = null;
+let selectedProfileId = null;
+let activeConsoleAccountId = null;
+let consolePollTimer = null;
+let ws = null;
+let gsSection = "features";
+let gsDraft = null;
+let tsGainWin = "24h";
+let gwTab = "heroes"; // "heroes" | "bag" | "pets" | "progress"
+let tsTableMode = "accounts"; // "accounts" | "items"
+let gwSelectedItem = null; // { id, name, rarity, kind, total, accounts, holders }
+let tsRarityFilter = null;
+let tsHolderFilterIds = null; // Set<number> | null
+let resultsSubTab = "trackstats"; // "performance" | "trackstats"
+let selectedVaultId = null; // null = All Vaults
+let selectedGameId = null; // null = first game (Anime Pixel Legends)
+let isOwner = false;
+let adminGames = [];
+
+const VIEW_BREADCRUMBS = {
+  overview: ["Home", "Fleet Control"],
+  trackstats: ["Results", "Track stats"],
+  gamesettings: ["Settings", "Game Settings"],
+  accounts: ["Workspace", "Accounts Vault"],
+  proxies: ["Network", "Proxy Pool"],
+  scripts: ["Automation", "Scripts"],
+  profiles: ["Automation", "Launch Profiles"],
+  "admin-games": ["Owner", "Game Catalog"],
+};
+
+function switchMainView(viewName) {
+  const btn = document.querySelector(`.nav-tab[data-view="${viewName}"]`);
+  if (btn) btn.click();
+}
+
+function updateBreadcrumb(viewName) {
+  const el = document.getElementById("topBreadcrumb");
+  if (!el) return;
+  let [root, cur] = VIEW_BREADCRUMBS[viewName] || ["NaathFarm", viewName];
+  if (viewName === "trackstats" && resultsSubTab === "performance") {
+    cur = "Performance";
+  }
+  el.innerHTML = `<span class="ws-bc-root">${escHtml(root)}</span><span class="ws-bc-sep">›</span><strong class="ws-bc-cur">${escHtml(cur)}</strong>`;
+}
+
+function switchResultsSub(sub) {
+  resultsSubTab = sub;
+  document.getElementById("btnResPerf")?.classList.toggle("active", sub === "performance");
+  document.getElementById("btnResTrack")?.classList.toggle("active", sub === "trackstats");
+  document.getElementById("resSubPerf")?.classList.toggle("hidden", sub !== "performance");
+  document.getElementById("resSubTrack")?.classList.toggle("hidden", sub !== "trackstats");
+  updateBreadcrumb("trackstats");
+  renderTrackStatsView();
+}
+
+function jumpToVault(vaultId) {
+  selectedVaultId = vaultId;
+  switchMainView("accounts");
+  renderVault();
+}
+
+function selectGameTrack(gameId) {
+  selectedGameId = gameId;
+  tsHolderFilterIds = null;
+  tsRarityFilter = null;
+  gwSelectedItem = null;
+  renderTrackStatsView();
+}
+
+function openVaultModal(vaultId = null) {
+  const games = state?.games || [];
+  const gSel = document.getElementById("vaultGameSelect");
+  if (gSel) {
+    gSel.innerHTML = games
+      .map((g) => `<option value="${g.id}">${escHtml(g.name)}${g.place_id ? ` (${g.place_id})` : ""}</option>`)
+      .join("");
+  }
+  const existing = vaultId ? (state?.vaults || []).find((v) => v.id === vaultId) : null;
+  document.getElementById("vaultModalTitle").textContent = existing ? `Edit Vault: ${existing.name}` : "Buat Vault Baru";
+  document.getElementById("vaultEditId").value = existing ? String(existing.id) : "";
+  document.getElementById("vaultNameInput").value = existing ? existing.name : "";
+  document.getElementById("vaultNotesInput").value = existing ? existing.notes || "" : "";
+  if (existing && existing.game_id && gSel) gSel.value = String(existing.game_id);
+  else if (selectedGameId && gSel) gSel.value = String(selectedGameId);
+  const cSel = document.getElementById("vaultColorSelect");
+  if (cSel) cSel.value = existing ? existing.color || "#10b981" : "#10b981";
+  document.getElementById("vaultModal").classList.remove("hidden");
+}
+
+function closeVaultModal() {
+  document.getElementById("vaultModal").classList.add("hidden");
+}
+
+async function saveVaultForm() {
+  const editId = document.getElementById("vaultEditId").value;
+  const name = document.getElementById("vaultNameInput").value.trim();
+  const game_id = Number(document.getElementById("vaultGameSelect").value) || null;
+  const color = document.getElementById("vaultColorSelect").value || "#10b981";
+  const notes = document.getElementById("vaultNotesInput").value.trim();
+  if (!name) return showToast("Nama Vault wajib diisi.", true);
+  try {
+    if (editId) {
+      await api(`/api/vaults/${editId}`, {
+        method: "PUT",
+        body: JSON.stringify({ name, game_id, color, notes }),
+      });
+      showToast(`Vault '${name}' diperbarui.`);
+    } else {
+      const res = await api("/api/vaults", {
+        method: "POST",
+        body: JSON.stringify({ name, game_id, color, notes }),
+      });
+      selectedVaultId = res.id;
+      showToast(`Vault '${name}' berhasil dibuat!`);
+    }
+    closeVaultModal();
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteVaultById(vaultId) {
+  const v = (state?.vaults || []).find((x) => x.id === vaultId);
+  if (!v) return;
+  if (!confirm(`Hapus Vault '${v.name}'? Akun di dalamnya akan dipindahkan ke Vault utama.`)) return;
+  try {
+    await api(`/api/vaults/${vaultId}`, { method: "DELETE" });
+    if (selectedVaultId === vaultId) selectedVaultId = null;
+    showToast(`Vault '${v.name}' dihapus.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function startVaultFleet(vaultId) {
+  const v = (state?.vaults || []).find((x) => x.id === vaultId);
+  const g = v ? (state?.games || []).find((x) => x.id === v.game_id) : null;
+  const profId =
+    (g && g.default_profile_id) ||
+    Number(document.getElementById("launchProfileSelect")?.value) ||
+    state?.profiles?.[0]?.id;
+  if (!profId) return showToast("Belum ada Launch Profile.", true);
+  try {
+    const res = await api("/api/fleet/start", {
+      method: "POST",
+      body: JSON.stringify({ profile_id: profId, vault_id: vaultId, target: "local" }),
+    });
+    showToast(`Menjalankan ${res.queued} akun dari Vault '${v?.name || vaultId}'!`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function moveAccountVault(accountId, newVaultId) {
+  try {
+    await api(`/api/accounts/${accountId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ vault_id: Number(newVaultId) }),
+    });
+    showToast("Akun dipindahkan ke Vault baru.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function checkOwnerSession() {
+  try {
+    const res = await api("/api/auth/me");
+    isOwner = !!res.is_owner;
+    if (isOwner) {
+      await fetchAdminGames();
+    } else {
+      adminGames = [];
+    }
+    renderOwnerUi();
+  } catch (_) {
+    isOwner = false;
+    renderOwnerUi();
+  }
+}
+
+async function fetchAdminGames() {
+  if (!isOwner) return;
+  try {
+    const res = await api("/api/admin/games");
+    adminGames = res.games || [];
+    renderAdminGames();
+  } catch (_) {
+    adminGames = [];
+  }
+}
+
+function renderOwnerUi() {
+  const navBtn = document.getElementById("navAdminGames");
+  if (navBtn) navBtn.classList.toggle("hidden", !isOwner);
+
+  const card = document.getElementById("ownerProfileCard");
+  if (card) card.classList.toggle("owner-active", isOwner);
+  const ava = document.getElementById("ownerProfileAva");
+  const nameEl = document.getElementById("ownerProfileName");
+  const roleEl = document.getElementById("ownerProfileRole");
+  if (ava) ava.textContent = isOwner ? "N" : "U";
+  if (nameEl) nameEl.textContent = isOwner ? "Naath" : "Member";
+  if (roleEl) roleEl.textContent = isOwner ? "Owner Mode · Unlocked" : "User View · Locked";
+
+  // If user just locked Owner Mode while viewing admin-games, redirect to trackstats
+  if (!isOwner && document.getElementById("view-admin-games")?.classList.contains("active")) {
+    switchMainView("trackstats");
+  }
+  renderAdminGames();
+}
+
+function openOwnerAuthModal() {
+  const locked = document.getElementById("ownerAuthLockedBody");
+  const unlocked = document.getElementById("ownerAuthUnlockedBody");
+  const title = document.getElementById("ownerAuthTitle");
+  const sub = document.getElementById("ownerAuthSub");
+  if (isOwner) {
+    if (title) title.textContent = "Owner Mode Aktif";
+    if (sub) sub.textContent = "Kamu memiliki akses penuh ke Game Catalog NaathFarm.";
+    locked?.classList.add("hidden");
+    unlocked?.classList.remove("hidden");
+  } else {
+    if (title) title.textContent = "Owner Access";
+    if (sub) sub.textContent = "Masukkan Owner Key untuk membuka kontrol Game Catalog.";
+    locked?.classList.remove("hidden");
+    unlocked?.classList.add("hidden");
+    const inp = document.getElementById("ownerKeyInput");
+    if (inp) {
+      inp.value = "";
+      setTimeout(() => inp.focus(), 60);
+    }
+  }
+  document.getElementById("ownerAuthModal")?.classList.remove("hidden");
+}
+
+function closeOwnerAuthModal() {
+  document.getElementById("ownerAuthModal")?.classList.add("hidden");
+}
+
+async function submitOwnerLogin() {
+  const key = (document.getElementById("ownerKeyInput")?.value || "").trim();
+  if (!key) return showToast("Masukkan Owner Key dulu.", true);
+  try {
+    await api("/api/auth/owner-login", {
+      method: "POST",
+      body: JSON.stringify({ owner_key: key }),
+    });
+    isOwner = true;
+    closeOwnerAuthModal();
+    await fetchAdminGames();
+    renderOwnerUi();
+    showToast("Owner Mode aktif! Menu Game Catalog terbuka di sidebar.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function ownerLogout() {
+  try {
+    await api("/api/auth/owner-logout", { method: "POST" });
+  } catch (_) {}
+  isOwner = false;
+  adminGames = [];
+  closeOwnerAuthModal();
+  renderOwnerUi();
+  showToast("Owner Mode dikunci (sekarang di User View).");
+}
+
+function renderAdminGames() {
+  const tbody = document.getElementById("adminGamesBody");
+  const cntEl = document.getElementById("adminGamesCount");
+  if (!tbody) return;
+  const list = adminGames || [];
+  if (cntEl) cntEl.textContent = `${list.length} ${list.length === 1 ? "game" : "games"}`;
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Belum ada game di katalog.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list
+    .map(
+      (g) => `
+    <tr>
+      <td>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="nf-vault-dot" style="background:${escHtml(g.accent || "#10b981")};"></span>
+          <div>
+            <div style="font-weight:700;">${escHtml(g.name)}</div>
+            <div class="muted-xs">${escHtml(g.notes || g.slug)}</div>
+          </div>
+        </div>
+      </td>
+      <td class="mono">${g.place_id ? g.place_id : "Any"}</td>
+      <td><span class="ws-rarity-tag ${g.mode === "animepixel" ? "rar-Mythic" : "rar-Rare"}">${g.mode === "animepixel" ? "Anime Pixel RPG" : "Universal"}</span></td>
+      <td class="mono">${g.vault_count || 0} vault · ${g.account_count || 0} akun</td>
+      <td>
+        <span class="status-badge ${g.enabled ? "running" : "idle"}">${g.enabled ? "Published" : "Hidden"}</span>
+      </td>
+      <td class="text-right">
+        <button class="btn-xs btn-ghost" onclick="toggleGameEnabled(${g.id}, ${!g.enabled})">${g.enabled ? "Hide" : "Publish"}</button>
+        <button class="btn-xs btn-ghost" onclick="openGameModal(${g.id})">Edit</button>
+        <button class="btn-xs btn-danger-ghost" onclick="deleteGameById(${g.id})">Hapus</button>
+      </td>
+    </tr>`
+    )
+    .join("");
+}
+
+function openGameModal(gameId = null) {
+  if (!isOwner) return showToast("Hanya Owner yang dapat mengelola Game Catalog.", true);
+  const existing = gameId ? (adminGames || []).find((g) => g.id === gameId) : null;
+  document.getElementById("gameEditId").value = existing ? String(existing.id) : "";
+  document.getElementById("gameModalTitle").textContent = existing ? `Edit Game: ${existing.name}` : "Tambah Game Baru";
+  document.getElementById("btnSaveGame").textContent = existing ? "Simpan Perubahan" : "Tambah Game";
+  document.getElementById("gameNameInput").value = existing ? existing.name : "";
+  document.getElementById("gamePlaceInput").value = existing && existing.place_id ? String(existing.place_id) : "";
+  document.getElementById("gameModeSelect").value = existing ? existing.mode || "universal" : "universal";
+  document.getElementById("gameAccentSelect").value = existing ? existing.accent || "#10b981" : "#06b6d4";
+  document.getElementById("gameNotesInput").value = existing ? existing.notes || "" : "";
+  document.getElementById("gameAutoProfile").checked = true;
+  document.getElementById("gameAutoProfileWrap")?.classList.toggle("hidden", !!existing);
+  document.getElementById("gameModal").classList.remove("hidden");
+}
+
+function closeGameModal() {
+  document.getElementById("gameModal").classList.add("hidden");
+}
+
+async function saveGameForm() {
+  if (!isOwner) return showToast("Hanya Owner yang dapat mengelola Game Catalog.", true);
+  const editId = document.getElementById("gameEditId").value;
+  const name = document.getElementById("gameNameInput").value.trim();
+  const place_id = Number(document.getElementById("gamePlaceInput").value) || 0;
+  const mode = document.getElementById("gameModeSelect").value || "universal";
+  const accent = document.getElementById("gameAccentSelect").value || "#10b981";
+  const notes = document.getElementById("gameNotesInput")?.value.trim() || "";
+  const create_profile = document.getElementById("gameAutoProfile").checked;
+  if (!name) return showToast("Nama game wajib diisi.", true);
+  try {
+    if (editId) {
+      const prev = adminGames.find((g) => String(g.id) === editId);
+      await api(`/api/games/${editId}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name,
+          place_id,
+          mode,
+          accent,
+          notes,
+          enabled: prev ? !!prev.enabled : true,
+          create_profile: false,
+        }),
+      });
+      showToast(`Game '${name}' diperbarui!`);
+    } else {
+      const res = await api("/api/games", {
+        method: "POST",
+        body: JSON.stringify({ name, place_id, mode, accent, notes, enabled: true, create_profile }),
+      });
+      selectedGameId = res.id;
+      showToast(`Game '${name}' berhasil ditambahkan ke katalog!`);
+    }
+    closeGameModal();
+    await fetchAdminGames();
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function toggleGameEnabled(gameId, enabled) {
+  if (!isOwner) return showToast("Hanya Owner yang dapat mengubah visibilitas game.", true);
+  try {
+    await api(`/api/games/${gameId}/toggle`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+    showToast(enabled ? "Game ditampilkan ke user." : "Game disembunyikan dari user.");
+    await fetchAdminGames();
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteGameById(gameId) {
+  if (!isOwner) return showToast("Hanya Owner yang dapat menghapus game.", true);
+  const g = adminGames.find((x) => x.id === gameId);
+  if (!confirm(`Hapus game '${g?.name || gameId}' dari katalog NaathFarm?`)) return;
+  try {
+    await api(`/api/games/${gameId}`, { method: "DELETE" });
+    if (selectedGameId === gameId) selectedGameId = null;
+    showToast(`Game '${g?.name || gameId}' dihapus.`);
+    await fetchAdminGames();
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function handleSidebarJump(raw) {
+  const q = (raw || "").toLowerCase().trim();
+  if (!q) return;
+  if (q.includes("home") || q.includes("fleet")) switchMainView("overview");
+  else if (q.includes("perf")) { switchMainView("trackstats"); switchResultsSub("performance"); }
+  else if (q.includes("track") || q.includes("hero") || q.includes("bag") || q.includes("result")) { switchMainView("trackstats"); switchResultsSub("trackstats"); }
+  else if (q.includes("set")) switchMainView("gamesettings");
+  else if (q.includes("acc") || q.includes("vault") || q.includes("cook")) switchMainView("accounts");
+  else if (q.includes("prox")) switchMainView("proxies");
+  else if (q.includes("scr")) switchMainView("scripts");
+  else if (q.includes("prof")) switchMainView("profiles");
+}
+
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    const inp = document.getElementById("sidebarJumpInput");
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  }
+});
+
+const RARITY_COLOR = {
+  Divine: "#f43f5e",
+  Secret: "#c084fc",
+  Mythic: "#fb7185",
+  Legendary: "#facc15",
+  Epic: "#a855f7",
+  Rare: "#38bdf8",
+  Uncommon: "#34d399",
+  Common: "#94a3b8",
+  "No rarity": "#64748b",
+};
+
+const ITEM_ICONS = {
+  Ore: "🪨",
+  Gems: "💎",
+  "WB Bags": "🎒",
+  "Guild Bags": "🎁",
+  "Pet Eggs": "🥚",
+  Pork: "🍖",
+  Nori: "🍙",
+  Egg: "🥚",
+  Garlic: "🧄",
+  Scallion: "🧅",
+  Bamboo: "🎍",
+  Tokens: "🪙",
+  Rice: "🍚",
+  Wheat: "🌾",
+  Tuna: "🐟",
+  Blossom: "🌸",
+  Dragonmeat: "🥩",
+  Flamepepper: "🌶️",
+  Plum: "🍑",
+};
+
+const GEM_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" style="vertical-align:-2px;"><path d="M6 4h12l4 5.5L12 21 2 9.5 6 4Z" fill="#38bdf8" stroke="#0c4a6e" stroke-width="1.6" stroke-linejoin="round"/><path d="M6 4l3 5.5L12 21l3-11.5L18 4M2 9.5h20" stroke="#bae6fd" stroke-width="1.2"/></svg>`;
+
+function rpgEmblemSvg(name, kind, rarity) {
+  const low = String(name || "").toLowerCase();
+  const accent = RARITY_COLOR[rarity] || "#38bdf8";
+  if (kind === "Currency") {
+    if (low === "gems") {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M6 4h12l4 5.5L12 21 2 9.5 6 4Z" fill="#38bdf8" stroke="#0c4a6e" stroke-width="1.5"/><path d="M6 4l3 5.5L12 21l3-11.5L18 4M2 9.5h20" stroke="#e0f2fe" stroke-width="1.2"/></svg>`;
+    }
+    if (low === "ore") {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><polygon points="12,2 20,8 17,20 7,20 4,8" fill="#64748b" stroke="#0f172a" stroke-width="1.5"/><polygon points="12,5 17,9 15,17 9,17 7,9" fill="#f59e0b"/><path d="M12 5v12M7 9l10 0" stroke="#fef3c7" stroke-width="1.2"/></svg>`;
+    }
+    if (low.includes("bag")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M8 7l2-3h4l2 3" stroke="#fde047" stroke-width="1.8" stroke-linecap="round"/><path d="M5 10c0-2 2-3 7-3s7 1 7 3l1 7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4l1-7Z" fill="#b45309" stroke="#1e1033" stroke-width="1.5"/><circle cx="12" cy="14" r="2.2" fill="#fde047"/></svg>`;
+    }
+    if (low.includes("token") || low.includes("coin") || low.includes("gold")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="#facc15" stroke="#713f12" stroke-width="1.6"/><circle cx="12" cy="12" r="6" fill="#eab308" stroke="#fef08a" stroke-width="1.2"/><path d="M12 8v8M9.5 10.5L12 8l2.5 2.5" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+    }
+    if (low.includes("egg")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 3C8.2 3 5.5 9 5.5 14a6.5 6.5 0 0 0 13 0C18.5 9 15.8 3 12 3Z" fill="#fef3c7" stroke="#451a03" stroke-width="1.5"/><circle cx="9.5" cy="12" r="1.7" fill="#a855f7"/><circle cx="14.5" cy="14.5" r="1.8" fill="#38bdf8"/></svg>`;
+    }
+    return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M4 11h16a8 8 0 0 1-16 0Z" fill="#f97316" stroke="#1e1033" stroke-width="1.5"/><path d="M7 11c0-3 2.5-5 5-5s5 2 5 5" fill="#fef3c7"/><path d="M8 19h8" stroke="#fde047" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+  if (kind === "Gear") {
+    if (low.includes("katana") || low.includes("blade") || low.includes("sword")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M19 4L8 15" stroke="#e2e8f0" stroke-width="2.6" stroke-linecap="round"/><path d="M19 4l-2 5-6 6" stroke="${accent}" stroke-width="1.2"/><path d="M6.5 13.5l4 4M7 16l-3 3" stroke="#facc15" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+    }
+    if (low.includes("gun") || low.includes("cannon")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><rect x="4" y="8" width="15" height="6" rx="2" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.5"/><path d="M19 9.5h2.5v3H19M8 14l-1.5 5H10l1.5-5" fill="${accent}" stroke="#0f172a" stroke-width="1.3"/></svg>`;
+    }
+    if (low.includes("shroud") || low.includes("core") || low.includes("helm") || low.includes("armor")) {
+      return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3Z" fill="${accent}" stroke="#0f172a" stroke-width="1.5"/><circle cx="12" cy="11" r="3" fill="#fff" opacity="0.85"/></svg>`;
+    }
+    return `<svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 3l3 6 6 1-4.5 4 1.2 6L12 17l-5.7 3 1.2-6L3 10l6-1 3-6Z" fill="${accent}" stroke="#0f172a" stroke-width="1.4"/></svg>`;
+  }
+  // Hero / Pet stylized RPG anime silhouette crest (deterministic variant per name)
+  let h = 0;
+  for (let i = 0; i < low.length; i++) h = (h * 31 + low.charCodeAt(i)) >>> 0;
+  const variant = h % 4;
+  if (low.includes("moon") || low.includes("shadow") || variant === 0) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" fill="${accent}" fill-opacity="0.22"/><path d="M15.5 5.5A7 7 0 1 0 18.5 16a5.6 5.6 0 1 1-3-10.5Z" fill="#fef08a" stroke="#1e1033" stroke-width="1.3"/><circle cx="15" cy="9" r="1.4" fill="#fff"/></svg>`;
+  }
+  if (low.includes("flame") || low.includes("fire") || low.includes("dragon") || variant === 1) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none"><path d="M12 3c3 3.5 6 6.2 6 10.2A6 6 0 1 1 6 13.2C6 10 8 7.5 9.5 6c0 2 1 3 2 3.5-.5-2.5-.5-4.5.5-6.5Z" fill="${accent}" stroke="#1e1033" stroke-width="1.3"/><path d="M12 11c1.8 1.8 2.8 3.2 2.8 5a2.8 2.8 0 1 1-5.6 0c0-1.5 1-2.8 2.8-5Z" fill="#fef08a"/></svg>`;
+  }
+  if (low.includes("shield") || low.includes("knight") || low.includes("paladin") || low.includes("hero") || variant === 2) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none"><path d="M12 3l7.5 3v5.5c0 5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.5-7.5-9.5V6L12 3Z" fill="${accent}" stroke="#1e1033" stroke-width="1.4"/><path d="M12 7v9M8.5 10.5h7" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/></svg>`;
+  }
+  return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none"><path d="M4 17l2.5-9 5.5 4 5.5-4L20 17H4Z" fill="${accent}" stroke="#1e1033" stroke-width="1.4" stroke-linejoin="round"/><circle cx="6.5" cy="7" r="1.4" fill="#fde047"/><circle cx="12" cy="5.5" r="1.6" fill="#fde047"/><circle cx="17.5" cy="7" r="1.4" fill="#fde047"/></svg>`;
+}
+
+function fmtNum(n) {
+  const v = Number(n || 0);
+  if (!Number.isFinite(v)) return "0";
+  return Math.round(v).toLocaleString("en-US");
+}
+
+function fmtCompact(n) {
+  const v = Number(n || 0);
+  if (!Number.isFinite(v)) return "0";
+  if (Math.abs(v) >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(v) >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+function itemIcon(name) {
+  return ITEM_ICONS[name] || "📦";
+}
+
+function rarClass(r) {
+  return RARITY_COLOR[r] ? `rar-${r.replace(/\s+/g, "")}` : "rar-None";
+}
+
+function rarDot(r) {
+  const c = RARITY_COLOR[r] || "#64748b";
+  return `<i class="ws-rar-dot" style="background:${c};"></i>`;
+}
+
+function initialsOf(name) {
+  const words = String(name || "?").trim().split(/\s+/);
+  return words
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || "")
+    .join("");
+}
+
+function setTsGainWindow(win) {
+  tsGainWin = win;
+  document.querySelectorAll("#tsGainsToggle .ws-seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.win === win);
+  });
+  renderTrackStatsView();
+}
+
+function switchGwTab(tab) {
+  gwTab = tab;
+  gwSelectedItem = null;
+  document.querySelectorAll(".ws-gw-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.gw === tab);
+  });
+  renderTrackStatsView();
+}
+
+function switchTsTableMode(mode) {
+  tsTableMode = mode;
+  document.getElementById("btnTsModeAccounts")?.classList.toggle("active", mode === "accounts");
+  document.getElementById("btnTsModeItems")?.classList.toggle("active", mode === "items");
+  document.getElementById("tsAccountsTableWrap")?.classList.toggle("hidden", mode !== "accounts");
+  document.getElementById("tsItemsTableWrap")?.classList.toggle("hidden", mode !== "items");
+  renderTrackStatsView();
+}
+
+function setTsSort(key) {
+  const sel = document.getElementById("tsSortSelect");
+  if (sel) sel.value = key;
+  renderTrackStatsView();
+}
+
+function selectGwItem(id) {
+  const ts = state?.trackstats || {};
+  const all = ts.all_items || [];
+  gwSelectedItem = all.find((x) => x.id === id) || null;
+  renderTrackStatsView();
+}
+
+function filterAccountsBySelectedItem() {
+  if (!gwSelectedItem) return;
+  tsHolderFilterIds = new Set(gwSelectedItem.holders || []);
+  tsRarityFilter = null;
+  switchTsTableMode("accounts");
+  document.getElementById("tsTableSection")?.scrollIntoView({ behavior: "smooth" });
+}
+
+function toggleRarityFilter(rar) {
+  tsRarityFilter = tsRarityFilter === rar ? null : rar;
+  tsHolderFilterIds = null;
+  switchTsTableMode("accounts");
+  renderTrackStatsView();
+}
+
+function clearTsFilters() {
+  gwSelectedItem = null;
+  tsRarityFilter = null;
+  tsHolderFilterIds = null;
+  renderTrackStatsView();
+}
+
+function openInvModal(accountId) {
+  const acc = state?.accounts?.find((a) => a.id === accountId);
+  if (!acc) return;
+  const ex = acc.extra || {};
+  document.getElementById("invModalTitle").textContent = `${acc.label} — Inventory Snapshot`;
+  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0} · Lv.${ex.level || 0} · RAM ${acc.ram_mb || 0} MB`;
+
+  const renderSection = (title, list, isCurr = false) => {
+    if (!list || list.length === 0) return "";
+    return `
+      <div>
+        <div class="inv-cat-title">${title} <span class="tab-pill">${list.length}</span></div>
+        <div class="ws-hold-pills">
+          ${list
+            .map((it) =>
+              isCurr
+                ? `<span class="ws-hold-pill">${itemIcon(it.name)} ${escHtml(it.name)} <strong class="mono">× ${fmtNum(it.count)}</strong></span>`
+                : `<span class="ws-hold-pill">${rarDot(it.rarity)} ${escHtml(it.name)} <strong class="mono">× ${fmtNum(it.count)}</strong></span>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+  };
+
+  const currList = [];
+  if (ex.gems > 0) currList.push({ name: "Gems", count: ex.gems });
+  const itMap = ex.items || {};
+  Object.entries(itMap)
+    .filter(([, v]) => Number(v) > 0)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .forEach(([k, v]) => currList.push({ name: k, count: v }));
+
+  const html =
+    renderSection("Hero", ex.heroes || []) +
+    renderSection("Pet", ex.pets || []) +
+    renderSection("Gear", ex.gear || []) +
+    renderSection("Currency & Resources", currList, true);
+
+  document.getElementById("invModalBody").innerHTML =
+    html || `<div class="muted-xs">Belum ada inventory snapshot untuk akun ini.</div>`;
+  document.getElementById("invModal").classList.remove("hidden");
+}
+
+function closeInvModal() {
+  document.getElementById("invModal").classList.add("hidden");
+}
+
+// ---------- Helpers ----------
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+function showToast(msg, isError = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.toggle("error", isError);
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 3800);
+}
+
+function fmtUptime(sec) {
+  if (!sec || sec <= 0) return "-";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) return `${h}j ${m}m`;
+  if (m > 0) return `${m}m ${s}d`;
+  return `${s}d`;
+}
+
+function escHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// ---------- Navigation ----------
+
+document.querySelectorAll(".nav-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(`view-${btn.dataset.view}`).classList.add("active");
+    updateBreadcrumb(btn.dataset.view);
+    renderAll();
+  });
+});
+
+document.querySelectorAll("#statusFilterPills .pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#statusFilterPills .pill").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    statusFilter = btn.dataset.filter;
+    renderOverview();
+  });
+});
+
+document.getElementById("launchProfileSelect").addEventListener("change", renderProfilePills);
+
+// ---------- WebSocket Live Feed ----------
+
+function connectWS() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  const dot = document.getElementById("wsDot");
+  const txt = document.getElementById("wsStatusText");
+
+  ws.onopen = () => {
+    dot.classList.add("online");
+    if (txt) txt.textContent = "Live";
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      const next = JSON.parse(ev.data);
+      const firstLoad = state === null;
+      state = next;
+      renderTopBar();
+      renderOverview();
+      if (document.getElementById("view-trackstats")?.classList.contains("active")) {
+        renderTrackStatsView();
+      }
+      if (firstLoad) {
+        gsDraft = JSON.parse(JSON.stringify(state.game_settings || {}));
+        syncDropdowns();
+        renderTrackStatsView();
+        renderVault();
+        renderProxies();
+        renderScriptsList();
+        renderProfilesList();
+        renderGameSettings();
+      } else {
+        syncDropdowns();
+        if (document.getElementById("view-accounts").classList.contains("active")) {
+          renderVault();
+        }
+        if (document.getElementById("view-proxies").classList.contains("active")) {
+          renderProxies();
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  ws.onclose = () => {
+    dot.classList.remove("online");
+    txt.textContent = "Menyambung ulang...";
+    setTimeout(connectWS, 2000);
+  };
+}
+
+function renderAll() {
+  if (!state) return;
+  if (!gsDraft && state.game_settings) {
+    gsDraft = JSON.parse(JSON.stringify(state.game_settings));
+  }
+  renderTopBar();
+  syncDropdowns();
+  renderOverview();
+  renderTrackStatsView();
+  renderGameSettings();
+  renderVault();
+  renderProxies();
+  renderScriptsList();
+  renderProfilesList();
+  if (isOwner) renderAdminGames();
+}
+
+// ---------- Top Bar ----------
+
+function renderTopBar() {
+  const h = state.host;
+  const s = state.summary;
+  const nodes = state.remote_nodes || [];
+
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+
+  setTxt("topRunningCnt", s.running);
+  setTxt("topIssuesCnt", s.issues);
+  const topRes = document.getElementById("topResourcePill");
+  if (topRes) {
+    topRes.innerHTML = `<span>${s.total_tab_ram_mb} MB</span><span class="divider">·</span><span>CPU ${h.cpu_pct}%</span>`;
+  }
+
+  // Sidebar pills, node dot, capacity meter, and folders list
+  setTxt("navAccCount", s.total);
+  setTxt("navTrackPill", s.running);
+  setTxt("navProxyCount", (state.proxies || []).filter((p) => p.enabled).length);
+
+  const sbIss = document.getElementById("sbIssuesBadge");
+  if (sbIss) {
+    sbIss.textContent = s.issues;
+    sbIss.classList.toggle("hidden", s.issues <= 0);
+  }
+  const sbDot = document.getElementById("sbNodeDot");
+  if (sbDot) sbDot.classList.toggle("online", nodes.length > 0);
+
+  const maxTabs = 1200;
+  setTxt("sbTabsMeter", `${s.running} / ${maxTabs}`);
+  const fill = document.getElementById("sbTabsFill");
+  if (fill) fill.style.width = `${Math.min(100, Math.max(s.running > 0 ? 3 : 0, (s.running / maxTabs) * 100))}%`;
+  setTxt("sbResMeta", `${s.total_tab_ram_mb} MB RAM · CPU ${h.cpu_pct}%`);
+
+  // Sidebar Vaults
+  const vaults = state.vaults || [];
+  setTxt("sbFolderCount", vaults.length);
+  const fList = document.getElementById("sbFoldersList");
+  if (fList) {
+    fList.innerHTML =
+      vaults.length > 0
+        ? vaults
+            .map(
+              (v) => `
+            <button class="ws-sb-folder-btn ${selectedVaultId === v.id ? "active" : ""}" onclick="jumpToVault(${v.id})" title="${escHtml(v.game_name)}">
+              <span class="nf-vault-dot" style="background:${escHtml(v.color || "#10b981")};box-shadow:${v.running_accounts > 0 ? `0 0 8px ${escHtml(v.color || "#10b981")}` : "none"};"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(v.name)}</span>
+              <span class="cnt mono">${v.running_accounts}/${v.total_accounts}</span>
+            </button>`
+            )
+            .join("")
+        : `<div class="muted-xs" style="padding:4px 11px;">No vaults yet</div>`;
+  }
+
+  // Performance sub-view metrics
+  const ts = state.trackstats || {};
+  setTxt("perfRunning", s.running);
+  setTxt("perfTotalSub", `of ${s.total} accounts`);
+  setTxt("perfAvgRam", `${s.avg_tab_ram_mb} MB`);
+  setTxt("perfTotalRamSub", `Total ${s.total_tab_ram_mb} MB`);
+  setTxt("perfHostCpu", `${h.cpu_pct}%`);
+  setTxt("perfHostRamSub", `${h.ram_used_gb} / ${h.ram_total_gb} GB used`);
+  setTxt("perfBattles", fmtNum(ts.total_battles || 0));
+  setTxt("perfGphSub", `${fmtCompact(ts.gems_per_hour || 0)} Gems/h`);
+  const perfFeed = document.getElementById("perfEventFeed");
+  if (perfFeed && resultsSubTab === "performance") {
+    perfFeed.innerHTML =
+      (state.events || []).length === 0
+        ? `<div class="muted-xs">No recent activity.</div>`
+        : state.events
+            .slice(0, 20)
+            .map(
+              (ev) => `
+          <div class="event-item ${escHtml(ev.level)}">
+            <span class="event-time mono">${escHtml(ev.time_str)}</span>
+            <span>${escHtml(ev.message)}</span>
+          </div>`
+            )
+            .join("");
+  }
+}
+
+function renderTrackStatsView() {
+  if (!state) return;
+  const ts = state.trackstats || {};
+  const accounts = state.accounts || [];
+  const gains = (ts.gains && ts.gains[tsGainWin]) || { gems: 0, story: 0, wave: 0, mythic: 0 };
+  const winLabel = tsGainWin === "1h" ? "1 h" : "24 h";
+
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+
+  // Multi-Game Switcher Pills (curated by Owner; regular users can only select)
+  const games = state.games || [];
+  if (selectedGameId === null || !games.some((g) => g.id === selectedGameId)) {
+    selectedGameId = games.length > 0 ? games[0].id : null;
+  }
+  const activeGame = games.find((g) => g.id === selectedGameId) || games[0] || { id: 0, name: "Anime Pixel Legends", mode: "animepixel", place_id: 127888232241302 };
+  const gameRail = document.getElementById("tsGameSwitcher");
+  if (gameRail) {
+    gameRail.innerHTML = games
+      .map(
+        (g) => `
+      <button class="ws-game-pill ${activeGame.id === g.id ? "active" : ""}" onclick="selectGameTrack(${g.id})">
+        <span class="nf-vault-dot" style="background:${escHtml(g.accent || "#10b981")};width:7px;height:7px;"></span>
+        <span>${escHtml(g.name)}</span>
+        <span class="mono" style="opacity:0.7;font-size:11px;">${g.account_count || 0}</span>
+      </button>`
+      )
+      .join("");
+  }
+
+  // Toggle APL RPG Game Window vs Universal Game Panel based on active game mode
+  const isApl = activeGame.mode === "animepixel";
+  document.getElementById("aplGameWindow")?.classList.toggle("hidden", !isApl);
+  document.getElementById("universalGamePanel")?.classList.toggle("hidden", isApl);
+  if (!isApl) {
+    setTxt("uniGameTitle", `${activeGame.name}${activeGame.place_id ? ` (Place ${activeGame.place_id})` : ""}`);
+    const gameAccs = accounts.filter((a) => a.game_id === activeGame.id);
+    setTxt("uniGameSub", `${gameAccs.length} akun tertaut ke game ini · custom TrackStats & inventory otomatis muncul dari skrip Luau.`);
+    const uGrid = document.getElementById("uniItemsGrid");
+    if (uGrid) {
+      if (gameAccs.length === 0) {
+        uGrid.innerHTML = `<div class="muted-xs" style="grid-column:1/-1;padding:12px 0;">Belum ada akun di Vault yang tertaut ke <strong>${escHtml(activeGame.name)}</strong>. Klik <strong>+ Buat Vault untuk Game Ini</strong> lalu import akunnya.</div>`;
+      } else {
+        uGrid.innerHTML = gameAccs
+          .map(
+            (a) => `
+          <div class="nf-vault-card" onclick="openInvModal(${a.id})">
+            <div class="nf-vault-top">
+              <strong class="mono">${escHtml(a.label)}</strong>
+              <span class="status-badge ${escHtml(a.status)}">${escHtml(a.status)}</span>
+            </div>
+            <div class="mono text-cyan" style="font-size:13px;">${escHtml(a.primary_metric)}</div>
+            <div class="muted-xs mono">${escHtml(a.secondary_metric)} · ${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</div>
+          </div>`
+          )
+          .join("");
+      }
+    }
+  }
+
+  // Vault dropdown sync
+  const folderSel = document.getElementById("tsFolderFilter");
+  if (folderSel) {
+    const prev = folderSel.value || "ALL";
+    const vaults = state.vaults || [];
+    const opts =
+      `<option value="ALL">All Vaults (${vaults.length})</option>` +
+      vaults.map((v) => `<option value="${escHtml(v.name)}">${escHtml(v.name)} (${v.total_accounts})</option>`).join("");
+    if (folderSel.innerHTML !== opts) {
+      folderSel.innerHTML = opts;
+      if ([...folderSel.options].some((o) => o.value === prev)) folderSel.value = prev;
+    }
+  }
+
+  // 5 Summary KPI Cards
+  setTxt("wsKpiAccounts", fmtNum(ts.accounts ?? accounts.length));
+  setTxt("wsKpiRunningSub", `${ts.running || 0} running now`);
+  const gemsEl = document.getElementById("wsKpiGems");
+  if (gemsEl) {
+    gemsEl.textContent = fmtCompact(ts.total_gems || 0);
+    gemsEl.title = `${fmtNum(ts.total_gems || 0)} over ${accounts.length} accounts`;
+  }
+  const setGain = (id, val, fmtFn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = `+${fmtFn(val)} in ${winLabel}`;
+    el.classList.toggle("gain-pos", Number(val || 0) > 0);
+  };
+  setGain("wsKpiGemsGain", gains.gems, fmtCompact);
+  setTxt("wsKpiStory", fmtNum(ts.avg_story || 0));
+  setGain("wsKpiStoryGain", gains.story, fmtNum);
+  setTxt("wsKpiWave", fmtNum(Math.round(ts.avg_best_wave || 0)));
+  setGain("wsKpiWaveGain", gains.wave, fmtNum);
+  setTxt("wsKpiMythic", fmtNum(ts.total_mythic_plus || 0));
+  setGain("wsKpiMythicGain", gains.mythic, fmtNum);
+
+  // Game Windows Tab Badges
+  const heroes = ts.heroes || [];
+  const gear = ts.gear || [];
+  const pets = ts.pets || [];
+  const currencies = ts.currencies || [];
+  const allItems = ts.all_items || [];
+
+  setTxt("gwBadgeHeroes", heroes.length);
+  setTxt("gwBadgeBag", gear.length + currencies.length);
+  setTxt("gwBadgePets", pets.length);
+  setTxt("tsTabAccCount", accounts.length);
+  setTxt("tsTabItemCount", allItems.length);
+
+  const gwTitles = { heroes: "Heroes", bag: "Bag", pets: "Pets", progress: "Progress" };
+  setTxt("gwTitlePill", gwTitles[gwTab] || "Heroes");
+  const footerRight = document.getElementById("gwFooterRight");
+  if (footerRight) footerRight.innerHTML = `${GEM_SVG} ${fmtCompact(ts.total_gems || 0)}`;
+
+  const gwQ = (document.getElementById("gwSearchInput")?.value || "").toLowerCase().trim();
+  const gwBody = document.getElementById("gwBody");
+  if (gwBody) {
+    if (gwTab === "heroes" || gwTab === "pets") {
+      const list = (gwTab === "heroes" ? heroes : pets).filter(
+        (x) => !gwQ || x.name.toLowerCase().includes(gwQ) || x.rarity.toLowerCase().includes(gwQ)
+      );
+      const totalHeld = list.reduce((acc, x) => acc + (x.total || 0), 0);
+      setTxt("gwFooterLeft", `${list.length} different ${gwTab} · ${fmtNum(totalHeld)} held`);
+
+      const byRar = {};
+      for (const item of list) {
+        (byRar[item.rarity] = byRar[item.rarity] || []).push(item);
+      }
+      const rarOrder = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
+      const groupsHtml = rarOrder
+        .filter((r) => byRar[r] && byRar[r].length > 0)
+        .map((r) => {
+          const arr = byRar[r];
+          const color = RARITY_COLOR[r] || "#94a3b8";
+          return `
+            <div class="ws-rarity-group">
+              <div class="ws-rarity-hdr">
+                <span class="ws-rarity-tag ${rarClass(r)}">${escHtml(r)}</span>
+                <span class="ws-rarity-line"></span>
+                <span class="ws-rarity-cnt mono">${arr.length}</span>
+              </div>
+              <div class="ws-sprite-grid">
+                ${arr
+                  .map(
+                    (it) => `
+                  <div class="ws-sprite-card card-${escHtml(r)} ${gwSelectedItem?.id === it.id ? "selected" : ""}" onclick="selectGwItem('${escHtml(it.id)}')">
+                    <span class="ws-sprite-qty mono">×${fmtCompact(it.total)}</span>
+                    <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, it.kind, r)}</div>
+                    <div class="ws-sprite-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+                    <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      const inspHtml = gwSelectedItem
+        ? `
+          <div class="ws-gw-box">
+            <div class="ws-insp-hero">
+              <div class="ws-sprite-avatar" style="margin:0;flex-shrink:0;background:radial-gradient(circle at 30% 25%, ${(RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8")}55, #140c2c 80%);border-color:${RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8"};">${rpgEmblemSvg(gwSelectedItem.name, gwSelectedItem.kind, gwSelectedItem.rarity)}</div>
+              <div>
+                <div class="ws-gw-box-title" style="margin-bottom:4px;">${escHtml(gwSelectedItem.name)}</div>
+                <span class="ws-rarity-tag ${rarClass(gwSelectedItem.rarity)}">${escHtml(gwSelectedItem.rarity)}</span>
+              </div>
+            </div>
+            <div class="ws-insp-stats">
+              <div class="ws-insp-stat"><span>Held</span><strong class="mono">${fmtNum(gwSelectedItem.total)}</strong></div>
+              <div class="ws-insp-stat"><span>Accounts</span><strong class="mono">${gwSelectedItem.accounts}</strong></div>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-cyan btn-sm" style="flex:1;" onclick="filterAccountsBySelectedItem()">See the accounts →</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearTsFilters()">Clear</button>
+            </div>
+          </div>`
+        : `
+          <div class="ws-gw-box" style="text-align:center;padding:22px 16px;">
+            <div class="ws-gw-box-title">Select a ${gwTab === "heroes" ? "hero" : "pet"}!</div>
+            <div class="ws-gw-box-sub" style="margin-bottom:0;">Click one to list the accounts holding it</div>
+          </div>`;
+
+      const rarDist = ts.rarity_dist || [];
+      const rarBarsHtml = `
+        <div class="ws-gw-box">
+          <div class="ws-gw-box-title">Rarity</div>
+          <div class="ws-gw-box-sub">Accounts holding each · click to filter</div>
+          ${rarDist
+            .map((rd) => {
+              const c = RARITY_COLOR[rd.rarity] || "#94a3b8";
+              return `
+                <div class="ws-bar-row" onclick="toggleRarityFilter('${escHtml(rd.rarity)}')">
+                  <div class="ws-bar-top">
+                    <span class="ws-bar-label" style="color:${c};font-weight:600;">${escHtml(rd.rarity)}</span>
+                    <span class="mono" style="color:#e9d5ff;">${rd.accounts} · ${rd.pct}%</span>
+                  </div>
+                  <div class="ws-bar-track"><div class="ws-bar-fill" style="width:${rd.pct}%;background:${c};"></div></div>
+                </div>`;
+            })
+            .join("")}
+        </div>`;
+
+      gwBody.innerHTML = `
+        <div class="ws-gw-split">
+          <div class="ws-gw-list-scroll">${groupsHtml || `<div class="muted-xs" style="padding:20px;">Belum ada data ${gwTab} dari snapshot.</div>`}</div>
+          <div class="ws-gw-side">${inspHtml}${rarBarsHtml}</div>
+        </div>`;
+    } else if (gwTab === "bag") {
+      const fGear = gear.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
+      const fCurr = currencies.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
+      setTxt("gwFooterLeft", `${fGear.length} gear types · ${fCurr.length} currencies & resources`);
+
+      const currCards = fCurr
+        .map(
+          (c) => `
+          <div class="ws-sprite-card card-Rare" onclick="selectGwItem('${escHtml(c.id)}'); filterAccountsBySelectedItem();">
+            <span class="ws-sprite-qty mono">${fmtCompact(c.total)}</span>
+            <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, rgba(56,189,248,0.38), #140c2c 80%);border-color:rgba(56,189,248,0.7);">${rpgEmblemSvg(c.name, "Currency", "Rare")}</div>
+            <div class="ws-sprite-name" title="${escHtml(c.name)}">${escHtml(c.name)}</div>
+            <div class="ws-sprite-acc">${c.accounts} ${c.accounts === 1 ? "account" : "accounts"}</div>
+          </div>`
+        )
+        .join("");
+
+      const gearCards = fGear
+        .map((g) => {
+          const color = RARITY_COLOR[g.rarity] || "#facc15";
+          return `
+            <div class="ws-sprite-card card-${escHtml(g.rarity)}" onclick="selectGwItem('${escHtml(g.id)}'); filterAccountsBySelectedItem();">
+              <span class="ws-sprite-qty mono">×${fmtCompact(g.total)}</span>
+              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(g.name, "Gear", g.rarity)}</div>
+              <div class="ws-sprite-name" title="${escHtml(g.name)}">${escHtml(g.name)}</div>
+              <div class="ws-sprite-acc">${g.accounts} ${g.accounts === 1 ? "account" : "accounts"}</div>
+            </div>`;
+        })
+        .join("");
+
+      gwBody.innerHTML = `
+        <div class="ws-gw-list-scroll">
+          <div class="ws-rarity-group">
+            <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Rare">Currencies &amp; Resources</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fCurr.length}</span></div>
+            <div class="ws-sprite-grid">${currCards || `<div class="muted-xs">Belum ada resource.</div>`}</div>
+          </div>
+          <div class="ws-rarity-group">
+            <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Legendary">Gear</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fGear.length}</span></div>
+            <div class="ws-sprite-grid">${gearCards || `<div class="muted-xs">Belum ada gear.</div>`}</div>
+          </div>
+        </div>`;
+    } else if (gwTab === "progress") {
+      setTxt("gwFooterLeft", `${accounts.length} tracked accounts · Avg Lv.${ts.avg_level || 0}`);
+      gwBody.innerHTML = `
+        <div class="ws-prog-grid">
+          <div class="ws-prog-card">
+            <div class="ws-prog-label">Level</div>
+            <div class="ws-prog-val mono">${ts.avg_level || 0}</div>
+            <div class="ws-prog-sub mono">best ${ts.best_level || 0}</div>
+          </div>
+          <div class="ws-prog-card">
+            <div class="ws-prog-label">Best Wave</div>
+            <div class="ws-prog-val mono">${ts.avg_best_wave || 0}</div>
+            <div class="ws-prog-sub mono">best ${ts.max_best_wave || 0}</div>
+          </div>
+          <div class="ws-prog-card">
+            <div class="ws-prog-label">Story</div>
+            <div class="ws-prog-val mono">${ts.avg_story || 0}</div>
+            <div class="ws-prog-sub mono">best ${ts.best_story || 0}</div>
+          </div>
+          <div class="ws-prog-card">
+            <div class="ws-prog-label">Gems / h</div>
+            <div class="ws-prog-val mono">${fmtCompact(ts.gems_per_hour || 0)}</div>
+            <div class="ws-prog-sub mono">best ${fmtCompact(ts.best_gems_per_hour || 0)}</div>
+          </div>
+        </div>`;
+    }
+  }
+
+  // Active Filter Chip
+  const chip = document.getElementById("tsActiveFilterChip");
+  if (chip) {
+    if (tsHolderFilterIds && gwSelectedItem) {
+      chip.classList.remove("hidden");
+      chip.innerHTML = `Filter: ${escHtml(gwSelectedItem.name)} <button onclick="clearTsFilters()">×</button>`;
+    } else if (tsRarityFilter) {
+      chip.classList.remove("hidden");
+      chip.innerHTML = `Rarity: ${escHtml(tsRarityFilter)} <button onclick="clearTsFilters()">×</button>`;
+    } else {
+      chip.classList.add("hidden");
+    }
+  }
+
+  const q = (document.getElementById("tsSearchInput")?.value || "").toLowerCase().trim();
+  const folderVal = folderSel?.value || "ALL";
+  const sortBy = document.getElementById("tsSortSelect")?.value || "gems";
+
+  // Accounts Table
+  const tbody = document.getElementById("tsDetailBody");
+  if (tbody && tsTableMode === "accounts") {
+    let list = accounts.filter((a) => {
+      if (activeGame && activeGame.id && a.game_id && a.game_id !== activeGame.id) return false;
+      if (folderVal !== "ALL" && a.group_name !== folderVal && a.vault_name !== folderVal) return false;
+      if (tsHolderFilterIds && !tsHolderFilterIds.has(a.id)) return false;
+      const ex = a.extra || {};
+      if (tsRarityFilter) {
+        const hasR = (ex.heroes || []).some((h) => h.rarity === tsRarityFilter);
+        if (!hasR) return false;
+      }
+      if (q) {
+        const hay = `${a.label} ${a.group_name} ${a.activity}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    list.sort((a, b) => {
+      const ea = a.extra || {};
+      const eb = b.extra || {};
+      if (sortBy === "story") return (eb.story || 0) - (ea.story || 0);
+      if (sortBy === "wave") return (eb.best_wave || eb.wave || 0) - (ea.best_wave || ea.wave || 0);
+      if (sortBy === "mythic") return (eb.mythic_plus || 0) - (ea.mythic_plus || 0);
+      if (sortBy === "ram") return (a.ram_mb || 9999) - (b.ram_mb || 9999);
+      return (eb.gems || 0) - (ea.gems || 0);
+    });
+
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
+    } else {
+      tbody.innerHTML = list
+        .map((a) => {
+          const ex = a.extra || {};
+          const accHeroes = ex.heroes || [];
+          const accGear = ex.gear || [];
+          const accPets = ex.pets || [];
+          const itMap = ex.items || {};
+          const holdAll = [
+            ...accHeroes.map((h) => ({ name: h.name, rarity: h.rarity, count: h.count })),
+            ...accGear.map((g) => ({ name: g.name, rarity: g.rarity, count: g.count })),
+            ...accPets.map((p) => ({ name: p.name, rarity: p.rarity, count: p.count })),
+            ...Object.entries(itMap)
+              .filter(([, v]) => Number(v) > 0)
+              .map(([k, v]) => ({ name: k, rarity: "No rarity", count: v })),
+          ];
+          const top3 = holdAll.slice(0, 3);
+          const extraCnt = Math.max(0, holdAll.length - top3.length);
+          const holdsHtml =
+            holdAll.length > 0
+              ? `<div class="ws-hold-pills">
+                  ${top3
+                    .map(
+                      (h) =>
+                        `<span class="ws-hold-pill">${rarDot(h.rarity)}${escHtml(h.name)}${h.count > 1 ? ` <strong class="mono">× ${fmtCompact(h.count)}</strong>` : ""}</span>`
+                    )
+                    .join("")}
+                  ${extraCnt > 0 ? `<button class="ws-more-link" onclick="openInvModal(${a.id})">+${extraCnt} more</button>` : ""}
+                </div>`
+              : `<span class="muted-xs">-</span>`;
+          const dotClass = a.status === "running" ? "dot-running" : a.status === "issue" ? "dot-issue" : "dot-idle";
+          return `
+          <tr>
+            <td>
+              <div class="ws-acc-cell">
+                <div class="ws-acc-ava">${escHtml(initialsOf(a.label))}</div>
+                <div>
+                  <button class="ws-acc-name-btn mono" onclick="openInvModal(${a.id})">${escHtml(a.label)}</button>
+                  <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
+                    <span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span>
+                    <span class="muted-xs">${escHtml(a.group_name)} · ${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</span>
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="mono text-cyan" style="font-weight:700;">${GEM_SVG} ${fmtNum(ex.gems || 0)}</td>
+            <td class="mono" style="font-weight:600;">${fmtNum(ex.story || 0)}</td>
+            <td class="mono" style="font-weight:600;">${fmtNum(ex.best_wave || ex.wave || 0)}</td>
+            <td class="mono"><span class="ws-rarity-tag rar-Mythic">${fmtNum(ex.mythic_plus || 0)}</span></td>
+            <td>${holdsHtml}</td>
+            <td class="mono muted-xs">${a.uptime_sec > 0 ? fmtUptime(a.uptime_sec) : "just now"}</td>
+            <td class="text-right">
+              <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
+              <button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>
+            </td>
+          </tr>`;
+        })
+        .join("");
+    }
+  }
+
+  // Items Table
+  const itBody = document.getElementById("tsItemsTableBody");
+  if (itBody && tsTableMode === "items") {
+    const filteredItems = allItems.filter(
+      (it) => !q || it.name.toLowerCase().includes(q) || it.kind.toLowerCase().includes(q) || it.rarity.toLowerCase().includes(q)
+    );
+    if (filteredItems.length === 0) {
+      itBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada item.</td></tr>`;
+    } else {
+      itBody.innerHTML = filteredItems
+        .map(
+          (it) => `
+        <tr style="cursor:pointer;" onclick="selectGwItem('${escHtml(it.id)}'); filterAccountsBySelectedItem();">
+          <td><div style="font-weight:600;">${escHtml(it.name)}</div><div class="muted-xs mono">${escHtml(it.id)}</div></td>
+          <td><span class="ws-rarity-tag ${rarClass(it.rarity)}">${escHtml(it.rarity)}</span></td>
+          <td class="muted-xs">${escHtml(it.kind)}</td>
+          <td class="mono" style="font-weight:600;">${fmtNum(it.total)}</td>
+          <td class="mono">${it.accounts}</td>
+        </tr>`
+        )
+        .join("");
+    }
+  }
+}
+
+function syncDropdowns() {
+  const profSelect = document.getElementById("launchProfileSelect");
+  const prevProf = profSelect.value;
+  const profOpts = state.profiles
+    .map((p) => `<option value="${p.id}">${escHtml(p.name)} (Place ${p.place_id})</option>`)
+    .join("");
+  if (profSelect.innerHTML !== profOpts) {
+    profSelect.innerHTML = profOpts;
+    if (prevProf && state.profiles.some((p) => String(p.id) === prevProf)) {
+      profSelect.value = prevProf;
+    }
+  }
+  renderProfilePills();
+
+  const grpSelect = document.getElementById("launchGroupSelect");
+  const prevGrp = grpSelect.value || "ALL";
+  const groups = [...new Set(state.accounts.map((a) => a.group_name))].sort();
+  const grpOpts =
+    `<option value="ALL">Semua Group (${state.accounts.filter((a) => !a.is_spare).length})</option>` +
+    groups.map((g) => `<option value="${escHtml(g)}">${escHtml(g)}</option>`).join("");
+  if (grpSelect.innerHTML !== grpOpts) {
+    grpSelect.innerHTML = grpOpts;
+    if ([...grpSelect.options].some((o) => o.value === prevGrp)) {
+      grpSelect.value = prevGrp;
+    }
+  }
+}
+
+function renderProfilePills() {
+  if (!state) return;
+  const pid = Number(document.getElementById("launchProfileSelect").value);
+  const p = state.profiles.find((x) => x.id === pid);
+  const el = document.getElementById("activeProfilePills");
+  if (!p) {
+    el.innerHTML = "";
+    return;
+  }
+  const pills = [];
+  if (p.afk) pills.push(`<span class="flag-pill active">--afk (${p.afk_fps} FPS)</span>`);
+  if (p.no_physics) pills.push(`<span class="flag-pill active">--no-physics</span>`);
+  if (p.no_game_scripts) pills.push(`<span class="flag-pill active">Ultra-Low RAM</span>`);
+  pills.push(`<span class="flag-pill">Lua ${p.lua_memory_mib} MiB</span>`);
+  pills.push(`<span class="flag-pill">Stagger ${p.stagger_seconds}s</span>`);
+  el.innerHTML = pills.join("");
+}
+
+// ---------- Overview (KPIs, Dot-Matrix, Events, TrackStats) ----------
+
+function renderOverview() {
+  if (!state) return;
+  const s = state.summary;
+  const h = state.host;
+
+  document.getElementById("kpiRunning").textContent = s.running;
+  document.getElementById("kpiTotalSub").textContent = `dari ${s.total} total akun`;
+  document.getElementById("kpiWaiting").textContent = s.waiting;
+  document.getElementById("kpiIssues").textContent = s.issues;
+  document.getElementById("kpiSparesSub").textContent = `${s.spares_ready} akun spare siap tukar`;
+  document.getElementById("kpiRam").textContent = `${s.total_tab_ram_mb} MB`;
+  document.getElementById("kpiCpuSub").textContent = `Avg ${s.avg_tab_ram_mb} MB/tab · Host CPU ${h.cpu_pct}%`;
+
+  // Dot-Matrix Grid
+  const matrix = document.getElementById("dotMatrix");
+  const empty = document.getElementById("matrixEmpty");
+  if (state.accounts.length === 0) {
+    matrix.innerHTML = "";
+    empty.classList.remove("hidden");
+  } else {
+    empty.classList.add("hidden");
+    matrix.innerHTML = state.accounts
+      .map(
+        (a) =>
+          `<div class="matrix-cell ${escHtml(a.status)}" data-id="${a.id}" onmouseenter="showMatrixTip(event, ${a.id})" onmouseleave="hideMatrixTip()" onclick="openConsoleModal(${a.id})"></div>`
+      )
+      .join("");
+  }
+
+  // Event Feed
+  const feed = document.getElementById("eventFeed");
+  if (state.events.length === 0) {
+    feed.innerHTML = `<div class="muted-xs">Belum ada aktivitas.</div>`;
+  } else {
+    feed.innerHTML = state.events
+      .slice(0, 25)
+      .map(
+        (ev) => `
+      <div class="event-item ${escHtml(ev.level)}">
+        <span class="event-time mono">${escHtml(ev.time_str)}</span>
+        <span>${escHtml(ev.message)}</span>
+      </div>`
+      )
+      .join("");
+  }
+
+  // TrackStats Table
+  const query = (document.getElementById("tableSearch").value || "").toLowerCase().trim();
+  const filtered = state.accounts.filter((a) => {
+    if (statusFilter === "running" && a.status !== "running") return false;
+    if (statusFilter === "waiting" && !["waiting", "joining"].includes(a.status)) return false;
+    if (statusFilter === "issue" && a.status !== "issue") return false;
+    if (statusFilter === "spare" && !a.is_spare) return false;
+    if (query) {
+      const hay = `${a.label} ${a.group_name} ${a.primary_metric} ${a.secondary_metric} ${a.activity} ${a.status}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const tbody = document.getElementById("trackStatsBody");
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((a) => {
+      const spareTag = a.is_spare ? `<span class="spare-tag">SPARE</span>` : "";
+      const demoTag = a.is_demo ? `<span class="demo-tag">DEMO</span>` : "";
+      const dotClass =
+        a.status === "running"
+          ? "dot-running"
+          : a.status === "issue"
+          ? "dot-issue"
+          : ["waiting", "joining"].includes(a.status)
+          ? "dot-waiting"
+          : "dot-idle";
+
+      return `
+      <tr>
+        <td class="mono" style="font-weight:600;">${escHtml(a.label)}${spareTag}${demoTag}</td>
+        <td style="color:var(--muted);">${escHtml(a.group_name)}</td>
+        <td class="mono">${escHtml(a.primary_metric)}</td>
+        <td class="mono" style="color:var(--muted);">${escHtml(a.secondary_metric)}</td>
+        <td>${escHtml(a.activity)}</td>
+        <td class="mono">${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</td>
+        <td class="mono" style="color:var(--muted);">${fmtUptime(a.uptime_sec)}</td>
+        <td><span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span></td>
+        <td class="text-right">
+          <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
+          <button class="btn-xs btn-ghost" onclick="restartAccount(${a.id})">Restart</button>
+          <button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>
+        </td>
+      </tr>`;
+    })
+    .join("");
+}
+
+function showMatrixTip(ev, accountId) {
+  const a = state?.accounts.find((x) => x.id === accountId);
+  if (!a) return;
+  const tip = document.getElementById("matrixTooltip");
+  tip.innerHTML = `
+    <div class="mono" style="font-weight:600;margin-bottom:4px;">${escHtml(a.label)} <span style="color:var(--cyan);">(${escHtml(a.status)})</span></div>
+    <div class="muted-xs">${escHtml(a.primary_metric)} · ${escHtml(a.secondary_metric)}</div>
+    <div class="muted-xs">Activity: ${escHtml(a.activity)} · RAM: ${a.ram_mb > 0 ? a.ram_mb + " MB" : "-"}</div>
+    ${a.last_error ? `<div style="color:var(--red);font-size:11px;margin-top:4px;">${escHtml(a.last_error)}</div>` : ""}
+  `;
+  tip.style.left = `${Math.min(window.innerWidth - 270, ev.clientX + 14)}px`;
+  tip.style.top = `${Math.max(10, ev.clientY - 24)}px`;
+  tip.classList.remove("hidden");
+}
+
+function hideMatrixTip() {
+  document.getElementById("matrixTooltip").classList.add("hidden");
+}
+
+// ---------- Fleet Actions ----------
+
+async function startFleet(dryRun = false) {
+  const profileId = Number(document.getElementById("launchProfileSelect").value);
+  const groupName = document.getElementById("launchGroupSelect").value;
+  const target = document.getElementById("launchTargetSelect").value || "auto";
+  if (!profileId) return showToast("Pilih Launch Profile dulu.", true);
+
+  // If all accounts in target group are demo accounts, run in dry_run mode
+  const targetAccounts = state.accounts.filter(
+    (a) => !a.is_spare && (groupName === "ALL" || a.group_name === groupName)
+  );
+  const allDemo = targetAccounts.length > 0 && targetAccounts.every((a) => a.is_demo);
+
+  try {
+    const res = await api("/api/fleet/start", {
+      method: "POST",
+      body: JSON.stringify({
+        profile_id: profileId,
+        group_name: groupName,
+        dry_run: dryRun || allDemo,
+        target: target,
+      }),
+    });
+    const dest =
+      res.target === "naath-engine"
+        ? "via Quick Auth Probe"
+        : res.target === "remote"
+        ? "ke Remote Cloud Node"
+        : "di Local Farm";
+    showToast(`Menjalankan ${res.queued} tab ${dest} (stagger ${res.stagger_seconds}s).`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function stopFleet() {
+  try {
+    await api("/api/fleet/stop", { method: "POST" });
+    showToast("Semua tab dihentikan.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function spawnDemoFleet() {
+  try {
+    const res = await api("/api/fleet/demo", {
+      method: "POST",
+      body: JSON.stringify({ count: 60, group_name: "Demo Fleet", auto_start: true }),
+    });
+    showToast(`Simulasi ${res.started} tab aktif + ${res.spares} spare dimulai!`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function clearDemoFleet() {
+  try {
+    const res = await api("/api/fleet/demo", { method: "DELETE" });
+    showToast(`Menghapus ${res.removed} akun demo.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function restartAccount(id) {
+  try {
+    await api(`/api/accounts/${id}/restart`, { method: "POST" });
+    showToast("Tab di-restart.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function stopAccount(id) {
+  try {
+    await api(`/api/accounts/${id}/stop`, { method: "POST" });
+    showToast("Tab dihentikan.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function runNaathBench() {
+  const btn = document.getElementById("btnBenchNaath");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Benchmarking...";
+  }
+  try {
+    const res = await api("/api/system/bench-naath", {
+      method: "POST",
+      body: JSON.stringify({ sessions: 1200, seconds: 4 }),
+    });
+    const st = res.stats || {};
+    if (st.total_sessions) {
+      showToast(
+        `Rust 1-Proses: ${st.total_sessions} sesi · RSS ${st.rss_mb} MB (${st.kb_per_session} KB/tab) · CPU ${st.cpu_pct}%`
+      );
+    } else {
+      showToast("Benchmark NaathEngine selesai! Cek Live Activity Feed.");
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Bench 1200 Rust";
+    }
+  }
+}
+
+async function downloadRove() {
+  const btn = document.getElementById("btnDownloadRove");
+  btn.disabled = true;
+  btn.textContent = "Mengunduh...";
+  try {
+    const res = await api("/api/system/download-rove", { method: "POST" });
+    showToast(`Rove (${res.release}) berhasil diunduh!`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download Rove";
+  }
+}
+
+// ---------- Multi-Vault Accounts Manager ----------
+
+function selectVaultTab(vaultId) {
+  selectedVaultId = vaultId;
+  renderTopBar();
+  renderVault();
+}
+
+function renderVault() {
+  if (!state) return;
+  const vaults = state.vaults || [];
+  const allAccounts = state.accounts || [];
+
+  // 1. Render Vault Cards Strip
+  const vGrid = document.getElementById("vaultsGrid");
+  if (vGrid) {
+    const allCard = `
+      <div class="nf-vault-card ${selectedVaultId === null ? "active" : ""}" onclick="selectVaultTab(null)">
+        <div class="nf-vault-top">
+          <div class="nf-vault-title"><span class="nf-vault-dot" style="background:#38bdf8;"></span>All Vaults</div>
+          <span class="mono muted-xs">${vaults.length} ${vaults.length === 1 ? "vault" : "vaults"}</span>
+        </div>
+        <div class="nf-vault-meta">
+          <span>Semua game &amp; akun</span>
+          <strong class="mono text-emerald">${allAccounts.filter((a) => a.status === "running").length}/${allAccounts.length}</strong>
+        </div>
+      </div>`;
+
+    const vaultCards = vaults
+      .map(
+        (v) => `
+      <div class="nf-vault-card ${selectedVaultId === v.id ? "active" : ""}" onclick="selectVaultTab(${v.id})">
+        <div class="nf-vault-top">
+          <div class="nf-vault-title">
+            <span class="nf-vault-dot" style="background:${escHtml(v.color || "#10b981")};"></span>
+            <span>${escHtml(v.name)}</span>
+          </div>
+          <strong class="mono text-emerald" style="font-size:12px;">${v.running_accounts}/${v.total_accounts}</strong>
+        </div>
+        <div class="nf-vault-meta">
+          <span>${escHtml(v.game_name)}</span>
+          ${v.issue_accounts > 0 ? `<span class="text-red mono">${v.issue_accounts} issue</span>` : `<span class="mono">${v.place_id || "Custom"}</span>`}
+        </div>
+        <div class="nf-vault-actions" onclick="event.stopPropagation()">
+          <button class="btn-xs btn-cyan" onclick="startVaultFleet(${v.id})">Start</button>
+          <button class="btn-xs btn-ghost" onclick="openVaultModal(${v.id})">Edit</button>
+          ${vaults.length > 1 ? `<button class="btn-xs btn-danger-ghost" onclick="deleteVaultById(${v.id})">Hapus</button>` : ""}
+        </div>
+      </div>`
+      )
+      .join("");
+
+    vGrid.innerHTML = allCard + vaultCards;
+  }
+
+  // 2. Sync Import Target Vault dropdown
+  const impSel = document.getElementById("importVaultSelect");
+  if (impSel) {
+    const prev = impSel.value;
+    const opts = vaults
+      .map((v) => `<option value="${v.id}">${escHtml(v.name)} — ${escHtml(v.game_name)}</option>`)
+      .join("");
+    if (impSel.innerHTML !== opts) {
+      impSel.innerHTML = opts;
+    }
+    if (selectedVaultId !== null && vaults.some((v) => v.id === selectedVaultId)) {
+      impSel.value = String(selectedVaultId);
+    } else if (prev && vaults.some((v) => String(v.id) === prev)) {
+      impSel.value = prev;
+    }
+  }
+
+  // 3. Filter Accounts Table by selectedVaultId
+  const activeVault = selectedVaultId !== null ? vaults.find((v) => v.id === selectedVaultId) : null;
+  const titleEl = document.getElementById("vaultListTitle");
+  if (titleEl) {
+    titleEl.textContent = activeVault ? `Akun di Vault: ${activeVault.name}` : "Semua Akun Tersimpan";
+  }
+  const subEl = document.getElementById("vaultListSub");
+  if (subEl) {
+    subEl.textContent = activeVault
+      ? `Game: ${activeVault.game_name} · Enkripsi AES-256-GCM · Pilih dropdown untuk pindah Vault.`
+      : "Menampilkan seluruh Vault. Klik salah satu kartu Vault di atas untuk filter.";
+  }
+
+  const filtered = activeVault ? allAccounts.filter((a) => a.vault_id === activeVault.id) : allAccounts;
+  const tbody = document.getElementById("vaultTableBody");
+  if (!tbody) return;
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Vault ini masih kosong. Paste cookie di kiri untuk import akun.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = filtered
+    .map((a) => {
+      let healthText = a.status;
+      let healthCls = a.status;
+      if (a.activity === "Cookie Valid" && a.status === "idle") {
+        healthText = "Valid";
+        healthCls = "running";
+      } else if (a.status === "issue") {
+        healthText = a.activity || "Issue";
+      }
+      const errTitle = a.last_error ? ` title="${escHtml(a.last_error)}"` : "";
+      const moveOpts = vaults
+        .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
+        .join("");
+      return `
+    <tr>
+      <td class="mono" style="font-weight:600;">${escHtml(a.label)}${a.is_demo ? '<span class="demo-tag">DEMO</span>' : ""}</td>
+      <td>
+        <select class="input-sm" style="padding:3px 7px;font-size:11.5px;" onchange="moveAccountVault(${a.id}, this.value)">
+          ${moveOpts}
+        </select>
+      </td>
+      <td><span class="status-badge ${escHtml(healthCls)}"${errTitle}>${escHtml(healthText)}</span></td>
+      <td class="mono" style="color:var(--emerald);">${escHtml(a.cookie_fp)}</td>
+      <td>
+        <button class="btn-xs btn-ghost" onclick="toggleSpare(${a.id}, ${!a.is_spare})">
+          ${a.is_spare ? "Spare Pool" : "Active Tab"}
+        </button>
+      </td>
+      <td class="text-right">
+        <button class="btn-xs btn-danger-ghost" onclick="deleteAccount(${a.id})">Hapus</button>
+      </td>
+    </tr>`;
+    })
+    .join("");
+}
+
+async function checkAllCookies() {
+  const btn = document.getElementById("btnCheckCookies");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Mengecek...";
+  }
+  try {
+    const res = await api("/api/accounts/check", {
+      method: "POST",
+      body: JSON.stringify({ vault_id: selectedVaultId }),
+    });
+    showToast(
+      `Check selesai (${res.total}): ${res.valid} Valid · ${res.moderated} Moderated · ${res.expired} Expired · ${res.other_error} Error`,
+      res.valid === 0 && res.total > 0
+    );
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Check Cookies";
+    }
+  }
+}
+
+async function deleteIssueAccounts() {
+  const pool = (state?.accounts || []).filter(
+    (a) => a.status === "issue" && (selectedVaultId === null || a.vault_id === selectedVaultId)
+  );
+  if (pool.length === 0) return showToast("Tidak ada akun bermasalah untuk dihapus.");
+  if (!confirm(`Hapus ${pool.length} akun bermasalah (Moderated/Expired/Issue)?`)) return;
+  try {
+    const q = selectedVaultId !== null ? `?vault_id=${selectedVaultId}` : "";
+    const res = await api(`/api/accounts/issues${q}`, { method: "DELETE" });
+    showToast(`Berhasil menghapus ${res.removed} akun bermasalah.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function bulkImportAccounts() {
+  const raw_lines = document.getElementById("bulkCookiesInput").value;
+  const vault_id = Number(document.getElementById("importVaultSelect")?.value) || null;
+  const vObj = (state?.vaults || []).find((v) => v.id === vault_id);
+  const group_name = vObj ? vObj.name : "Main Vault";
+  const is_spare = document.getElementById("importIsSpare").checked;
+  if (!raw_lines.trim()) return showToast("Tempel minimal 1 cookie dulu.", true);
+  try {
+    const res = await api("/api/accounts/bulk", {
+      method: "POST",
+      body: JSON.stringify({ raw_lines, group_name, vault_id, is_spare }),
+    });
+    document.getElementById("bulkCookiesInput").value = "";
+    showToast(`${res.added} akun terenkripsi & tersimpan di Vault '${group_name}'!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function toggleSpare(id, is_spare) {
+  try {
+    await api(`/api/accounts/${id}`, { method: "PATCH", body: JSON.stringify({ is_spare }) });
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteAccount(id) {
+  try {
+    await api(`/api/accounts/${id}`, { method: "DELETE" });
+    showToast("Akun dihapus.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ---------- Scripts (Luau) ----------
+
+function renderScriptsList() {
+  if (!state) return;
+  const list = document.getElementById("scriptsList");
+  list.innerHTML = state.scripts
+    .map(
+      (s) => `
+    <div class="list-item ${selectedScriptId === s.id ? "active" : ""}" onclick="selectScript(${s.id})">
+      <div class="list-item-title">${escHtml(s.name)}</div>
+      <div class="list-item-sub">${escHtml(s.description || "Tanpa deskripsi")}</div>
+    </div>`
+    )
+    .join("");
+
+  if (selectedScriptId === null && state.scripts.length > 0) {
+    selectScript(state.scripts[0].id);
+  }
+}
+
+function selectScript(id) {
+  const s = state.scripts.find((x) => x.id === id);
+  if (!s) return;
+  selectedScriptId = s.id;
+  document.getElementById("scriptEditorTitle").textContent = `Edit: ${s.name}`;
+  document.getElementById("scriptName").value = s.name;
+  document.getElementById("scriptDesc").value = s.description || "";
+  document.getElementById("scriptCode").value = s.code;
+  document.getElementById("btnDeleteScript").classList.remove("hidden");
+  renderScriptsList();
+}
+
+function newScriptForm() {
+  selectedScriptId = 0;
+  document.getElementById("scriptEditorTitle").textContent = "Skrip Luau Baru";
+  document.getElementById("scriptName").value = "";
+  document.getElementById("scriptDesc").value = "";
+  document.getElementById("scriptCode").value =
+    '-- Skrip Luau baru\nwhile true do\n    task.wait(10)\nend\n';
+  document.getElementById("btnDeleteScript").classList.add("hidden");
+  renderScriptsList();
+}
+
+function insertTrackStatsHelper() {
+  const snippet = `\nlocal HttpService = game:GetService("HttpService")\nlocal function reportStats(primary, secondary, activity)\n    print("[TRACKSTATS] " .. HttpService:JSONEncode({\n        primary = tostring(primary),\n        secondary = tostring(secondary),\n        activity = tostring(activity),\n    }))\nend\n`;
+  const ta = document.getElementById("scriptCode");
+  ta.value = snippet + "\n" + ta.value;
+}
+
+async function saveCurrentScript() {
+  const payload = {
+    name: document.getElementById("scriptName").value.trim(),
+    description: document.getElementById("scriptDesc").value.trim(),
+    code: document.getElementById("scriptCode").value,
+  };
+  if (!payload.name || !payload.code.trim()) return showToast("Nama dan kode skrip wajib diisi.", true);
+  try {
+    if (selectedScriptId && selectedScriptId > 0) {
+      await api(`/api/scripts/${selectedScriptId}`, { method: "PUT", body: JSON.stringify(payload) });
+      showToast("Skrip diperbarui.");
+    } else {
+      const res = await api("/api/scripts", { method: "POST", body: JSON.stringify(payload) });
+      selectedScriptId = res.id;
+      showToast("Skrip baru disimpan.");
+    }
+    await refreshOnce();
+    renderScriptsList();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteCurrentScript() {
+  if (!selectedScriptId) return;
+  try {
+    await api(`/api/scripts/${selectedScriptId}`, { method: "DELETE" });
+    selectedScriptId = null;
+    showToast("Skrip dihapus.");
+    await refreshOnce();
+    renderScriptsList();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ---------- Launch Profiles ----------
+
+function renderProfilesList() {
+  if (!state) return;
+  const scriptSelect = document.getElementById("profScriptId");
+  scriptSelect.innerHTML =
+    `<option value="">-- Tanpa Skrip --</option>` +
+    state.scripts.map((s) => `<option value="${s.id}">${escHtml(s.name)}</option>`).join("");
+
+  const list = document.getElementById("profilesList");
+  list.innerHTML = state.profiles
+    .map(
+      (p) => `
+    <div class="list-item ${selectedProfileId === p.id ? "active" : ""}" onclick="selectProfile(${p.id})">
+      <div class="list-item-title">${escHtml(p.name)}</div>
+      <div class="list-item-sub mono">Place ${p.place_id} · ${p.afk ? "--afk " + p.afk_fps + "fps" : "std"} · Lua ${p.lua_memory_mib}MiB</div>
+    </div>`
+    )
+    .join("");
+
+  if (selectedProfileId === null && state.profiles.length > 0) {
+    selectProfile(state.profiles[0].id);
+  }
+}
+
+function selectProfile(id) {
+  const p = state.profiles.find((x) => x.id === id);
+  if (!p) return;
+  selectedProfileId = p.id;
+  document.getElementById("profileEditorTitle").textContent = `Edit Profile: ${p.name}`;
+  document.getElementById("profName").value = p.name;
+  document.getElementById("profPlaceId").value = p.place_id;
+  document.getElementById("profJobId").value = p.job_id || "";
+  document.getElementById("profScriptId").value = p.script_id ? String(p.script_id) : "";
+  document.getElementById("profAfkFps").value = p.afk_fps;
+  document.getElementById("profLuaMem").value = p.lua_memory_mib;
+  document.getElementById("profSessionSec").value = p.session_seconds;
+  document.getElementById("profStagger").value = p.stagger_seconds;
+  document.getElementById("profAfk").checked = p.afk;
+  document.getElementById("profNoPhysics").checked = p.no_physics;
+  document.getElementById("profNoGameScripts").checked = !!p.no_game_scripts;
+  document.getElementById("profAutoRestart").checked = p.auto_restart;
+  document.getElementById("profAutoSwap").checked = p.auto_swap;
+  document.getElementById("profTmpfs").checked = p.use_tmpfs;
+  document.getElementById("btnDeleteProfile").classList.remove("hidden");
+  renderProfilesList();
+}
+
+function newProfileForm() {
+  selectedProfileId = 0;
+  document.getElementById("profileEditorTitle").textContent = "Launch Profile Baru";
+  document.getElementById("profName").value = "";
+  document.getElementById("profPlaceId").value = "";
+  document.getElementById("profJobId").value = "";
+  document.getElementById("profAfkFps").value = 2;
+  document.getElementById("profLuaMem").value = 16;
+  document.getElementById("profSessionSec").value = 3600;
+  document.getElementById("profStagger").value = 2.5;
+  document.getElementById("profAfk").checked = true;
+  document.getElementById("profNoPhysics").checked = true;
+  document.getElementById("profNoGameScripts").checked = false;
+  document.getElementById("profAutoRestart").checked = true;
+  document.getElementById("profAutoSwap").checked = true;
+  document.getElementById("profTmpfs").checked = true;
+  document.getElementById("btnDeleteProfile").classList.add("hidden");
+  renderProfilesList();
+}
+
+async function saveCurrentProfile() {
+  const scriptVal = document.getElementById("profScriptId").value;
+  const payload = {
+    name: document.getElementById("profName").value.trim(),
+    place_id: Number(document.getElementById("profPlaceId").value),
+    job_id: document.getElementById("profJobId").value.trim(),
+    script_id: scriptVal ? Number(scriptVal) : null,
+    afk_fps: Number(document.getElementById("profAfkFps").value) || 2,
+    lua_memory_mib: Number(document.getElementById("profLuaMem").value) || 16,
+    session_seconds: Number(document.getElementById("profSessionSec").value) || 3600,
+    stagger_seconds: Number(document.getElementById("profStagger").value) || 2.5,
+    afk: document.getElementById("profAfk").checked,
+    no_physics: document.getElementById("profNoPhysics").checked,
+    no_game_scripts: document.getElementById("profNoGameScripts").checked,
+    auto_restart: document.getElementById("profAutoRestart").checked,
+    auto_swap: document.getElementById("profAutoSwap").checked,
+    use_tmpfs: document.getElementById("profTmpfs").checked,
+  };
+  if (!payload.name || !payload.place_id) return showToast("Nama profile dan Place ID wajib diisi.", true);
+
+  try {
+    if (selectedProfileId && selectedProfileId > 0) {
+      await api(`/api/profiles/${selectedProfileId}`, { method: "PUT", body: JSON.stringify(payload) });
+      showToast("Profile diperbarui.");
+    } else {
+      const res = await api("/api/profiles", { method: "POST", body: JSON.stringify(payload) });
+      selectedProfileId = res.id;
+      showToast("Profile baru disimpan.");
+    }
+    await refreshOnce();
+    renderProfilesList();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteCurrentProfile() {
+  if (!selectedProfileId) return;
+  try {
+    await api(`/api/profiles/${selectedProfileId}`, { method: "DELETE" });
+    selectedProfileId = null;
+    showToast("Profile dihapus.");
+    await refreshOnce();
+    renderProfilesList();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ---------- Console Modal ----------
+
+async function openConsoleModal(accountId) {
+  activeConsoleAccountId = accountId;
+  document.getElementById("consoleModal").classList.remove("hidden");
+  document.getElementById("btnConsoleRestart").onclick = () => restartAccount(accountId);
+  document.getElementById("btnConsoleStop").onclick = () => stopAccount(accountId);
+  await pollConsoleLogs();
+  clearInterval(consolePollTimer);
+  consolePollTimer = setInterval(pollConsoleLogs, 1500);
+}
+
+async function pollConsoleLogs() {
+  if (!activeConsoleAccountId) return;
+  try {
+    const data = await api(`/api/accounts/${activeConsoleAccountId}/logs`);
+    document.getElementById("consoleTitle").textContent = `${data.label} (#${data.account_id})`;
+    document.getElementById("consoleSub").textContent = `Status: ${data.status}`;
+    const errEl = document.getElementById("consoleErrorBanner");
+    if (data.last_error) {
+      errEl.textContent = data.last_error;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
+    }
+    const box = document.getElementById("consoleLogBox");
+    box.textContent = data.logs.length ? data.logs.join("\n") : "(Belum ada output konsol dari tab ini)";
+    box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function closeConsoleModal() {
+  activeConsoleAccountId = null;
+  clearInterval(consolePollTimer);
+  document.getElementById("consoleModal").classList.add("hidden");
+}
+
+// ---------- Colab Bridge Modal ----------
+
+async function openColabBridge() {
+  document.getElementById("colabModal").classList.remove("hidden");
+  try {
+    const info = await api("/api/remote/info");
+    document.getElementById("ingestTokenInput").value = info.ingest_token;
+    const snippet = `# === NAATHFARM COLAB WORKER NODE (Zero-Config) ===
+# Cukup ganti PANEL_URL lalu klik Run! Semua akun, cookie, Place ID, skrip Luau,
+# dan tombol Start/Stop dikontrol 100% dari Web Lokal NaathFarm kamu.
+
+import os, json, time, subprocess, threading, urllib.request, psutil
+
+PANEL_URL = "https://GANTI-DENGAN-URL-TRYCLOUDFLARE-KAMU.trycloudflare.com"
+INGEST_TOKEN = "${info.ingest_token}"
+NODE_NAME = "Google Colab"
+
+ROVE_BIN = "/content/rove"
+ROVE_DATA_DIR = "/content/data"
+SECRETS_DIR = "/content/.rove_secrets"
+SCRIPTS_DIR = "/content/.rove_scripts"
+
+if not os.path.exists(ROVE_BIN):
+    print("Mengunduh Rove Linux binary (${info.rove_release})...")
+    subprocess.run(["wget", "-qO", ROVE_BIN, "${info.rove_linux_url}"], check=True)
+    os.chmod(ROVE_BIN, 0o755)
+
+if not os.path.isdir(f"{ROVE_DATA_DIR}/vendor/roblox-player-scripts-745"):
+    print("Mengunduh Rove PlayerScripts bundle (wajib agar VM tidak os error 2)...")
+    subprocess.run(["rm", "-rf", ROVE_DATA_DIR], check=False)
+    subprocess.run(["git", "clone", "--depth=1", "--filter=blob:none", "--sparse", "https://github.com/alexkkork/rove.git", ROVE_DATA_DIR], check=True)
+    subprocess.run(["git", "-C", ROVE_DATA_DIR, "sparse-checkout", "set", "vendor/roblox-player-scripts-745", "runtime"], check=True)
+
+os.makedirs(SECRETS_DIR, exist_ok=True)
+os.chmod(SECRETS_DIR, 0o700)
+os.makedirs(SCRIPTS_DIR, exist_ok=True)
+
+workers = {}
+workers_lock = threading.Lock()
+pending_events = []
+
+def read_rss_mb(pid):
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for ln in f:
+                if ln.startswith("VmRSS:"):
+                    return round(int(ln.split()[1]) / 1024.0, 1)
+    except Exception:
+        pass
+    return 0.0
+
+def cleanup_cookie(aid):
+    p = f"{SECRETS_DIR}/acc_{aid}.txt"
+    try:
+        if os.path.isfile(p):
+            with open(p, "wb") as f:
+                f.write(b"\\x00" * 64)
+            os.remove(p)
+    except Exception:
+        pass
+
+def stop_worker(aid):
+    with workers_lock:
+        w = workers.get(aid)
+        if not w:
+            return
+        w["stop"] = True
+        proc = w.get("proc")
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    cleanup_cookie(aid)
+
+def run_tab_loop(acc, profile):
+    aid = acc["account_id"]
+    label = acc["label"]
+    group = acc.get("group_name", "Colab")
+    w = {
+        "account_id": aid, "label": label, "group_name": group,
+        "status": "joining", "primary": "-", "secondary": "-",
+        "activity": "Menyiapkan Rove...", "ram_mb": 0.0, "uptime_sec": 0,
+        "last_error": "", "logs": [], "stop": False, "proc": None, "start_ts": time.time(),
+    }
+    with workers_lock:
+        workers[aid] = w
+
+    cookie_path = f"{SECRETS_DIR}/acc_{aid}.txt"
+    script_path = f"{SCRIPTS_DIR}/prof_{profile['id']}.luau"
+
+    while not w["stop"]:
+        try:
+            with open(cookie_path, "w") as f:
+                f.write(acc["cookie"].strip() + "\\n")
+            os.chmod(cookie_path, 0o600)
+
+            cmd = [
+                ROVE_BIN, "join",
+                "--place-id", str(profile["place_id"]),
+                "--credential-file", cookie_path,
+                "--session-seconds", str(profile.get("session_seconds", 3600)),
+            ]
+            if profile.get("job_id"):
+                cmd += ["--job-id", profile["job_id"]]
+            cmd.append("--afk" if profile.get("afk", True) else "--lightweight")
+            cmd.append("--no-physics" if profile.get("no_physics", True) else "--physics")
+
+            code = (profile.get("script_code") or "").strip()
+            if code:
+                safe_lbl = label.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+                safe_grp = group.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+                push_url = PANEL_URL.rstrip("/") + "/api/remote/push"
+                bridge = f'''-- [NaathFarm Live TrackStats Bridge]
+do
+    local _orig_print = print
+    local _req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
+    local function _nf_esc(s)
+        return tostring(s or "-"):gsub("\\\\\\\\", "\\\\\\\\\\\\\\\\"):gsub('"', '\\\\\\\\"'):gsub("\\\\n", " "):gsub("\\\\r", "")
+    end
+    local function _nf_push(p, s, a, raw)
+        if not _req then return end
+        local body = string.format('{{"node_name":"Colab Live","tabs":[{{"account_id":{aid},"label":"{safe_lbl}","group_name":"{safe_grp}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}', _nf_esc(p), _nf_esc(s), _nf_esc(a), _nf_esc(raw))
+        task.spawn(function()
+            pcall(_req, {{ Url = "{push_url}", Method = "POST", Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{INGEST_TOKEN}" }}, Body = body }})
+        end)
+    end
+    local function _nf_log(raw)
+        if not _req then return end
+        local body = string.format('{{"node_name":"Colab Live","tabs":[{{"account_id":{aid},"label":"{safe_lbl}","group_name":"{safe_grp}","status":"running","logs":["%s"]}}]}}', _nf_esc(raw))
+        task.spawn(function()
+            pcall(_req, {{ Url = "{push_url}", Method = "POST", Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{INGEST_TOKEN}" }}, Body = body }})
+        end)
+    end
+    _nf_push("Connected", "-", "Script Started", "Luau script started in Colab Rove")
+    getfenv(0).print = function(...)
+        _orig_print(...)
+        local t = {{}}
+        for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
+        local ln = table.concat(t, " ")
+        local idx = string.find(ln, "[TRACKSTATS]", 1, true)
+        if idx then
+            local j = string.sub(ln, idx + 12)
+            _nf_push(string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-", string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-", string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running", ln)
+        elseif string.find(ln, "[LOG]", 1, true) then
+            _nf_log(ln)
+        end
+    end
+end
+'''
+                with open(script_path, "w") as f:
+                    f.write(bridge + "\\n" + code)
+                cmd += ["--script", script_path, "--lua-memory-mib", str(profile.get("lua_memory_mib", 16))]
+
+            env = os.environ.copy()
+            env["ROVE_DATA_ROOT"] = ROVE_DATA_DIR
+            if profile.get("no_game_scripts"):
+                env["ROVE_NO_GAME_SCRIPTS"] = "1"
+            if acc.get("proxy"):
+                env["ROVE_PROXY"] = acc["proxy"]
+            if profile.get("afk", True):
+                env["ROVE_AFK"] = "1"
+                env["ROVE_AFK_FPS"] = str(profile.get("afk_fps", 2))
+            if profile.get("use_tmpfs", True) and os.path.exists("/dev/shm"):
+                env["TMPDIR"] = "/dev/shm"
+
+            w["status"] = "joining"
+            w["activity"] = f"Connecting Place {profile['place_id']}..."
+            w["start_ts"] = time.time()
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+            w["proc"] = proc
+            summary_ok = None
+
+            for raw in proc.stdout:
+                line = raw.strip()
+                if not line:
+                    continue
+                print(f"[{label}] {line}")
+                w["logs"].append(line)
+                if "[TRACKSTATS]" in line:
+                    try:
+                        d = json.loads(line.split("[TRACKSTATS]", 1)[1].strip())
+                        w["primary"] = str(d.get("primary", "-"))
+                        w["secondary"] = str(d.get("secondary", "-"))
+                        w["activity"] = str(d.get("activity", "Running"))
+                        w["status"] = "running"
+                    except Exception:
+                        pass
+                elif line.startswith("{") and line.endswith("}"):
+                    try:
+                        jd = json.loads(line)
+                        if isinstance(jd.get("ok"), bool):
+                            summary_ok = jd["ok"]
+                        errs = []
+                        for k in ("error", "message", "disconnect_reason", "reason"):
+                            v = jd.get(k)
+                            if isinstance(v, str) and v.strip():
+                                errs.append(v.strip())
+                        for lk in ("live", "live_session"):
+                            lv = jd.get(lk)
+                            if isinstance(lv, dict):
+                                dn = lv.get("disconnect_notification")
+                                if isinstance(dn, dict):
+                                    c, k, r = dn.get("reason_code"), dn.get("kind") or "disconnect", dn.get("reason")
+                                    m = f"{k} (code {c})" if c is not None else str(k)
+                                    if isinstance(r, str) and r.strip():
+                                        m += f": {r.strip()}"
+                                    errs.append(m)
+                                ac = lv.get("application_close")
+                                if isinstance(ac, dict) and not dn:
+                                    errs.append(f"server closed ({json.dumps(ac)})")
+                                er = lv.get("engine_runtime")
+                                if isinstance(er, dict) and isinstance(er.get("error"), str) and er["error"].strip():
+                                    errs.append(f"VM: {er['error'].strip()}")
+                                for k in ("error", "disconnect_reason", "close_reason", "script_error"):
+                                    v = lv.get(k)
+                                    if isinstance(v, str) and v.strip():
+                                        errs.append(f"{k}: {v.strip()}")
+                        if errs:
+                            w["last_error"] = " | ".join(errs)[:220]
+                        elif summary_ok is False:
+                            w["last_error"] = f"Sesi gagal di stage: {jd.get('stage') or 'unknown'}"
+                    except Exception:
+                        pass
+                elif any(k in line.lower() for k in ("connected", "joined", "world")):
+                    w["status"] = "running"
+
+            rc = proc.wait()
+            cleanup_cookie(aid)
+            if w["stop"]:
+                w["status"] = "stopped"
+                w["activity"] = "Stopped"
+                w["ram_mb"] = 0.0
+                break
+            if rc == 0 and summary_ok is not False and profile.get("auto_restart", True):
+                w["status"] = "waiting"
+                w["activity"] = "Auto-rejoin (3s)..."
+                time.sleep(3)
+                continue
+            w["status"] = "issue" if (rc != 0 or summary_ok is False) else "stopped"
+            w["activity"] = f"Exited ({rc})"
+            w["ram_mb"] = 0.0
+            pending_events.append(("error" if w["status"] == "issue" else "info", f"{label} selesai ({w['last_error'] or f'exit {rc}'})"))
+            break
+        except Exception as e:
+            w["status"] = "issue"
+            w["last_error"] = str(e)[:180]
+            w["logs"].append(f"Exception: {e}")
+            cleanup_cookie(aid)
+            break
+
+def handle_start_batch(cmd):
+    profile = cmd["profile"]
+    stagger = float(profile.get("stagger_seconds", 2.5))
+    for i, acc in enumerate(cmd["accounts"]):
+        stop_worker(acc["account_id"])
+        threading.Thread(target=run_tab_loop, args=(acc, profile), daemon=True).start()
+        if i < len(cmd["accounts"]) - 1 and stagger > 0:
+            time.sleep(stagger)
+
+print(f"Menghubungkan Colab Node ke {PANEL_URL} ...")
+print(f"Spek Colab: {os.cpu_count()} vCPU | {round(psutil.virtual_memory().total/(1024**3), 1)} GB RAM")
+print("Siap! Buka http://127.0.0.1:8080 di PC kamu -> lihat badge 'Colab Node: Online' -> klik Start Fleet!")
+
+while True:
+    vm = psutil.virtual_memory()
+    tabs_payload = []
+    with workers_lock:
+        for aid, w in workers.items():
+            proc = w.get("proc")
+            if proc and proc.poll() is None:
+                w["ram_mb"] = read_rss_mb(proc.pid)
+                w["uptime_sec"] = int(time.time() - w["start_ts"])
+                if w["uptime_sec"] >= 8 and w["status"] == "joining":
+                    w["status"] = "running"
+                    w["activity"] = "Connected (Colab Live)"
+            logs_batch = w["logs"][-40:]
+            w["logs"].clear()
+            tabs_payload.append({
+                "account_id": aid, "label": w["label"], "group_name": w["group_name"],
+                "status": w["status"], "primary": w["primary"], "secondary": w["secondary"],
+                "activity": w["activity"], "ram_mb": w["ram_mb"], "uptime_sec": w["uptime_sec"],
+                "last_error": w["last_error"], "logs": logs_batch,
+            })
+
+    ev_level, ev_msg = ("info", None)
+    if pending_events:
+        ev_level, ev_msg = pending_events.pop(0)
+
+    body = {
+        "node_name": NODE_NAME,
+        "cpus": os.cpu_count() or 1,
+        "ram_used_gb": round(vm.used / (1024**3), 2),
+        "ram_total_gb": round(vm.total / (1024**3), 2),
+        "active_tabs": sum(1 for t in tabs_payload if t["status"] in ("running", "joining")),
+        "tabs": tabs_payload,
+        "event_level": ev_level,
+        "event_message": ev_msg,
+    }
+    try:
+        req = urllib.request.Request(
+            PANEL_URL.rstrip("/") + "/api/remote/poll",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Ingest-Token": INGEST_TOKEN},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            for cmd in data.get("commands", []):
+                act = cmd.get("action")
+                if act == "start_batch":
+                    threading.Thread(target=handle_start_batch, args=(cmd,), daemon=True).start()
+                elif act == "stop":
+                    stop_worker(cmd["account_id"])
+                elif act == "stop_all":
+                    for aid in list(workers.keys()):
+                        stop_worker(aid)
+    except Exception as e:
+        print("[POLL WARN]", e)
+    time.sleep(2)
+`;
+    document.getElementById("colabSnippetBox").textContent = snippet;
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function closeColabBridge() {
+  document.getElementById("colabModal").classList.add("hidden");
+}
+
+function copyField(id) {
+  const el = document.getElementById(id);
+  navigator.clipboard.writeText(el.value);
+  showToast("Berhasil disalin!");
+}
+
+function copyColabSnippet() {
+  const txt = document.getElementById("colabSnippetBox").textContent;
+  navigator.clipboard.writeText(txt);
+  showToast("Snippet Google Colab berhasil disalin!");
+}
+
+// ---------- Game Settings (W Service-style Toggle Panel) ----------
+
+const GS_FEATURES_META = [
+  ["autoStory", "Auto Story", "Selesaikan stage story baru lalu ulang stage tertinggi untuk farming gems."],
+  ["autoHardNightmare", "Auto Hard/Nightmare", "Lanjut dorong stage Hard lalu Nightmare saat power tim sudah mencukupi."],
+  ["autoSummon", "Auto Summon", "Summon otomatis di banner standar saat gems melebihi Gems To Keep."],
+  ["autoBestTeam", "Auto Best Team", "Pasang otomatis 4 hero terkuat di tim."],
+  ["autoLevelTeam", "Auto Level Team", "Naikkan level hero di tim secara otomatis."],
+  ["autoGear", "Auto Gear", "Pasang gear terbaik ke hero di tim."],
+  ["autoAwaken", "Auto Awaken", "Awaken hero secara otomatis jika syarat terpenuhi."],
+  ["autoCrest", "Auto Crest", "Roll dan pasang crest terbaik pada hero."],
+  ["autoSalvage", "Auto Salvage", "Salvage gear/item berlebih sampai batas rarity pilihan."],
+  ["autoPets", "Auto Pets", "Pasang pet terbaik sesuai pengaturan Equip Pet."],
+  ["autoHatchEggs", "Auto Hatch Beast Eggs", "Tetaskan Beast Eggs secara otomatis."],
+  ["autoSellCommonPets", "Auto Sell Common Pets", "Jual pet common otomatis agar inventory tidak penuh."],
+  ["autoClaim", "Auto Claim", "Klaim hadiah achievement, battlepass, dan reward gratis."],
+  ["autoMissions", "Auto Missions", "Klaim misi harian dan mingguan yang sudah selesai."],
+  ["autoDaily", "Auto Daily", "Klaim Daily Login & hadiah harian otomatis."],
+  ["autoWorldBoss", "Auto World Boss", "Ikut World Boss otomatis saat aktif."],
+  ["autoRaid", "Auto Raid", "Masuk dan selesaikan Raid Boss sesuai daftar prioritas."],
+  ["autoBossRush", "Auto Boss Rush", "Jalankan mode Boss Rush otomatis."],
+  ["autoElementalRush", "Auto Elemental Rush", "Jalankan Elemental Rush otomatis."],
+  ["autoArena", "Auto Arena", "Ikut pertandingan Arena secara berkala."],
+  ["autoGuild", "Auto Guild", "Klaim reward Guild & ikut Guild Boss otomatis."],
+  ["autoTavern", "Auto Tavern", "Kirim & klaim Tavern Quests otomatis."],
+  ["autoRamen", "Auto Ramen", "Masak / klaim buff Ramen otomatis."],
+  ["autoBondFocus", "Auto Bond Focus", "Tingkatkan Bond hero secara otomatis."],
+  ["auto2xSpeed", "Auto 2x Battle Speed", "Nyalakan kecepatan battle 2x otomatis."],
+  ["keepAutoUltsOn", "Keep Auto Ults On", "Pastikan Auto Ultimates selalu aktif selama battle."],
+  ["fightSecretBoss", "Fight Secret Boss", "Lawan Secret Boss saat terbuka."],
+  ["useSecretDivine", "Use Secret/Divine", "Izinkan penggunaan/pengorbanan unit Secret/Divine."],
+];
+
+const GS_OPTIONS_META = [
+  { key: "mode", title: "Mode", desc: "Mode utama farming bot.", type: "select", choices: ["Farm", "Secret Hunt"] },
+  { key: "summonSize", title: "Summon Size", desc: "Jumlah tarikan per summon.", type: "select", choices: ["x10", "x50"] },
+  { key: "salvageUpTo", title: "Salvage Up To", desc: "Batas rarity maksimal yang di-salvage.", type: "select", choices: ["Common", "Rare", "Epic", "Legendary"] },
+  { key: "equipPet", title: "Equip Pet", desc: "Prioritas pemasangan pet.", type: "select", choices: ["Best", "No Divine", "None"] },
+  { key: "raidBosses", title: "Raid Bosses", desc: "Urutan prioritas raid boss (pisahkan koma).", type: "text" },
+  { key: "joinGuild", title: "Join Guild", desc: "Nama guild yang ingin dimasuki otomatis (opsional).", type: "text" },
+  { key: "tavernQuestHours", title: "Tavern Quest Hours", desc: "Durasi quest Tavern yang dipilih.", type: "select", choices: ["1", "4", "8", "24 (VIP)", "Every quest"] },
+  { key: "redeemCodes", title: "Redeem Codes", desc: "Daftar kode redeem (pisahkan dengan koma).", type: "text" },
+];
+
+const GS_TUNING_META = [
+  { key: "gemsToKeep", title: "Gems To Keep", desc: "Minimal gems yang selalu disisakan (tidak dipakai summon).", min: 0, max: 1000000000, step: 100 },
+  { key: "summonUntilPower", title: "Summon Until Power", desc: "Berhenti auto-summon setelah Power mencapai target ini.", min: 0, max: 1000000000, step: 1000 },
+  { key: "summonBudget", title: "Summon Budget (gems)", desc: "Batas maksimal gems untuk summon (0 = tanpa batas).", min: 0, max: 1000000000, step: 100 },
+  { key: "actionDelaySec", title: "Action Delay (detik)", desc: "Jeda antar aksi remote agar CPU hemat & aman rate-limit.", min: 0.2, max: 30, step: 0.1 },
+];
+
+function switchGsSection(sec) {
+  gsSection = sec;
+  document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sec === sec);
+  });
+  renderGameSettings();
+}
+
+function renderGameSettings() {
+  if (!gsDraft) return;
+  const body = document.getElementById("gsBody");
+  if (!body) return;
+  const q = (document.getElementById("gsFilterInput")?.value || "").toLowerCase().trim();
+  const feats = gsDraft.features || {};
+  const opts = gsDraft.options || {};
+  const tune = gsDraft.tuning || {};
+
+  const enabledCount = GS_FEATURES_META.filter(([k]) => !!feats[k]).length;
+  const featPill = document.getElementById("gsFeatCount");
+  if (featPill) featPill.textContent = `${enabledCount}/${GS_FEATURES_META.length}`;
+
+  if (gsSection === "features") {
+    const rows = GS_FEATURES_META.filter(
+      ([k, t, d]) => !q || `${k} ${t} ${d}`.toLowerCase().includes(q)
+    );
+    body.innerHTML = rows
+      .map(
+        ([key, title, desc]) => `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(title)}</div>
+          <div class="gs-row-desc">${escHtml(desc)}</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" ${feats[key] ? "checked" : ""} onchange="setGsField('features','${key}',this.checked)" />
+          <span class="slider"></span>
+        </label>
+      </div>`
+      )
+      .join("") || `<div class="empty-state">Tidak ada setting yang cocok.</div>`;
+  } else if (gsSection === "options") {
+    const rows = GS_OPTIONS_META.filter(
+      (o) => !q || `${o.key} ${o.title} ${o.desc}`.toLowerCase().includes(q)
+    );
+    body.innerHTML = rows
+      .map((o) => {
+        const val = opts[o.key] ?? "";
+        const control =
+          o.type === "select"
+            ? `<select onchange="setGsField('options','${o.key}',this.value)" style="min-width:190px;">${o.choices
+                .map((c) => `<option value="${escHtml(c)}" ${val === c ? "selected" : ""}>${escHtml(c)}</option>`)
+                .join("")}</select>`
+            : `<input type="text" value="${escHtml(val)}" oninput="setGsField('options','${o.key}',this.value)" style="min-width:240px;" />`;
+        return `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(o.title)}</div>
+          <div class="gs-row-desc">${escHtml(o.desc)}</div>
+        </div>
+        ${control}
+      </div>`;
+      })
+      .join("");
+  } else {
+    const rows = GS_TUNING_META.filter(
+      (t) => !q || `${t.key} ${t.title} ${t.desc}`.toLowerCase().includes(q)
+    );
+    body.innerHTML = rows
+      .map(
+        (t) => `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(t.title)}</div>
+          <div class="gs-row-desc">${escHtml(t.desc)}</div>
+        </div>
+        <input type="number" class="mono" min="${t.min}" max="${t.max}" step="${t.step}" value="${tune[t.key] ?? 0}" oninput="setGsField('tuning','${t.key}',Number(this.value))" style="width:160px;" />
+      </div>`
+      )
+      .join("");
+  }
+}
+
+function setGsField(section, key, value) {
+  if (!gsDraft) return;
+  if (!gsDraft[section]) gsDraft[section] = {};
+  gsDraft[section][key] = value;
+  if (section === "features") {
+    const enabledCount = GS_FEATURES_META.filter(([k]) => !!gsDraft.features[k]).length;
+    const featPill = document.getElementById("gsFeatCount");
+    if (featPill) featPill.textContent = `${enabledCount}/${GS_FEATURES_META.length}`;
+  }
+}
+
+async function saveGameSettings() {
+  try {
+    const saved = await api("/api/game-settings", {
+      method: "PUT",
+      body: JSON.stringify(gsDraft),
+    });
+    gsDraft = saved;
+    showToast("Game Settings disimpan! Restart tab untuk menerapkan ke skrip Luau.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function exportGameSettings() {
+  const txt = JSON.stringify(gsDraft, null, 2);
+  navigator.clipboard.writeText(txt);
+  showToast("JSON Game Settings disalin ke clipboard!");
+}
+
+async function importGameSettings() {
+  const raw = prompt("Paste JSON Game Settings di sini:");
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw);
+    const saved = await api("/api/game-settings", {
+      method: "PUT",
+      body: JSON.stringify(parsed),
+    });
+    gsDraft = saved;
+    renderGameSettings();
+    showToast("Game Settings berhasil di-import!");
+  } catch (err) {
+    showToast("JSON tidak valid: " + err.message, true);
+  }
+}
+
+// ---------- Proxies Pool ----------
+
+function renderProxies() {
+  if (!state) return;
+  const tbody = document.getElementById("proxyTableBody");
+  if (!tbody) return;
+  const list = state.proxies || [];
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:20px;">Belum ada proxy di pool.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list
+    .map(
+      (p) => `
+    <tr>
+      <td class="mono" style="font-weight:600;">${escHtml(p.display)}</td>
+      <td style="color:var(--muted);">${escHtml(p.group_name)}</td>
+      <td>
+        <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">
+          ${p.enabled ? "Aktif" : "Mati"}
+        </button>
+      </td>
+      <td class="text-right">
+        <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Hapus</button>
+      </td>
+    </tr>`
+    )
+    .join("");
+}
+
+async function bulkImportProxies() {
+  const raw_lines = document.getElementById("bulkProxiesInput").value;
+  const group_name = document.getElementById("importProxyGroup").value.trim() || "Default";
+  if (!raw_lines.trim()) return showToast("Tempel minimal 1 proxy dulu.", true);
+  try {
+    const res = await api("/api/proxies/bulk", {
+      method: "POST",
+      body: JSON.stringify({ raw_lines, group_name }),
+    });
+    document.getElementById("bulkProxiesInput").value = "";
+    showToast(`${res.added} proxy terenkripsi & masuk ke Proxy Pool!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function toggleProxy(id, enabled) {
+  try {
+    await api(`/api/proxies/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteProxy(id) {
+  try {
+    await api(`/api/proxies/${id}`, { method: "DELETE" });
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function clearAllProxies() {
+  try {
+    const res = await api("/api/proxies", { method: "DELETE" });
+    showToast(`Menghapus ${res.removed} proxy.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function refreshOnce() {
+  state = await api("/api/state");
+  renderAll();
+}
+
+// Boot
+checkOwnerSession();
+refreshOnce().catch(console.error);
+connectWS();

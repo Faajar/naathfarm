@@ -1,0 +1,1160 @@
+"""Async Rove process orchestrator: staggered launch, TrackStats parser, auto-restart, auto-swap, and demo simulation."""
+
+import asyncio
+from collections import deque
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import random
+import time
+from typing import Any
+import psutil
+
+from config import (
+    IS_LINUX,
+    SCRIPTS_DIR,
+    SECRETS_DIR,
+    detect_naath_engine_binary,
+    detect_rove_binary,
+    lock_file_permissions,
+)
+import db
+from vault import CookieVault
+
+TRACKSTATS_PREFIX = "[TRACKSTATS]"
+FATAL_ERROR_MARKERS = (
+    "401",
+    "403",
+    "unauthorized",
+    "invalid cookie",
+    "account_authenticated\": false",
+    "moderated",
+    "banned",
+    "locked",
+    "error 280",
+    "out of date",
+)
+
+
+@dataclass
+class ManagedWorker:
+    account_id: int
+    profile_id: int
+    dry_run: bool = False
+    process: asyncio.subprocess.Process | None = None
+    task: asyncio.Task | None = None
+    started_at: float = field(default_factory=time.time)
+    stop_requested: bool = False
+    restarts: int = 0
+    consecutive_failures: int = 0
+    logs: deque[str] = field(default_factory=lambda: deque(maxlen=500))
+
+    def append_log(self, line: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        self.logs.append(f"[{ts}] {line}")
+
+
+class FleetManager:
+    def __init__(self, vault: CookieVault, ingest_token: str = "", local_port: int = 8080) -> None:
+        self.vault = vault
+        self.ingest_token = ingest_token
+        self.local_port = local_port
+        self.workers: dict[int, ManagedWorker] = {}
+        self._remote_logs: dict[int, deque[str]] = {}
+        self._remote_nodes: dict[str, dict[str, Any]] = {}
+        self._remote_commands: dict[str, deque[dict[str, Any]]] = {}
+        self._remote_account_node: dict[int, str] = {}
+        self._remote_account_ids: set[int] = set()
+        self._naath_process: asyncio.subprocess.Process | None = None
+        self._naath_task: asyncio.Task | None = None
+        self._naath_account_ids: set[int] = set()
+        self.events: deque[dict[str, Any]] = deque(maxlen=80)
+        self._launch_task: asyncio.Task | None = None
+        self._monitor_task: asyncio.Task | None = None
+        self._running = False
+
+    def pick_proxy_url(self, account_id: int) -> str | None:
+        proxies = [p for p in db.list_proxies(include_secret=True) if p["enabled"]]
+        if not proxies:
+            return None
+        chosen = proxies[account_id % len(proxies)]
+        try:
+            return self.vault.decrypt(chosen["encrypted_url"])
+        except Exception:
+            return None
+
+    def register_remote_heartbeat(
+        self,
+        node_name: str,
+        cpus: int = 0,
+        ram_used_gb: float = 0.0,
+        ram_total_gb: float = 0.0,
+        active_tabs: int = 0,
+    ) -> list[dict[str, Any]]:
+        now = time.time()
+        was_known = node_name in self._remote_nodes and (now - self._remote_nodes[node_name]["last_seen"] <= 15.0)
+        self._remote_nodes[node_name] = {
+            "node_name": node_name,
+            "cpus": cpus,
+            "ram_used_gb": round(ram_used_gb, 2),
+            "ram_total_gb": round(ram_total_gb, 2),
+            "active_tabs": active_tabs,
+            "last_seen": now,
+        }
+        if not was_known:
+            self.push_event(
+                "success",
+                f"Remote Node '{node_name}' terhubung ({cpus} vCPU · {ram_total_gb:.1f} GB RAM) — siap menerima Start Fleet!",
+            )
+        q = self._remote_commands.setdefault(node_name, deque(maxlen=2000))
+        cmds: list[dict[str, Any]] = []
+        while q:
+            cmds.append(q.popleft())
+        return cmds
+
+    def get_online_remote_nodes(self) -> list[dict[str, Any]]:
+        now = time.time()
+        return [
+            {**n, "age_sec": round(now - n["last_seen"], 1)}
+            for n in self._remote_nodes.values()
+            if now - n["last_seen"] <= 15.0
+        ]
+
+    def has_online_remote_node(self) -> bool:
+        return len(self.get_online_remote_nodes()) > 0
+
+    def enqueue_remote_launch(
+        self,
+        account_ids: list[int],
+        profile_id: int,
+    ) -> dict[str, Any]:
+        online_nodes = self.get_online_remote_nodes()
+        if not online_nodes:
+            raise ValueError(
+                "Belum ada Remote/Colab Node yang terhubung. Klik 'Colab Bridge' di kanan atas lalu jalankan node dulu."
+            )
+        profile = db.get_profile(profile_id)
+        if not profile:
+            raise ValueError("Launch profile tidak ditemukan.")
+
+        script_code = ""
+        if profile.get("script_id"):
+            sc = db.get_script(profile["script_id"])
+            if sc:
+                script_code = self._settings_luau_header() + "\n" + sc["code"]
+
+        # Distribute accounts round-robin across all online remote nodes!
+        per_node_jobs: dict[str, list[dict[str, Any]]] = {n["node_name"]: [] for n in online_nodes}
+        node_names = [n["node_name"] for n in online_nodes]
+        total_jobs = 0
+
+        for idx, aid in enumerate(account_ids):
+            acc = db.get_account_with_secret(aid)
+            if not acc or acc.get("encrypted_cookie") == "REMOTE_MANAGED":
+                continue
+            plaintext_cookie = self.vault.decrypt(acc["encrypted_cookie"])
+            target_node = node_names[idx % len(node_names)]
+            proxy_url = self.pick_proxy_url(aid)
+            db.set_account_status(aid, "waiting", "", profile_id)
+            db.update_telemetry(aid, activity=f"Queued -> {target_node}", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+            self._remote_account_ids.add(aid)
+            self._remote_account_node[aid] = target_node
+            per_node_jobs[target_node].append(
+                {
+                    "account_id": aid,
+                    "label": acc["label"],
+                    "group_name": acc["group_name"],
+                    "cookie": plaintext_cookie,
+                    "proxy": proxy_url or "",
+                }
+            )
+            total_jobs += 1
+
+        if total_jobs == 0:
+            raise ValueError("Tidak ada akun valid di Vault untuk dikirim ke Remote Node.")
+
+        stagger = max(0.0, float(profile.get("stagger_seconds", 2.5)))
+        prof_payload = {
+            "id": profile["id"],
+            "name": profile["name"],
+            "place_id": int(profile["place_id"]),
+            "job_id": profile.get("job_id", ""),
+            "session_seconds": int(profile.get("session_seconds", 3600)),
+            "afk": bool(profile.get("afk", True)),
+            "afk_fps": int(profile.get("afk_fps", 2)),
+            "no_physics": bool(profile.get("no_physics", True)),
+            "no_game_scripts": bool(profile.get("no_game_scripts", False)),
+            "lua_memory_mib": int(profile.get("lua_memory_mib", 16)),
+            "stagger_seconds": stagger,
+            "auto_restart": bool(profile.get("auto_restart", True)),
+            "use_tmpfs": bool(profile.get("use_tmpfs", True)),
+            "script_code": script_code,
+        }
+        for n_name, jobs in per_node_jobs.items():
+            if not jobs:
+                continue
+            q = self._remote_commands.setdefault(n_name, deque(maxlen=2000))
+            q.append({"action": "start_batch", "profile": prof_payload, "accounts": jobs})
+
+        self.push_event(
+            "info",
+            f"Mengirim {total_jobs} akun ke {len(node_names)} node ({', '.join(node_names)}, stagger {stagger:.1f}s).",
+        )
+        return {"queued": total_jobs, "stagger_seconds": stagger, "target": "remote", "nodes": len(node_names)}
+
+    def enqueue_remote_stop(self, account_id: int | None = None) -> None:
+        if account_id is None:
+            for n_name in list(self._remote_nodes.keys()):
+                q = self._remote_commands.setdefault(n_name, deque(maxlen=2000))
+                q.append({"action": "stop_all"})
+            for aid in list(self._remote_account_ids):
+                db.set_account_status(aid, "stopped", "")
+                db.update_telemetry(aid, activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+            self._remote_account_ids.clear()
+            self._remote_account_node.clear()
+        else:
+            n_name = self._remote_account_node.pop(account_id, None)
+            targets = [n_name] if n_name else list(self._remote_nodes.keys())
+            for t in targets:
+                q = self._remote_commands.setdefault(t, deque(maxlen=2000))
+                q.append({"action": "stop", "account_id": account_id})
+            self._remote_account_ids.discard(account_id)
+            db.set_account_status(account_id, "stopped", "")
+            db.update_telemetry(account_id, activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+
+    def push_event(self, level: str, message: str, account_id: int | None = None) -> None:
+        self.events.appendleft(
+            {
+                "ts": time.time(),
+                "time_str": time.strftime("%H:%M:%S"),
+                "level": level,
+                "message": message,
+                "account_id": account_id,
+            }
+        )
+
+    async def start_background_tasks(self) -> None:
+        self._running = True
+        if self._monitor_task is None or self._monitor_task.done():
+            self._monitor_task = asyncio.create_task(self._monitor_loop())
+
+    async def shutdown(self) -> None:
+        self._running = False
+        if self._launch_task and not self._launch_task.done():
+            self._launch_task.cancel()
+        if self._monitor_task and not self._monitor_task.done():
+            self._monitor_task.cancel()
+        await self.stop_all()
+
+    def get_logs(self, account_id: int) -> list[str]:
+        worker = self.workers.get(account_id)
+        if worker:
+            return list(worker.logs)
+        return list(self._remote_logs.get(account_id, []))
+
+    def append_remote_logs(self, account_id: int, lines: list[str]) -> None:
+        buf = self._remote_logs.setdefault(account_id, deque(maxlen=500))
+        worker = self.workers.get(account_id)
+        for line in lines[-100:]:
+            text = str(line)
+            if "[TRACKSTATS]" in text and len(text) > 260:
+                text = text[:240] + "... [full inventory synced]"
+            else:
+                text = text[:400]
+            buf.append(text)
+            if worker is not None:
+                worker.append_log(text)
+
+    def host_metrics(self) -> dict[str, Any]:
+        vm = psutil.virtual_memory()
+        cpu_pct = psutil.cpu_percent(interval=None)
+        cpu_count = psutil.cpu_count(logical=True) or 1
+        physical_cores = psutil.cpu_count(logical=False) or cpu_count
+        disk = psutil.disk_usage("/")
+        tmpfs_free_mb = None
+        if IS_LINUX and Path("/dev/shm").exists():
+            try:
+                tmpfs_free_mb = round(psutil.disk_usage("/dev/shm").free / (1024 * 1024), 1)
+            except OSError:
+                pass
+        rove_bin = detect_rove_binary()
+        naath_bin = detect_naath_engine_binary()
+        naath_pid = None
+        naath_rss_mb = 0.0
+        if self._naath_process and self._naath_process.returncode is None:
+            naath_pid = self._naath_process.pid
+            try:
+                naath_rss_mb = round(psutil.Process(naath_pid).memory_info().rss / (1024 * 1024), 2)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+                pass
+        return {
+            "cpu_pct": round(cpu_pct, 1),
+            "logical_cpus": cpu_count,
+            "physical_cores": physical_cores,
+            "ram_used_gb": round(vm.used / (1024**3), 2),
+            "ram_total_gb": round(vm.total / (1024**3), 2),
+            "ram_pct": round(vm.percent, 1),
+            "disk_free_gb": round(disk.free / (1024**3), 1),
+            "tmpfs_free_mb": tmpfs_free_mb,
+            "rove_binary": str(rove_bin) if rove_bin else None,
+            "rove_ready": rove_bin is not None,
+            "naath_engine_binary": str(naath_bin) if naath_bin else None,
+            "naath_engine_ready": naath_bin is not None,
+            "naath_engine_pid": naath_pid,
+            "naath_engine_rss_mb": naath_rss_mb,
+        }
+
+    async def launch_naath_engine_fleet(
+        self,
+        account_ids: list[int],
+        profile_id: int,
+    ) -> dict[str, Any]:
+        naath_bin = detect_naath_engine_binary()
+        if naath_bin is None:
+            raise ValueError(
+                "Binary 'naath-engine' belum ditemukan. Build dulu di folder naath-engine dengan build.ps1."
+            )
+        profile = db.get_profile(profile_id)
+        if not profile:
+            raise ValueError("Launch profile tidak ditemukan.")
+
+        await self.stop_naath_engine(silent=True)
+
+        manifest_accounts: list[dict[str, Any]] = []
+        for aid in account_ids:
+            acc = db.get_account_with_secret(aid)
+            if not acc or acc.get("encrypted_cookie") == "REMOTE_MANAGED":
+                continue
+            plaintext_cookie = self.vault.decrypt(acc["encrypted_cookie"])
+            proxy_url = self.pick_proxy_url(aid)
+            db.set_account_status(aid, "waiting", "", profile_id)
+            db.update_telemetry(aid, activity="Queued (NaathEngine Rust)", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+            manifest_accounts.append(
+                {
+                    "account_id": aid,
+                    "label": acc["label"],
+                    "group_name": acc["group_name"],
+                    "cookie": plaintext_cookie,
+                    "proxy": proxy_url,
+                }
+            )
+            self._naath_account_ids.add(aid)
+
+        if not manifest_accounts:
+            raise ValueError("Tidak ada akun valid di Vault untuk dijalankan oleh NaathEngine.")
+
+        stagger_sec = max(0.0, float(profile.get("stagger_seconds", 0.25)))
+        stagger_ms = int(round(stagger_sec * 1000))
+        manifest_data = {
+            "place_id": int(profile["place_id"]),
+            "job_id": (profile.get("job_id") or "").strip() or None,
+            "max_concurrent": 25,
+            "stagger_ms": stagger_ms,
+            "session_seconds": int(profile.get("session_seconds", 3600)),
+            "panel_url": f"http://127.0.0.1:{self.local_port}",
+            "panel_token": self.ingest_token,
+            "node_name": "NaathEngine-Windows",
+            "accounts": manifest_accounts,
+        }
+
+        SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+        manifest_path = SECRETS_DIR / f"naath_manifest_{int(time.time())}.json"
+        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
+        lock_file_permissions(manifest_path)
+
+        self._naath_task = asyncio.create_task(
+            self._run_naath_engine_process(naath_bin, manifest_path, len(manifest_accounts))
+        )
+        self.push_event(
+            "success",
+            f"Menjalankan {len(manifest_accounts)} akun dalam 1 proses Pure-Rust NaathEngine (Place {profile['place_id']}, stagger {stagger_ms}ms).",
+        )
+        return {
+            "queued": len(manifest_accounts),
+            "stagger_seconds": round(stagger_ms / 1000.0, 2),
+            "target": "naath-engine",
+        }
+
+    async def _run_naath_engine_process(
+        self, naath_bin: Path, manifest_path: Path, count: int
+    ) -> None:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                str(naath_bin),
+                "fleet",
+                "--manifest",
+                str(manifest_path),
+                "--delete-manifest",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+            self._naath_process = proc
+            self.push_event(
+                "info",
+                f"NaathEngine PID {proc.pid} aktif ({count} sesi dalam 1 proses Rust).",
+            )
+            assert proc.stdout is not None
+            while True:
+                raw = await proc.stdout.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", errors="replace").strip()
+                if line:
+                    self.push_event("info", line[:220])
+            rc = await proc.wait()
+            if rc not in (0, -15, 1):
+                self.push_event("warn", f"NaathEngine berhenti (exit code {rc}).")
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            self.push_event("error", f"NaathEngine error: {str(exc)[:180]}")
+        finally:
+            self._naath_process = None
+            try:
+                if manifest_path.is_file():
+                    manifest_path.write_bytes(b"\x00" * 64)
+                    manifest_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    async def stop_naath_engine(self, silent: bool = False) -> int:
+        count = len(self._naath_account_ids)
+        proc = self._naath_process
+        if proc and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=3.0)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+        if self._naath_task and not self._naath_task.done() and self._naath_task is not asyncio.current_task():
+            self._naath_task.cancel()
+            try:
+                await self._naath_task
+            except asyncio.CancelledError:
+                pass
+        self._naath_process = None
+        self._naath_task = None
+        for aid in list(self._naath_account_ids):
+            if db.get_account_with_secret(aid):
+                db.set_account_status(aid, "stopped", "")
+                db.update_telemetry(aid, activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+        self._naath_account_ids.clear()
+        if count > 0 and not silent:
+            self.push_event("info", f"Menghentikan 1 proses NaathEngine ({count} sesi).")
+        return count
+
+    async def run_naath_benchmark(self, sessions: int = 1200, seconds: int = 4) -> dict[str, Any]:
+        naath_bin = detect_naath_engine_binary()
+        if naath_bin is None:
+            raise ValueError("Binary naath-engine.exe belum ditemukan.")
+        proc = await asyncio.create_subprocess_exec(
+            str(naath_bin),
+            "bench",
+            "--sessions",
+            str(max(10, min(5000, sessions))),
+            "--seconds",
+            str(max(2, min(30, seconds))),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out_bytes, _ = await proc.communicate()
+        text = out_bytes.decode("utf-8", errors="replace").strip()
+        json_start = text.find("{")
+        stats: dict[str, Any] = {}
+        if json_start != -1:
+            try:
+                stats = json.loads(text[json_start:])
+            except json.JSONDecodeError:
+                pass
+        if stats:
+            self.push_event(
+                "success",
+                f"[Bench Rust] {stats.get('total_sessions', sessions)} sesi dalam 1 proses: RSS {stats.get('rss_mb', 0)} MB ({stats.get('kb_per_session', 0)} KB/tab) · CPU {stats.get('cpu_pct', 0)}%",
+            )
+        else:
+            self.push_event("info", f"[Bench Rust] {text[-180:]}")
+        return {"ok": proc.returncode == 0, "stats": stats, "output": text}
+
+    async def check_all_cookies(self, vault_id: int | None = None) -> dict[str, Any]:
+        """Validate stored non-demo Vault cookies (optionally scoped to one vault_id)."""
+        import urllib.error
+        import urllib.request
+
+        accounts = [
+            a
+            for a in db.list_accounts()
+            if not a.get("is_demo") and (vault_id is None or a.get("vault_id") == vault_id)
+        ]
+        if not accounts:
+            return {"total": 0, "valid": 0, "moderated": 0, "expired": 0, "other_error": 0}
+
+        sem = asyncio.Semaphore(12)
+        counts = {"total": len(accounts), "valid": 0, "moderated": 0, "expired": 0, "other_error": 0}
+
+        def _probe(cookie: str, proxy_url: str | None) -> tuple[str, str, str, str]:
+            c = cookie.strip()
+            cookie_hdr = c if c.startswith(".ROBLOSECURITY=") else f".ROBLOSECURITY={c}"
+            req = urllib.request.Request(
+                "https://users.roblox.com/v1/users/authenticated",
+                headers={
+                    "User-Agent": "Roblox/WinInet",
+                    "Cookie": cookie_hdr,
+                    "Accept": "application/json",
+                },
+            )
+            handlers = []
+            if proxy_url and proxy_url.startswith(("http://", "https://")):
+                handlers.append(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+            opener = urllib.request.build_opener(*handlers)
+            try:
+                with opener.open(req, timeout=12) as resp:
+                    body = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    uid = body.get("id", 0)
+                    uname = body.get("name", "unknown")
+                    return "valid", f"@{uname} (UID {uid})", "Cookie Valid", ""
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8", errors="replace")
+                msg = ""
+                try:
+                    j = json.loads(raw)
+                    errs = j.get("errors")
+                    if isinstance(errs, list) and errs and isinstance(errs[0], dict):
+                        msg = str(errs[0].get("message") or "")
+                    elif isinstance(j.get("message"), str):
+                        msg = j["message"]
+                except Exception:
+                    pass
+                if not msg:
+                    msg = "cookie expired/invalid" if exc.code == 401 else (raw[:100] or str(exc.reason))
+                low = msg.lower()
+                if "moderated" in low or "banned" in low:
+                    return "moderated", "-", "Moderated", f"HTTP {exc.code}: {msg}"
+                if exc.code == 401 or "unauthorized" in low or "invalid" in low:
+                    return "expired", "-", "Expired", f"HTTP {exc.code}: {msg}"
+                return "other_error", "-", f"HTTP {exc.code}", f"HTTP {exc.code}: {msg}"
+            except Exception as exc:
+                return "other_error", "-", "Check Error", str(exc)[:140]
+
+        async def _check_one(acc: dict[str, Any]) -> None:
+            aid = acc["id"]
+            full = db.get_account_with_secret(aid)
+            if not full or full.get("encrypted_cookie") == "REMOTE_MANAGED":
+                return
+            try:
+                cookie = self.vault.decrypt(full["encrypted_cookie"])
+            except Exception as exc:
+                counts["other_error"] += 1
+                db.set_account_status(aid, "issue", f"Decrypt error: {exc}")
+                return
+            proxy_url = self.pick_proxy_url(aid)
+            async with sem:
+                kind, primary, activity, err = await asyncio.to_thread(_probe, cookie, proxy_url)
+            counts[kind] += 1
+            if kind == "valid":
+                db.set_account_status(aid, "idle", "")
+                db.update_telemetry(aid, primary_metric=primary, activity=activity)
+            else:
+                db.set_account_status(aid, "issue", err)
+                db.update_telemetry(aid, activity=activity, ram_mb=0.0, cpu_pct=0.0)
+
+        await asyncio.gather(*(_check_one(a) for a in accounts))
+        self.push_event(
+            "success" if counts["valid"] > 0 else "warn",
+            f"Cookie Check ({counts['total']} akun): {counts['valid']} Valid · {counts['moderated']} Moderated · {counts['expired']} Expired · {counts['other_error']} Error",
+        )
+        return counts
+
+    async def launch_accounts(
+        self,
+        account_ids: list[int],
+        profile_id: int,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        profile = db.get_profile(profile_id)
+        if not profile:
+            raise ValueError("Launch profile not found")
+
+        if not dry_run and detect_rove_binary() is None:
+            raise ValueError(
+                "Binary 'rove' belum ditemukan. Klik tombol 'Download Rove' di pojok kanan atas atau aktifkan Dry-Run / Demo Mode."
+            )
+
+        queued: list[int] = []
+        for aid in account_ids:
+            acc = db.get_account_with_secret(aid)
+            if not acc:
+                continue
+            existing = self.workers.get(aid)
+            if existing and existing.task and not existing.task.done():
+                continue
+            db.set_account_status(aid, "waiting", "", profile_id)
+            db.update_telemetry(aid, activity="Queued (Stagger)", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+            queued.append(aid)
+
+        if not queued:
+            return {"queued": 0}
+
+        stagger = max(0.0, float(profile.get("stagger_seconds", 2.0)))
+        if dry_run:
+            stagger = min(stagger, 0.2)
+
+        self.push_event(
+            "info",
+            f"Menjadwalkan {len(queued)} tab dengan profile '{profile['name']}' (stagger {stagger:.1f}s){' [DEMO]' if dry_run else ''}",
+        )
+        self._launch_task = asyncio.create_task(
+            self._staggered_starter(queued, profile_id, stagger, dry_run)
+        )
+        return {"queued": len(queued), "stagger_seconds": stagger, "dry_run": dry_run}
+
+    async def _staggered_starter(
+        self, account_ids: list[int], profile_id: int, stagger: float, dry_run: bool
+    ) -> None:
+        for idx, aid in enumerate(account_ids):
+            if not self._running:
+                break
+            acc = db.get_account_with_secret(aid)
+            if not acc or acc["status"] == "stopped":
+                continue
+            await self.start_single(aid, profile_id, dry_run=dry_run)
+            if idx < len(account_ids) - 1 and stagger > 0:
+                await asyncio.sleep(stagger)
+
+    async def start_single(self, account_id: int, profile_id: int, dry_run: bool = False) -> None:
+        await self.stop_account(account_id, silent=True)
+        worker = ManagedWorker(account_id=account_id, profile_id=profile_id, dry_run=dry_run)
+        self.workers[account_id] = worker
+        if dry_run:
+            worker.task = asyncio.create_task(self._run_demo_worker(worker))
+        else:
+            worker.task = asyncio.create_task(self._run_real_worker(worker))
+
+    async def stop_account(self, account_id: int, silent: bool = False) -> None:
+        worker = self.workers.get(account_id)
+        if worker:
+            worker.stop_requested = True
+            if worker.process and worker.process.returncode is None:
+                try:
+                    worker.process.terminate()
+                    await asyncio.wait_for(worker.process.wait(), timeout=3.0)
+                except (ProcessLookupError, asyncio.TimeoutError):
+                    try:
+                        worker.process.kill()
+                    except ProcessLookupError:
+                        pass
+            if worker.task and not worker.task.done() and worker.task is not asyncio.current_task():
+                worker.task.cancel()
+                try:
+                    await worker.task
+                except asyncio.CancelledError:
+                    pass
+            self.vault.cleanup_cookie_file(account_id)
+            self.workers.pop(account_id, None)
+
+        self._naath_account_ids.discard(account_id)
+        acc = db.get_account_with_secret(account_id)
+        if acc:
+            db.set_account_status(account_id, "stopped", "")
+            db.update_telemetry(account_id, activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+            if not silent:
+                self.push_event("info", f"Tab {acc['label']} dihentikan.", account_id)
+
+    async def stop_all(self) -> int:
+        if self._launch_task and not self._launch_task.done():
+            self._launch_task.cancel()
+        naath_stopped = await self.stop_naath_engine()
+        ids = list(self.workers.keys())
+        # Also mark any queued accounts as stopped
+        for acc in db.list_accounts():
+            if acc["status"] in ("waiting", "joining", "running"):
+                if acc["id"] not in ids:
+                    db.set_account_status(acc["id"], "stopped", "")
+                    db.update_telemetry(acc["id"], activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+        await asyncio.gather(*(self.stop_account(aid, silent=True) for aid in ids), return_exceptions=True)
+        if ids:
+            self.push_event("info", f"Menghentikan {len(ids)} tab aktif.")
+        return len(ids) + naath_stopped
+
+    async def _run_real_worker(self, worker: ManagedWorker) -> None:
+        aid = worker.account_id
+        acc = db.get_account_with_secret(aid)
+        if not acc:
+            return
+        label = acc["label"]
+
+        while not worker.stop_requested and self._running:
+            profile = db.get_profile(worker.profile_id)
+            rove_bin = detect_rove_binary()
+            if not profile or not rove_bin:
+                db.set_account_status(aid, "issue", "Profile atau binary Rove hilang")
+                return
+
+            cookie_path = None
+            script_path = None
+            try:
+                db.set_account_status(aid, "joining", "", worker.profile_id)
+                db.update_telemetry(aid, activity="Connecting...", restarts=worker.restarts)
+                worker.append_log(f"Menyiapkan sesi Rove (Place ID: {profile['place_id']})...")
+
+                cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
+
+                cmd = [
+                    str(rove_bin),
+                    "join",
+                    "--place-id",
+                    str(profile["place_id"]),
+                    "--credential-file",
+                    str(cookie_path),
+                    "--session-seconds",
+                    str(max(1, min(86400, int(profile["session_seconds"])))),
+                ]
+                if profile.get("job_id"):
+                    cmd.extend(["--job-id", profile["job_id"].strip()])
+                if profile.get("afk"):
+                    cmd.append("--afk")
+                else:
+                    cmd.append("--lightweight")
+                if profile.get("no_physics"):
+                    cmd.append("--no-physics")
+                else:
+                    cmd.append("--physics")
+
+                script_id = profile.get("script_id")
+                if script_id:
+                    script = db.get_script(script_id)
+                    if script:
+                        SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+                        script_path = SCRIPTS_DIR / f"script_{aid}_{script_id}.luau"
+                        wrapped = self._wrap_luau_with_live_bridge(
+                            script["code"],
+                            account_id=aid,
+                            label=label,
+                            group_name=acc.get("group_name", "Default"),
+                            push_url=f"http://127.0.0.1:{self.local_port}/api/remote/push",
+                            token=self.ingest_token,
+                        )
+                        script_path.write_text(wrapped, encoding="utf-8")
+                        cmd.extend(["--script", str(script_path)])
+                        cmd.extend(["--lua-memory-mib", str(max(8, min(1536, int(profile["lua_memory_mib"]))))])
+
+                env = os.environ.copy()
+                data_root = rove_bin.parent / "data"
+                if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
+                    env["ROVE_DATA_ROOT"] = str(data_root)
+                if profile.get("no_game_scripts"):
+                    env["ROVE_NO_GAME_SCRIPTS"] = "1"
+                proxy_url = self.pick_proxy_url(aid)
+                if proxy_url:
+                    env["ROVE_PROXY"] = proxy_url
+                if profile.get("afk"):
+                    env["ROVE_AFK"] = "1"
+                    env["ROVE_AFK_FPS"] = str(max(2, min(30, int(profile.get("afk_fps", 2)))))
+                if IS_LINUX and profile.get("use_tmpfs") and Path("/dev/shm").exists():
+                    env["TMPDIR"] = "/dev/shm"
+
+                worker.started_at = time.time()
+                worker.process = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                worker.append_log(f"Proses PID {worker.process.pid} dimulai.")
+                marked_running = False
+                last_err_line = ""
+
+                assert worker.process.stdout is not None
+                summary_ok: bool | None = None
+                while True:
+                    raw_line = await worker.process.stdout.readline()
+                    if not raw_line:
+                        break
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    worker.append_log(line)
+
+                    if TRACKSTATS_PREFIX in line:
+                        self._parse_trackstats_line(aid, line)
+                        if not marked_running:
+                            marked_running = True
+                            worker.consecutive_failures = 0
+                            db.set_account_status(aid, "running", "", worker.profile_id)
+                            self.push_event("success", f"{label} aktif & mengirim TrackStats.", aid)
+                        continue
+
+                    # Parse Rove's structured JSON output accurately (never treat "error":null as an error!)
+                    if line.startswith("{") and line.endswith("}"):
+                        parsed_ok, parsed_err, parsed_stage = self._inspect_rove_json_summary(aid, line)
+                        if parsed_ok is not None:
+                            summary_ok = parsed_ok
+                        if parsed_err:
+                            last_err_line = parsed_err
+                        elif parsed_stage and not marked_running and parsed_ok is True:
+                            marked_running = True
+                            db.set_account_status(aid, "running", "", worker.profile_id)
+                            db.update_telemetry(aid, activity=f"Stage: {parsed_stage}")
+                        continue
+
+                    low = line.lower()
+                    if not marked_running and (
+                        "connected" in low or "joined" in low or "world" in low
+                    ):
+                        marked_running = True
+                        worker.consecutive_failures = 0
+                        db.set_account_status(aid, "running", "", worker.profile_id)
+                        db.update_telemetry(aid, activity="Connected")
+                    if any(m in low for m in FATAL_ERROR_MARKERS):
+                        last_err_line = line[:180]
+
+                exit_code = await worker.process.wait()
+                worker.append_log(f"Proses berakhir dengan exit code {exit_code}.")
+
+                if worker.stop_requested:
+                    break
+
+                elapsed = time.time() - worker.started_at
+                is_fatal = any(m in last_err_line.lower() for m in FATAL_ERROR_MARKERS)
+                session_completed_normally = (
+                    exit_code == 0
+                    and summary_ok is not False
+                    and elapsed >= max(10, int(profile["session_seconds"]) - 15)
+                )
+
+                if session_completed_normally and profile.get("auto_restart"):
+                    worker.restarts += 1
+                    worker.consecutive_failures = 0
+                    worker.append_log("Batas durasi sesi tercapai — auto-restart dalam 3 detik...")
+                    self.push_event("info", f"{label} auto-rejoin (sesi selesai).", aid)
+                    await asyncio.sleep(3.0)
+                    continue
+
+                if is_fatal or worker.consecutive_failures >= 2:
+                    err_msg = last_err_line or f"Exit code {exit_code}"
+                    db.set_account_status(aid, "issue", err_msg, worker.profile_id)
+                    db.update_telemetry(aid, activity="Issue", ram_mb=0.0, cpu_pct=0.0)
+                    self.push_event("error", f"{label} bermasalah: {err_msg}", aid)
+                    if profile.get("auto_swap"):
+                        await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
+                    break
+
+                if profile.get("auto_restart"):
+                    worker.restarts += 1
+                    worker.consecutive_failures += 1
+                    backoff = min(15.0, 3.0 * worker.consecutive_failures)
+                    db.set_account_status(aid, "waiting", last_err_line, worker.profile_id)
+                    db.update_telemetry(aid, activity=f"Reconnecting ({backoff:.0f}s)...", restarts=worker.restarts)
+                    await asyncio.sleep(backoff)
+                else:
+                    db.set_account_status(aid, "issue", last_err_line or f"Exit {exit_code}", worker.profile_id)
+                    break
+
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                err_msg = str(exc)[:180]
+                worker.append_log(f"Exception: {err_msg}")
+                db.set_account_status(aid, "issue", err_msg, worker.profile_id)
+                self.push_event("error", f"{label} gagal dijalankan: {err_msg}", aid)
+                break
+            finally:
+                self.vault.cleanup_cookie_file(aid)
+
+    async def _run_demo_worker(self, worker: ManagedWorker) -> None:
+        """Simulated headless tab so the user can test the ZeroFarm dashboard & TrackStats immediately."""
+        aid = worker.account_id
+        acc = db.get_account_with_secret(aid)
+        if not acc:
+            return
+        label = acc["label"]
+        activities = [
+            "AFK Farming",
+            "Auto-Collect",
+            "Quest Loop",
+            "Server Monitoring",
+            "Idle (2 FPS)",
+        ]
+        currency = random.randint(12_000, 185_000)
+        level = random.randint(120, 2550)
+        base_ram = random.uniform(34.0, 68.0)
+
+        try:
+            db.set_account_status(aid, "joining", "", worker.profile_id)
+            db.update_telemetry(aid, activity="Joining server...", ram_mb=round(base_ram * 0.6, 1))
+            worker.append_log("[DEMO] Handshaking & streaming minimal world (--afk, ROVE_AFK_FPS=2)...")
+            await asyncio.sleep(random.uniform(0.5, 1.8))
+            if worker.stop_requested:
+                return
+
+            # Small chance to simulate an issue for auto-swap demonstration
+            if random.random() < 0.04:
+                err = "Simulated disconnect / session locked (Auto-swap test)"
+                worker.append_log(f"[DEMO] {err}")
+                db.set_account_status(aid, "issue", err, worker.profile_id)
+                db.update_telemetry(aid, activity="Issue", ram_mb=0.0, cpu_pct=0.0)
+                self.push_event("error", f"{label}: {err}", aid)
+                profile = db.get_profile(worker.profile_id)
+                if profile and profile.get("auto_swap"):
+                    await self._try_auto_swap(aid, worker.profile_id, dry_run=True)
+                return
+
+            worker.started_at = time.time()
+            act = random.choice(activities)
+            db.set_account_status(aid, "running", "", worker.profile_id)
+            worker.append_log(f"[DEMO] Connected! RAM={base_ram:.1f} MiB, mode=--afk --no-physics")
+
+            while not worker.stop_requested and self._running:
+                currency += random.randint(45, 320)
+                ram_now = round(max(28.0, base_ram + random.uniform(-2.5, 3.0)), 1)
+                cpu_now = round(random.uniform(0.4, 2.6), 1)
+                uptime = int(time.time() - worker.started_at)
+                payload = {
+                    "primary": f"{currency:,} Coins",
+                    "secondary": f"Lv. {level}",
+                    "activity": act,
+                }
+                worker.append_log(f'{TRACKSTATS_PREFIX} {json.dumps(payload)}')
+                db.update_telemetry(
+                    aid,
+                    primary_metric=payload["primary"],
+                    secondary_metric=payload["secondary"],
+                    activity=payload["activity"],
+                    ram_mb=ram_now,
+                    cpu_pct=cpu_now,
+                    uptime_sec=uptime,
+                    restarts=worker.restarts,
+                )
+                await asyncio.sleep(random.uniform(2.5, 4.5))
+        except asyncio.CancelledError:
+            pass
+
+    async def _try_auto_swap(self, failed_id: int, profile_id: int, dry_run: bool) -> None:
+        accounts = db.list_accounts()
+        spare = next(
+            (a for a in accounts if a["is_spare"] and a["status"] in ("idle", "stopped") and a["id"] != failed_id),
+            None,
+        )
+        if not spare:
+            return
+        self.push_event(
+            "warn",
+            f"Auto-Swap: mengganti tab bermasalah #{failed_id} dengan akun cadangan {spare['label']}.",
+            spare["id"],
+        )
+        await self.start_single(spare["id"], profile_id, dry_run=dry_run)
+
+    def _to_luau_literal(self, val: Any) -> str:
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        if isinstance(val, (int, float)):
+            return str(val)
+        if isinstance(val, str):
+            escaped = val.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
+            return f'"{escaped}"'
+        if isinstance(val, dict):
+            parts = []
+            for k, v in val.items():
+                key = str(k).replace("\\", "\\\\").replace('"', '\\"')
+                parts.append(f'["{key}"] = {self._to_luau_literal(v)}')
+            return "{ " + ", ".join(parts) + " }"
+        if isinstance(val, list):
+            return "{ " + ", ".join(self._to_luau_literal(v) for v in val) + " }"
+        return "nil"
+
+    def _settings_luau_header(self) -> str:
+        settings = db.get_game_settings()
+        return f"-- [NaathFarm Game Settings]\nNAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
+
+    def _wrap_luau_with_live_bridge(
+        self,
+        code: str,
+        account_id: int,
+        label: str,
+        group_name: str,
+        push_url: str,
+        token: str,
+    ) -> str:
+        """Prepend NAATH_SETTINGS + a live HTTP TrackStats/Log hook while Rove is running."""
+        settings_hdr = self._settings_luau_header()
+        if not token or not push_url:
+            return settings_hdr + "\n" + code
+        safe_label = label.replace("\\", "\\\\").replace('"', '\\"')
+        safe_group = group_name.replace("\\", "\\\\").replace('"', '\\"')
+        safe_url = push_url.replace("\\", "\\\\").replace('"', '\\"')
+        safe_tok = token.replace("\\", "\\\\").replace('"', '\\"')
+        preamble = f'''-- [NaathFarm Live TrackStats Bridge]
+do
+    local _orig_print = print
+    local _req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
+    local function _nf_esc(s)
+        return tostring(s or "-"):gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", " "):gsub("\\r", "")
+    end
+    local function _nf_push(primary, secondary, activity, raw_log)
+        if not _req then return end
+        local body = string.format(
+            '{{"node_name":"Rove Live","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}',
+            _nf_esc(primary), _nf_esc(secondary), _nf_esc(activity), _nf_esc(raw_log)
+        )
+        task.spawn(function()
+            pcall(_req, {{
+                Url = "{safe_url}",
+                Method = "POST",
+                Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{safe_tok}" }},
+                Body = body,
+            }})
+        end)
+    end
+    local function _nf_log(raw_log)
+        if not _req then return end
+        local body = string.format(
+            '{{"node_name":"Rove Live","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","logs":["%s"]}}]}}',
+            _nf_esc(raw_log)
+        )
+        task.spawn(function()
+            pcall(_req, {{
+                Url = "{safe_url}",
+                Method = "POST",
+                Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{safe_tok}" }},
+                Body = body,
+            }})
+        end)
+    end
+    -- Initial online ping
+    _nf_push("Connected", "-", "Script Started", "Luau script started inside Rove")
+    getfenv(0).print = function(...)
+        _orig_print(...)
+        local parts = {{}}
+        for i = 1, select("#", ...) do
+            parts[i] = tostring(select(i, ...))
+        end
+        local line = table.concat(parts, " ")
+        local idx = string.find(line, "[TRACKSTATS]", 1, true)
+        if idx then
+            local j = string.sub(line, idx + 12)
+            local p = string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-"
+            local s = string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-"
+            local a = string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running"
+            _nf_push(p, s, a, line)
+        elseif string.find(line, "[LOG]", 1, true) then
+            _nf_log(line)
+        end
+    end
+end
+-- [End Bridge]
+'''
+        return settings_hdr + preamble + "\n" + code
+
+    def _inspect_rove_json_summary(self, account_id: int, line: str) -> tuple[bool | None, str, str]:
+        """Extract real status/errors from Rove's JSON output without false positives on null error fields."""
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            return None, "", ""
+        if not isinstance(data, dict):
+            return None, "", ""
+
+        ok = data.get("ok") if isinstance(data.get("ok"), bool) else None
+        stage = str(data.get("stage") or "")
+
+        # Extract any real (non-null, non-empty) error message
+        err_parts: list[str] = []
+        for key in ("error", "message", "disconnect_reason", "reason"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                err_parts.append(val.strip())
+
+        for live_key in ("live", "live_session"):
+            live = data.get(live_key)
+            if isinstance(live, dict):
+                dn = live.get("disconnect_notification")
+                if isinstance(dn, dict):
+                    code = dn.get("reason_code")
+                    kind = dn.get("kind") or "disconnect"
+                    rsn = dn.get("reason")
+                    msg = f"{kind} (code {code})" if code is not None else str(kind)
+                    if isinstance(rsn, str) and rsn.strip():
+                        msg += f": {rsn.strip()}"
+                    err_parts.append(msg)
+                ac = live.get("application_close")
+                if isinstance(ac, dict) and not dn:
+                    err_parts.append(f"server closed connection ({json.dumps(ac)})")
+                er = live.get("engine_runtime")
+                if isinstance(er, dict):
+                    er_err = er.get("error")
+                    if isinstance(er_err, str) and er_err.strip():
+                        err_parts.append(f"VM: {er_err.strip()}")
+                for key in ("error", "disconnect_reason", "close_reason", "script_error"):
+                    val = live.get(key)
+                    if isinstance(val, str) and val.strip():
+                        err_parts.append(f"{key}: {val.strip()}")
+                # Parse any TrackStats lines inside live output arrays
+                for out_key in ("script_output", "prints", "output", "console"):
+                    out_val = live.get(out_key)
+                    if isinstance(out_val, list):
+                        for entry in out_val:
+                            txt = entry if isinstance(entry, str) else json.dumps(entry)
+                            if TRACKSTATS_PREFIX in txt:
+                                self._parse_trackstats_line(account_id, txt)
+
+        if err_parts:
+            return ok, " | ".join(err_parts)[:220], stage
+        if ok is False:
+            return False, f"Sesi gagal di stage: {stage or 'unknown'} (lihat Log untuk detail JSON)", stage
+        return ok, "", stage
+
+    def _parse_trackstats_line(self, account_id: int, line: str) -> None:
+        idx = line.find(TRACKSTATS_PREFIX)
+        if idx == -1:
+            return
+        raw_json = line[idx + len(TRACKSTATS_PREFIX) :].strip()
+        try:
+            data = json.loads(raw_json)
+            if not isinstance(data, dict):
+                return
+            raw_extra = data.get("extra")
+            extra_obj = (
+                raw_extra
+                if isinstance(raw_extra, dict)
+                else {k: v for k, v in data.items() if k not in ("primary", "secondary", "activity")}
+            )
+            db.update_telemetry(
+                account_id,
+                primary_metric=str(data.get("primary", "-"))[:80],
+                secondary_metric=str(data.get("secondary", "-"))[:80],
+                activity=str(data.get("activity", "Running"))[:80],
+                extra=extra_obj,
+            )
+        except json.JSONDecodeError:
+            pass
+
+    async def _monitor_loop(self) -> None:
+        """Periodically samples real per-process RSS/CPU & uptime for live Rove workers."""
+        while self._running:
+            try:
+                now = time.time()
+                for aid, worker in list(self.workers.items()):
+                    if worker.dry_run:
+                        continue
+                    proc = worker.process
+                    if proc and proc.returncode is None:
+                        try:
+                            p = psutil.Process(proc.pid)
+                            rss_mb = round(p.memory_info().rss / (1024 * 1024), 1)
+                            cpu_pct = round(p.cpu_percent(interval=None), 1)
+                            uptime = int(now - worker.started_at)
+                            db.update_telemetry(aid, ram_mb=rss_mb, cpu_pct=cpu_pct, uptime_sec=uptime)
+                            # Promote joining -> running once process is stably alive > 8s
+                            if uptime >= 8:
+                                acc = db.get_account_with_secret(aid)
+                                if acc and acc["status"] == "joining":
+                                    db.set_account_status(aid, "running", "", worker.profile_id)
+                                    db.update_telemetry(aid, activity="Connected (Rove Live)")
+                        except (psutil.NoSuchProcess, psutil.AccessDenied):
+                            pass
+            except Exception:
+                pass
+            await asyncio.sleep(2.0)

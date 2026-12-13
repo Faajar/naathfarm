@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NaathFarm</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214f" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== W SERVICE-STYLE LEFT SIDEBAR ==================== -->
+    <aside class="ws-sidebar">
+      <div class="ws-sb-top">
+        <div class="ws-sb-brand" onclick="switchMainView('trackstats')">
+          <div class="ws-sb-logo">NF</div>
+          <span class="ws-sb-name">NaathFarm</span>
+        </div>
+
+        <div class="ws-sb-jump">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="text" id="sidebarJumpInput" placeholder="Jump to…" oninput="handleSidebarJump(this.value)" />
+          <kbd>Ctrl K</kbd>
+        </div>
+      </div>
+
+      <nav class="ws-sb-nav" id="navTabs">
+        <button class="nav-tab ws-sb-item" data-view="overview">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5Z"/></svg>
+          <span>Home</span>
+          <span class="ws-sb-pill-red hidden" id="sbIssuesBadge">0</span>
+        </button>
+
+        <div class="ws-sb-sec">
+          <span>Vaults</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="mono" id="sbFolderCount">0</span>
+            <button class="nf-sb-add" onclick="openVaultModal()" title="Create New Vault">+</button>
+          </div>
+        </div>
+        <div id="sbFoldersList" class="ws-sb-folders"></div>
+
+        <div class="ws-sb-divider"></div>
+
+        <button class="nav-tab ws-sb-item active" data-view="trackstats">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 6-7"/></svg>
+          <span>Results</span>
+          <span class="ws-sb-pill" id="navTrackPill">0</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="gamesettings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Game Settings</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="accounts">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>Accounts</span>
+          <span class="ws-sb-pill" id="navAccCount">0</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="proxies">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
+          <span>Proxies</span>
+          <span class="ws-sb-pill" id="navProxyCount">0</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="scripts">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Scripts</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="profiles">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
+          <span>Profiles</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item nf-owner-nav hidden" id="navAdminGames" data-view="admin-games">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>Game Catalog</span>
+          <span class="nf-owner-tag">OWNER</span>
+        </button>
+
+        <button class="ws-sb-item" onclick="openColabBridge()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span>Connect Node</span>
+          <span class="ws-sb-dot" id="sbNodeDot"></span>
+        </button>
+      </nav>
+
+      <div class="ws-sb-bottom">
+        <div class="ws-sb-meter">
+          <div class="ws-sb-meter-top">
+            <span>Tabs</span>
+            <strong class="mono" id="sbTabsMeter">0 / 1200</strong>
+          </div>
+          <div class="ws-sb-meter-bar">
+            <div class="ws-sb-meter-fill" id="sbTabsFill" style="width:0%;"></div>
+          </div>
+          <div class="ws-sb-meter-sub mono" id="sbResMeta">0 MB RAM · CPU 0%</div>
+        </div>
+
+        <button class="ws-sb-cta" onclick="switchMainView('overview')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          Manage Fleet
+        </button>
+
+        <button class="ws-sb-profile" id="ownerProfileCard" onclick="openOwnerAuthModal()" title="Owner Access / Switch View">
+          <div class="ws-sb-user-ava" id="ownerProfileAva">U</div>
+          <div class="ws-sb-user-info">
+            <div class="ws-sb-user-name" id="ownerProfileName">Member</div>
+            <div class="ws-sb-user-role" id="ownerProfileRole">User View · Locked</div>
+          </div>
+          <span class="pulse-dot" id="wsDot" title="Live connection"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ==================== MAIN CONTENT AREA ==================== -->
+    <div class="app-main">
+      <!-- Slim W Service-style Top Header Bar -->
+      <header class="ws-topbar">
+        <div class="ws-breadcrumb" id="topBreadcrumb">
+          <span class="ws-bc-root">Results</span>
+          <span class="ws-bc-sep">›</span>
+          <strong class="ws-bc-cur">Track stats</strong>
+        </div>
+
+        <div class="ws-topbar-right">
+          <button class="ws-stat-pill pill-green" onclick="switchMainView('overview')" title="Running tabs">
+            <i class="ws-pill-dot green"></i>
+            <span class="mono" id="topRunningCnt">0</span>
+          </button>
+          <button class="ws-stat-pill pill-red" onclick="switchMainView('accounts')" title="Accounts needing attention">
+            <i class="ws-pill-dot red"></i>
+            <span class="mono" id="topIssuesCnt">0</span>
+          </button>
+          <div class="ws-stat-pill pill-ram mono" id="topResourcePill">
+            <span>0 MB</span>
+            <span class="divider">·</span>
+            <span>CPU 0%</span>
+          </div>
+          <span class="ws-live-tag" id="wsStatusText">Live</span>
+        </div>
+      </header>
+
+      <main class="container">
+    <!-- ==================== VIEW: OVERVIEW (HOME) ==================== -->
+    <section id="view-overview" class="view">
+      <!-- Control Toolbar -->
+      <div class="card toolbar-card">
+        <div class="toolbar-left">
+          <div class="field-inline">
+            <label>Launch Profile</label>
+            <select id="launchProfileSelect"></select>
+          </div>
+          <div class="field-inline">
+            <label>Folder / Group</label>
+            <select id="launchGroupSelect">
+              <option value="ALL">Semua Folder</option>
+            </select>
+          </div>
+          <div class="field-inline">
+            <label>Worker Mode</label>
+            <select id="launchTargetSelect">
+              <option value="local" selected>Local Farm (In-Game · ~45 MB/tab)</option>
+              <option value="remote">Remote Cloud Node</option>
+              <option value="naath-engine">Quick Auth Probe</option>
+            </select>
+          </div>
+          <div class="profile-pills" id="activeProfilePills"></div>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-cyan" onclick="startFleet(false)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            Start Fleet
+          </button>
+          <button class="btn btn-danger" onclick="stopFleet()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+            Stop All
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid">
+        <div class="card kpi-card">
+          <div class="kpi-label">Running Tabs</div>
+          <div class="kpi-value text-cyan mono" id="kpiRunning">0</div>
+          <div class="kpi-sub mono" id="kpiTotalSub">dari 0 total akun</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">Waiting / Joining</div>
+          <div class="kpi-value mono" id="kpiWaiting">0</div>
+          <div class="kpi-sub">antrean stagger &amp; handshake</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">Issues (Auto-Swap)</div>
+          <div class="kpi-value text-red mono" id="kpiIssues">0</div>
+          <div class="kpi-sub mono" id="kpiSparesSub">0 spare siap tukar</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">Fleet RAM &amp; Host CPU</div>
+          <div class="kpi-value mono" id="kpiRam">0 MB</div>
+          <div class="kpi-sub mono" id="kpiCpuSub">Avg 0 MB/tab · Host CPU 0%</div>
+        </div>
+      </div>
+
+      <!-- Dot-Matrix Fleet Grid + Live Events Split -->
+      <div class="split-grid">
+        <div class="card matrix-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Tab Status Matrix</h2>
+              <p class="card-subtitle">Klik kotak untuk inspeksi konsol Luau, RAM, dan restart/stop per tab.</p>
+            </div>
+            <div class="matrix-legend">
+              <span><i class="dot dot-running"></i> Running</span>
+              <span><i class="dot dot-waiting"></i> Waiting/Joining</span>
+              <span><i class="dot dot-issue"></i> Issue</span>
+              <span><i class="dot dot-idle"></i> Idle/Spare</span>
+            </div>
+          </div>
+          <div id="dotMatrix" class="dot-matrix"></div>
+          <div id="matrixEmpty" class="empty-state hidden">
+            Belum ada akun di vault. Tambah akun di tab <strong>Accounts Vault</strong> atau klik <strong>Demo 60 Tabs</strong> di kanan atas untuk simulasi instan.
+          </div>
+        </div>
+
+        <div class="card events-card">
+          <div class="card-header">
+            <h2 class="card-title">Live Activity Feed</h2>
+            <span class="mono muted-xs">auto-update 1s</span>
+          </div>
+          <div id="eventFeed" class="event-feed"></div>
+        </div>
+      </div>
+
+      <!-- TrackStats Table -->
+      <div class="card table-card">
+        <div class="card-header table-header">
+          <div>
+            <h2 class="card-title">Live Accounts <span class="text-cyan">(TrackStats)</span></h2>
+            <p class="card-subtitle">Metrik in-game otomatis masuk saat skrip Luau mencetak <code>[TRACKSTATS] {"primary":...}</code></p>
+          </div>
+          <div class="table-filters">
+            <input type="text" id="tableSearch" class="input-sm" placeholder="Cari akun / aktivitas..." oninput="renderOverview()" />
+            <div class="filter-pills" id="statusFilterPills">
+              <button class="pill active" data-filter="all">All</button>
+              <button class="pill" data-filter="running">Running</button>
+              <button class="pill" data-filter="waiting">Waiting</button>
+              <button class="pill" data-filter="issue">Issues</button>
+              <button class="pill" data-filter="spare">Spares</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Group</th>
+                <th>Primary Stat</th>
+                <th>Secondary Stat</th>
+                <th>Activity</th>
+                <th>RAM</th>
+                <th>Uptime</th>
+                <th>Status</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="trackStatsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: RESULTS (PERFORMANCE | TRACK STATS) ==================== -->
+    <section id="view-trackstats" class="view active">
+      <!-- W Service-style Segmented Sub-Navigation -->
+      <div class="ws-subnav">
+        <button class="ws-subnav-btn" id="btnResPerf" onclick="switchResultsSub('performance')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 6-7"/></svg>
+          Performance
+        </button>
+        <button class="ws-subnav-btn active" id="btnResTrack" onclick="switchResultsSub('trackstats')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          Track stats
+        </button>
+      </div>
+
+      <!-- Performance Sub-View -->
+      <div id="resSubPerf" class="hidden">
+        <div class="ws-ts-header">
+          <div>
+            <h1 class="ws-ts-title">Performance</h1>
+            <p class="ws-ts-sub">Real-time throughput, resource efficiency, and live farm telemetry across all active tabs.</p>
+          </div>
+        </div>
+        <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));">
+          <div class="ws-kpi-card active">
+            <div class="ws-kpi-label">Active Tabs</div>
+            <div class="ws-kpi-val mono text-cyan" id="perfRunning">0</div>
+            <div class="ws-kpi-sub mono" id="perfTotalSub">of 0 accounts</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Avg RAM / Tab</div>
+            <div class="ws-kpi-val mono text-emerald" id="perfAvgRam">0 MB</div>
+            <div class="ws-kpi-sub mono" id="perfTotalRamSub">Total 0 MB</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Host CPU &amp; RAM</div>
+            <div class="ws-kpi-val mono" id="perfHostCpu">0%</div>
+            <div class="ws-kpi-sub mono" id="perfHostRamSub">0 / 0 GB used</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Live Battles &amp; Gems/h</div>
+            <div class="ws-kpi-val mono" id="perfBattles">0</div>
+            <div class="ws-kpi-sub mono gain-pos" id="perfGphSub">0 Gems/h</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Recent Fleet Activity</h2>
+            <span class="mono muted-xs">live stream</span>
+          </div>
+          <div id="perfEventFeed" class="event-feed"></div>
+        </div>
+      </div>
+
+      <!-- Track Stats Sub-View -->
+      <div id="resSubTrack">
+      <!-- Page Header -->
+        <div class="ws-ts-header">
+          <div>
+            <h1 class="ws-ts-title">Track stats</h1>
+            <p class="ws-ts-sub">Live inventory snapshots, currencies, and farm progress across your games &amp; vaults.</p>
+            <div class="ws-game-pills" id="tsGameSwitcher"></div>
+          </div>
+          <div class="ws-ts-controls">
+            <select id="tsFolderFilter" class="input-sm" onchange="renderTrackStatsView()">
+              <option value="ALL">All Vaults</option>
+            </select>
+            <div class="ws-gains-wrap">
+              <span class="muted-xs">Gains</span>
+              <div class="ws-seg-toggle" id="tsGainsToggle">
+                <button class="ws-seg-btn" data-win="1h" onclick="setTsGainWindow('1h')">1 h</button>
+                <button class="ws-seg-btn active" data-win="24h" onclick="setTsGainWindow('24h')">24 h</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      <!-- 5 Summary Stat Cards -->
+      <div class="ws-kpi-grid">
+        <div class="ws-kpi-card" onclick="setTsSort('gems')">
+          <div class="ws-kpi-label">Accounts</div>
+          <div class="ws-kpi-val mono" id="wsKpiAccounts">0</div>
+          <div class="ws-kpi-sub" id="wsKpiRunningSub">0 running now</div>
+        </div>
+        <div class="ws-kpi-card active" onclick="setTsSort('gems')">
+          <div class="ws-kpi-label">Gems</div>
+          <div class="ws-kpi-val mono text-cyan" id="wsKpiGems">0</div>
+          <div class="ws-kpi-sub mono" id="wsKpiGemsGain">+0 in 24 h</div>
+        </div>
+        <div class="ws-kpi-card" onclick="setTsSort('story')">
+          <div class="ws-kpi-label">Average Story</div>
+          <div class="ws-kpi-val mono" id="wsKpiStory">0</div>
+          <div class="ws-kpi-sub mono" id="wsKpiStoryGain">+0 in 24 h</div>
+        </div>
+        <div class="ws-kpi-card" onclick="setTsSort('wave')">
+          <div class="ws-kpi-label">Average Best Wave</div>
+          <div class="ws-kpi-val mono" id="wsKpiWave">0</div>
+          <div class="ws-kpi-sub mono" id="wsKpiWaveGain">+0 in 24 h</div>
+        </div>
+        <div class="ws-kpi-card" onclick="setTsSort('mythic')">
+          <div class="ws-kpi-label">Mythic+</div>
+          <div class="ws-kpi-val mono" id="wsKpiMythic">0</div>
+          <div class="ws-kpi-sub mono" id="wsKpiMythicGain">+0 in 24 h</div>
+        </div>
+      </div>
+
+      <!-- Game-Themed "Game Windows" Panel (Anime Pixel Legends mode) -->
+      <div class="ws-gw-shell" id="aplGameWindow">
+        <div class="ws-gw-tabs">
+          <button class="ws-gw-tab tab-heroes active" data-gw="heroes" onclick="switchGwTab('heroes')">
+            <span class="ws-gw-badge mono" id="gwBadgeHeroes">0</span>
+            <span class="ws-gw-ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <circle cx="9" cy="8" r="3.2" fill="#fde047" stroke="#1b1235" stroke-width="1.5"/>
+                <path d="M4 18.5c0-3 2.2-5 5-5s5 2 5 5" fill="#c4b5fd" stroke="#1b1235" stroke-width="1.5" stroke-linecap="round"/>
+                <circle cx="16.2" cy="9.5" r="2.6" fill="#f472b6" stroke="#1b1235" stroke-width="1.4"/>
+                <path d="M13.5 18.5c.3-2.3 1.7-3.8 3.6-3.8 1.9 0 3.2 1.5 3.4 3.8" fill="#fb7185" stroke="#1b1235" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span>Heroes</span>
+          </button>
+          <button class="ws-gw-tab tab-bag" data-gw="bag" onclick="switchGwTab('bag')">
+            <span class="ws-gw-badge mono" id="gwBadgeBag">0</span>
+            <span class="ws-gw-ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <path d="M9 6V5a3 3 0 0 1 6 0v1" stroke="#fde68a" stroke-width="2" stroke-linecap="round"/>
+                <rect x="4.5" y="6.5" width="15" height="13.5" rx="3.5" fill="#92400e" stroke="#1b1235" stroke-width="1.6"/>
+                <path d="M4.5 11.5h15" stroke="#fbbf24" stroke-width="1.6"/>
+                <rect x="9.5" y="10" width="5" height="4" rx="1" fill="#fde047" stroke="#1b1235" stroke-width="1.3"/>
+              </svg>
+            </span>
+            <span>Bag</span>
+          </button>
+          <button class="ws-gw-tab tab-pets" data-gw="pets" onclick="switchGwTab('pets')">
+            <span class="ws-gw-badge mono" id="gwBadgePets">0</span>
+            <span class="ws-gw-ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3.5C8.2 3.5 5.5 9.2 5.5 13.8a6.5 6.5 0 0 0 13 0c0-4.6-2.7-10.3-6.5-10.3Z" fill="#fef3c7" stroke="#1b1235" stroke-width="1.6"/>
+                <circle cx="9.5" cy="11.5" r="1.6" fill="#a855f7"/>
+                <circle cx="14.5" cy="14" r="1.9" fill="#38bdf8"/>
+                <circle cx="11.5" cy="16.5" r="1.2" fill="#f43f5e"/>
+              </svg>
+            </span>
+            <span>Pets</span>
+          </button>
+          <button class="ws-gw-tab tab-progress" data-gw="progress" onclick="switchGwTab('progress')">
+            <span class="ws-gw-ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <path d="M5 19l5.5-5.5M19 5l-7 7M14.5 4.5L19.5 4.5L19.5 9.5" stroke="#fde047" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M19 19l-5.5-5.5M5 5l7 7M9.5 4.5L4.5 4.5L4.5 9.5" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>Progress</span>
+          </button>
+        </div>
+
+        <div class="ws-gw-frame">
+          <span class="ws-rivet tl"></span><span class="ws-rivet tr"></span>
+          <span class="ws-rivet bl"></span><span class="ws-rivet br"></span>
+          <div class="ws-gw-topbar">
+            <div class="ws-gw-title-pill" id="gwTitlePill">Heroes</div>
+            <div class="ws-gw-search-wrap">
+              <svg class="ws-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input type="text" id="gwSearchInput" class="ws-gw-search" placeholder="Search heroes / items..." oninput="renderTrackStatsView()" />
+            </div>
+          </div>
+
+          <div class="ws-gw-body" id="gwBody"></div>
+
+          <div class="ws-gw-footer">
+            <span id="gwFooterLeft" class="mono">0 different heroes · 0 held</span>
+            <span id="gwFooterRight" class="mono ws-footer-gems">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Universal Game Panel (shown for any other added Roblox game) -->
+      <div class="card hidden" id="universalGamePanel" style="margin-bottom:20px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" id="uniGameTitle">Universal Game Overview</h2>
+            <p class="card-subtitle" id="uniGameSub">Menampilkan semua TrackStats &amp; item custom dari skrip Luau game ini.</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ Buat Vault untuk Game Ini</button>
+          </div>
+        </div>
+        <div id="uniItemsGrid" class="nf-uni-grid"></div>
+      </div>
+
+      <!-- Segmented Accounts | Items Table Section -->
+      <div class="card table-card" id="tsTableSection">
+        <div class="card-header table-header">
+          <div class="ws-seg-toggle">
+            <button class="ws-seg-btn active" id="btnTsModeAccounts" onclick="switchTsTableMode('accounts')">Accounts <span class="tab-pill" id="tsTabAccCount">0</span></button>
+            <button class="ws-seg-btn" id="btnTsModeItems" onclick="switchTsTableMode('items')">Items <span class="tab-pill" id="tsTabItemCount">0</span></button>
+          </div>
+          <div class="table-filters">
+            <span id="tsActiveFilterChip" class="ws-filter-chip hidden"></span>
+            <input type="text" id="tsSearchInput" class="input-sm" placeholder="Search by Label..." oninput="renderTrackStatsView()" />
+            <select id="tsSortSelect" class="input-sm" onchange="renderTrackStatsView()">
+              <option value="gems">Sort: Gems ↓</option>
+              <option value="story">Sort: Story ↓</option>
+              <option value="wave">Sort: Best Wave ↓</option>
+              <option value="mythic">Sort: Mythic+ ↓</option>
+              <option value="ram">Sort: RAM ↑</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Accounts Table -->
+        <div class="table-wrap" id="tsAccountsTableWrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Gems</th>
+                <th>Story</th>
+                <th>Best Wave</th>
+                <th>Mythic+</th>
+                <th>Holds</th>
+                <th>Updated</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tsDetailBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Items Table -->
+        <div class="table-wrap hidden" id="tsItemsTableWrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Rarity</th>
+                <th>Kind</th>
+                <th>Held</th>
+                <th>Accounts</th>
+              </tr>
+            </thead>
+            <tbody id="tsItemsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      </div><!-- /resSubTrack -->
+    </section>
+
+    <!-- Account Inventory Detail Modal (+N more) -->
+    <div id="invModal" class="modal-backdrop hidden" onclick="if(event.target.id==='invModal') closeInvModal()">
+      <div class="modal-drawer inv-modal-card" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <div>
+            <h3 id="invModalTitle" class="mono">Inventory Snapshot</h3>
+            <div id="invModalSub" class="muted-xs">Latest inventory snapshot</div>
+          </div>
+          <button class="btn-icon" onclick="closeInvModal()">✕</button>
+        </div>
+        <div id="invModalBody" class="inv-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- ==================== VIEW: GAME SETTINGS ==================== -->
+    <section id="view-gamesettings" class="view">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Game Settings <span class="text-cyan">(Anime Pixel Legends)</span></h2>
+            <p class="card-subtitle">Semua toggle di sini otomatis disuntikkan ke skrip Luau sebagai tabel global <code>NAATH_SETTINGS</code> saat Start / Restart.</p>
+          </div>
+          <div class="btn-group">
+            <input type="text" id="gsFilterInput" class="input-sm" placeholder="Filter settings..." oninput="renderGameSettings()" />
+            <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()">Export JSON</button>
+            <button class="btn btn-ghost btn-sm" onclick="importGameSettings()">Import JSON</button>
+            <button class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Simpan Settings</button>
+          </div>
+        </div>
+
+        <div class="gs-layout">
+          <div class="gs-sidebar" id="gsNav">
+            <button class="gs-nav-btn active" data-sec="features" onclick="switchGsSection('features')">Features <span class="tab-pill" id="gsFeatCount">28</span></button>
+            <button class="gs-nav-btn" data-sec="options" onclick="switchGsSection('options')">Options <span class="tab-pill">8</span></button>
+            <button class="gs-nav-btn" data-sec="tuning" onclick="switchGsSection('tuning')">Tuning <span class="tab-pill">4</span></button>
+          </div>
+
+          <div id="gsBody" class="gs-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: MULTI-VAULT ACCOUNTS ==================== -->
+    <section id="view-accounts" class="view">
+      <div class="ws-ts-header" style="margin-bottom:14px;">
+        <div>
+          <h1 class="ws-ts-title">Accounts Vaults</h1>
+          <p class="ws-ts-sub">Kelola banyak Vault terenkripsi <strong>AES-256-GCM</strong> terpisah per game, kategori, atau batch akun.</p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-cyan btn-sm" onclick="openVaultModal()">+ New Vault</button>
+        </div>
+      </div>
+
+      <!-- Vault Selector Cards Strip -->
+      <div id="vaultsGrid" class="nf-vaults-grid"></div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Import Akun ke Vault</h2>
+              <p class="card-subtitle">Cookie langsung dienkripsi <strong>AES-256-GCM</strong> di disk dan tidak pernah ditampilkan kembali.</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="field">
+              <label>Target Vault</label>
+              <select id="importVaultSelect"></select>
+            </div>
+            <div class="field checkbox-field">
+              <label class="checkbox-label">
+                <input type="checkbox" id="importIsSpare" />
+                <span>Masukkan sebagai <strong>Spare Pool</strong> (cadangan Auto-Swap)</span>
+              </label>
+            </div>
+            <div class="field">
+              <label>Bulk Paste Akun (format bebas — <code>usn:cookie</code>, <code>usn:pw:cookie</code>, atau <code>cookie</code> saja)</label>
+              <textarea id="bulkCookiesInput" rows="8" class="mono" placeholder="akun1:_|WARNING:-DO-NOT-SHARE-THIS...&#10;akun2:password123:_|WARNING:-DO-NOT-SHARE-THIS...&#10;_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-cyan" onclick="bulkImportAccounts()">Enkripsi &amp; Simpan ke Vault</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="vaultListTitle">Daftar Akun Tersimpan</h2>
+              <p class="card-subtitle" id="vaultListSub">Hanya menampilkan fingerprint SHA-256 (10 karakter) demi keamanan.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-cyan btn-sm" id="btnCheckCookies" onclick="checkAllCookies()">Check Cookies</button>
+              <button class="btn btn-danger-ghost btn-sm" onclick="deleteIssueAccounts()">Hapus Bermasalah</button>
+            </div>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Label</th>
+                  <th>Vault</th>
+                  <th>Status</th>
+                  <th>Fingerprint</th>
+                  <th>Role</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="vaultTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: PROXIES ==================== -->
+    <section id="view-proxies" class="view">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Import Proxy Pool (AES-256-GCM)</h2>
+              <p class="card-subtitle">Otomatis dibagikan round-robin ke setiap akun untuk HTTP/HTTPS/SOCKS5 proxy routing.</p>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="field">
+              <label>Group Proxy</label>
+              <input type="text" id="importProxyGroup" value="Default" placeholder="misal: Residential-ID / US" />
+            </div>
+            <div class="field">
+              <label>Bulk Paste Proxy (format bebas — 1 per baris: <code>ip:port:user:pass</code>, <code>http://user:pass@ip:port</code>, atau <code>ip:port</code>)</label>
+              <textarea id="bulkProxiesInput" rows="8" class="mono" placeholder="123.45.67.89:8080:myuser:mypass&#10;http://myuser:mypass@98.76.54.32:3128"></textarea>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-cyan" onclick="bulkImportProxies()">Enkripsi &amp; Simpan Proxy</button>
+              <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies()" style="margin-left:8px;">Hapus Semua</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Daftar Proxy Aktif</h2>
+              <p class="card-subtitle">Username &amp; password proxy tidak pernah ditampilkan ulang di UI.</p>
+            </div>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Endpoint</th>
+                  <th>Group</th>
+                  <th>Status</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="proxyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: SCRIPTS (LUAU) ==================== -->
+    <section id="view-scripts" class="view">
+      <div class="scripts-layout">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Skrip Luau</h2>
+            <button class="btn-xs btn-cyan" onclick="newScriptForm()">+ Baru</button>
+          </div>
+          <div id="scriptsList" class="item-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="scriptEditorTitle">Editor Skrip Luau</h2>
+              <p class="card-subtitle">Dijalankan langsung oleh NaathFarm Runtime dengan batas memori sesuai profile.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-ghost btn-sm" onclick="insertTrackStatsHelper()">+ Snippet TrackStats</button>
+              <button class="btn btn-danger-ghost btn-sm hidden" id="btnDeleteScript" onclick="deleteCurrentScript()">Hapus</button>
+              <button class="btn btn-cyan btn-sm" onclick="saveCurrentScript()">Simpan Skrip</button>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Nama Skrip</label>
+                <input type="text" id="scriptName" placeholder="misal: AutoFarm Event" />
+              </div>
+              <div class="field">
+                <label>Deskripsi Singkat</label>
+                <input type="text" id="scriptDesc" placeholder="Keterangan fungsi skrip..." />
+              </div>
+            </div>
+            <div class="field">
+              <label>Kode Luau</label>
+              <textarea id="scriptCode" rows="16" class="code-editor mono" spellcheck="false"></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: LAUNCH PROFILES ==================== -->
+    <section id="view-profiles" class="view">
+      <div class="scripts-layout">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Launch Profiles</h2>
+            <button class="btn-xs btn-cyan" onclick="newProfileForm()">+ Baru</button>
+          </div>
+          <div id="profilesList" class="item-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="profileEditorTitle">Konfigurasi Launch Profile</h2>
+              <p class="card-subtitle">Atur Place ID, mode hemat <code>--afk</code>, batas RAM VM, dan jeda stagger.</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-danger-ghost btn-sm hidden" id="btnDeleteProfile" onclick="deleteCurrentProfile()">Hapus</button>
+              <button class="btn btn-cyan btn-sm" onclick="saveCurrentProfile()">Simpan Profile</button>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Nama Profile</label>
+                <input type="text" id="profName" placeholder="misal: Ultra-Light AFK" />
+              </div>
+              <div class="field">
+                <label>Place ID Roblox</label>
+                <input type="number" id="profPlaceId" placeholder="Contoh: 2753915549" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>Job ID / Server UUID (Opsional)</label>
+                <input type="text" id="profJobId" placeholder="Kosongkan untuk auto server" />
+              </div>
+              <div class="field">
+                <label>Skrip Luau</label>
+                <select id="profScriptId"></select>
+              </div>
+            </div>
+            <div class="form-row-4">
+              <div class="field">
+                <label>Idle AFK FPS (2–30)</label>
+                <input type="number" id="profAfkFps" min="2" max="30" value="2" />
+              </div>
+              <div class="field">
+                <label>Lua RAM Cap (MiB)</label>
+                <input type="number" id="profLuaMem" min="8" max="1536" value="16" />
+              </div>
+              <div class="field">
+                <label>Durasi Sesi (10–86400s)</label>
+                <input type="number" id="profSessionSec" min="10" max="86400" value="3600" />
+              </div>
+              <div class="field">
+                <label>Jeda Stagger (detik)</label>
+                <input type="number" id="profStagger" min="0" max="60" step="0.5" value="2.5" />
+              </div>
+            </div>
+            <div class="toggles-grid">
+              <label class="toggle-card">
+                <input type="checkbox" id="profAfk" checked />
+                <div>
+                  <strong>Mode --afk (Super Hemat)</strong>
+                  <span>Aktifkan --lightweight + radius streaming minimum + throttle idle FPS</span>
+                </div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="profNoPhysics" checked />
+                <div>
+                  <strong>Matikan Physics (--no-physics)</strong>
+                  <span>Hemat CPU drastis jika skrip tidak butuh simulasi gerak fisik</span>
+                </div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="profAutoRestart" checked />
+                <div>
+                  <strong>Auto-Restart &amp; Auto-Rejoin</strong>
+                  <span>Otomatis sambung ulang saat batas 1 jam habis atau disconnect</span>
+                </div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="profAutoSwap" checked />
+                <div>
+                  <strong>Auto-Swap Akun Cadangan</strong>
+                  <span>Tukar otomatis dengan akun Spare jika tab kena kick/error fatal</span>
+                </div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="profNoGameScripts" />
+                <div>
+                  <strong>Ultra-Low RAM Mode (Skip Game UI)</strong>
+                  <span>Hemat hingga 8× RAM (~45 MB/tab) &amp; ~0% CPU dengan membaca data langsung dari game server</span>
+                </div>
+              </label>
+              <label class="toggle-card">
+                <input type="checkbox" id="profTmpfs" checked />
+                <div>
+                  <strong>Linux RAM Disk (/dev/shm)</strong>
+                  <span>Arahkan cache sementara ke RAM (0% beban SSD di server Linux)</span>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW: OWNER GAME CATALOG (ADMIN ONLY) ==================== -->
+    <section id="view-admin-games" class="view">
+      <div class="ws-ts-header" style="margin-bottom:16px;">
+        <div>
+          <h1 class="ws-ts-title">Game Catalog <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER ONLY</span></h1>
+          <p class="ws-ts-sub">Hanya Owner yang bisa menambah, mengedit, menyembunyikan, atau menghapus game. User lain hanya bisa memilih game yang kamu aktifkan di sini.</p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-ghost btn-sm" onclick="ownerLogout()">Lock (Preview User View)</button>
+          <button class="btn btn-cyan btn-sm" onclick="openGameModal()">+ Add Game</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Daftar Game Tersedia di NaathFarm</h2>
+            <p class="card-subtitle">Status <strong>Published</strong> tampil ke semua user di TrackStats &amp; pilihan Vault. Status <strong>Hidden</strong> disembunyikan dari user.</p>
+          </div>
+          <span class="mono muted-xs" id="adminGamesCount">0 games</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Game</th>
+                <th>Place ID</th>
+                <th>TrackStats Mode</th>
+                <th>Vaults / Akun</th>
+                <th>Visibilitas User</th>
+                <th class="text-right">Aksi Owner</th>
+              </tr>
+            </thead>
+            <tbody id="adminGamesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+      </main>
+
+      <footer class="footer">
+        <div class="footer-inner">
+          <span>NaathFarm · Automated Fleet Control</span>
+          <span class="mono muted-xs">AES-256-GCM Encrypted Vault</span>
+        </div>
+      </footer>
+    </div><!-- /app-main -->
+  </div><!-- /app-shell -->
+
+  <!-- Floating Tooltip for Dot-Matrix -->
+  <div id="matrixTooltip" class="tooltip hidden"></div>
+
+  <!-- Remote Worker Node Modal -->
+  <div id="colabModal" class="modal-backdrop hidden" onclick="closeColabBridge()">
+    <div class="modal-drawer" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3>Connect Remote Worker Node</h3>
+          <div class="muted-xs">Sambungkan server Linux / VPS / Cloud Worker ke dashboard NaathFarm — semua akun &amp; profil tetap dikontrol dari sini.</div>
+        </div>
+        <button class="btn-icon" onclick="closeColabBridge()">✕</button>
+      </div>
+
+      <div class="form-stack">
+        <div class="field">
+          <label>1. Jalankan tunnel di PowerShell PC lokal (biarkan terbuka)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="tunnelCmdInput" class="mono" readonly value="cloudflared tunnel --url http://127.0.0.1:8080" style="flex:1;" />
+            <button class="btn btn-ghost btn-sm" onclick="copyField('tunnelCmdInput')">Copy</button>
+          </div>
+          <span class="muted-xs">Salin URL <code>https://xxxx.trycloudflare.com</code> yang muncul di terminal, lalu tempel ke <code>PANEL_URL</code> di Colab.</span>
+        </div>
+
+        <div class="field">
+          <label>2. Ingest Token (otomatis terpasang di snippet di bawah)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="ingestTokenInput" class="mono" readonly value="Memuat..." style="flex:1;color:var(--emerald);" />
+            <button class="btn btn-cyan btn-sm" onclick="copyField('ingestTokenInput')">Copy Token</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field" style="flex:1;display:flex;flex-direction:column;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <label>3. Paste &amp; Run di 1 Cell Google Colab (cukup ganti <code>PANEL_URL</code> saja!)</label>
+          <button class="btn-xs btn-cyan" onclick="copyColabSnippet()">Copy Snippet</button>
+        </div>
+        <pre id="colabSnippetBox" class="console-box mono" style="flex:1;">Memuat snippet...</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Console Modal Drawer -->
+  <div id="consoleModal" class="modal-backdrop hidden" onclick="closeConsoleModal(event)">
+    <div class="modal-drawer" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="consoleTitle" class="mono">Tab Inspector</h3>
+          <div id="consoleSub" class="muted-xs">Status: -</div>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-ghost btn-sm" id="btnConsoleRestart">Restart</button>
+          <button class="btn btn-danger-ghost btn-sm" id="btnConsoleStop">Stop</button>
+          <button class="btn-icon" onclick="closeConsoleModal()">✕</button>
+        </div>
+      </div>
+      <div id="consoleErrorBanner" class="error-banner hidden"></div>
+      <pre id="consoleLogBox" class="console-box mono">Memuat log...</pre>
+    </div>
+  </div>
+
+  <!-- Create / Edit Vault Modal -->
+  <div id="vaultModal" class="modal-backdrop hidden" onclick="if(event.target.id==='vaultModal') closeVaultModal()">
+    <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="vaultModalTitle">Buat Vault Baru</h3>
+          <div class="muted-xs">Pisahkan stok akun berdasarkan game, batch farm, atau akun cadangan.</div>
+        </div>
+        <button class="btn-icon" onclick="closeVaultModal()">✕</button>
+      </div>
+      <div class="form-stack" style="padding:18px 20px;">
+        <input type="hidden" id="vaultEditId" />
+        <div class="field">
+          <label>Nama Vault</label>
+          <input type="text" id="vaultNameInput" placeholder="misal: Blox Fruits Batch 1 / APL Main" />
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Game Tertaut</label>
+            <select id="vaultGameSelect"></select>
+          </div>
+          <div class="field">
+            <label>Warna Penanda</label>
+            <select id="vaultColorSelect">
+              <option value="#10b981">Emerald (#10b981)</option>
+              <option value="#06b6d4">Cyan (#06b6d4)</option>
+              <option value="#a855f7">Violet (#a855f7)</option>
+              <option value="#f59e0b">Amber (#f59e0b)</option>
+              <option value="#f43f5e">Rose (#f43f5e)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Catatan (Opsional)</label>
+          <input type="text" id="vaultNotesInput" placeholder="misal: 50 akun farm gem + proxy residential" />
+        </div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="closeVaultModal()">Batal</button>
+          <button class="btn btn-cyan btn-sm" onclick="saveVaultForm()">Simpan Vault</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Owner Access Modal -->
+  <div id="ownerAuthModal" class="modal-backdrop hidden" onclick="if(event.target.id==='ownerAuthModal') closeOwnerAuthModal()">
+    <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="ownerAuthTitle">Owner Access</h3>
+          <div class="muted-xs" id="ownerAuthSub">Masukkan Owner Key untuk mengelola katalog game NaathFarm.</div>
+        </div>
+        <button class="btn-icon" onclick="closeOwnerAuthModal()">✕</button>
+      </div>
+      <div class="form-stack" style="padding:18px 20px;" id="ownerAuthLockedBody">
+        <div class="field">
+          <label>Owner Key (tersimpan aman di <code>data/.owner.key</code>)</label>
+          <input type="password" id="ownerKeyInput" class="mono" placeholder="nf_owner_..." onkeydown="if(event.key==='Enter') submitOwnerLogin()" />
+        </div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Batal</button>
+          <button class="btn btn-cyan btn-sm" onclick="submitOwnerLogin()">Unlock Owner Mode</button>
+        </div>
+      </div>
+      <div class="form-stack hidden" style="padding:18px 20px;" id="ownerAuthUnlockedBody">
+        <div class="muted-xs" style="line-height:1.6;">
+          Kamu sedang login sebagai <strong>Owner</strong>. Menu <strong>Game Catalog</strong> aktif di sidebar dan hanya kamu yang bisa menambah/mengedit/menghapus game.
+        </div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal(); switchMainView('admin-games');">Buka Game Catalog</button>
+          <button class="btn btn-danger-ghost btn-sm" onclick="ownerLogout()">Lock (User View)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit Game Modal (Owner Only) -->
+  <div id="gameModal" class="modal-backdrop hidden" onclick="if(event.target.id==='gameModal') closeGameModal()">
+    <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="gameModalTitle">Tambah Game Baru</h3>
+          <div class="muted-xs">Game yang kamu tambahkan akan otomatis muncul di pilihan TrackStats &amp; Vault semua user.</div>
+        </div>
+        <button class="btn-icon" onclick="closeGameModal()">✕</button>
+      </div>
+      <div class="form-stack" style="padding:18px 20px;">
+        <input type="hidden" id="gameEditId" />
+        <div class="field">
+          <label>Nama Game</label>
+          <input type="text" id="gameNameInput" placeholder="misal: Blox Fruits / Fisch / Pet Simulator 99" />
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Place ID</label>
+            <input type="number" id="gamePlaceInput" placeholder="misal: 2753915549" />
+          </div>
+          <div class="field">
+            <label>Mode TrackStats</label>
+            <select id="gameModeSelect">
+              <option value="universal">Universal (Custom Script / Items)</option>
+              <option value="animepixel">Anime Pixel Legends (Heroes/Bag/Pets)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Warna Aksen</label>
+            <select id="gameAccentSelect">
+              <option value="#10b981">Emerald</option>
+              <option value="#06b6d4">Cyan</option>
+              <option value="#f59e0b">Amber</option>
+              <option value="#a855f7">Violet</option>
+              <option value="#f43f5e">Rose</option>
+            </select>
+          </div>
+          <div class="field checkbox-field" id="gameAutoProfileWrap">
+            <label class="checkbox-label">
+              <input type="checkbox" id="gameAutoProfile" checked />
+              <span>Auto-buat Launch Profile</span>
+            </label>
+          </div>
+        </div>
+        <div class="field">
+          <label>Catatan (Opsional)</label>
+          <input type="text" id="gameNotesInput" placeholder="misal: Auto-farm + Live TrackStats" />
+        </div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="closeGameModal()">Batal</button>
+          <button class="btn btn-cyan btn-sm" id="btnSaveGame" onclick="saveGameForm()">Tambah Game</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js?v=20261214f"></script>
+</body>
+</html>
