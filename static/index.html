@@ -646,7 +646,7 @@
       <div class="ws-subnav">
         <button class="ws-subnav-btn active" id="btnProxySubSmart" onclick="switchProxySub('smart')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-          Standard Proxy
+          Smart Proxy
         </button>
         <button class="ws-subnav-btn" id="btnProxySubPremium" onclick="switchProxySub('premium')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2l3.1 6.3L22 9.3l-5 4.9 1.2 6.8L12 17.8 5.8 21 7 14.2 2 9.3l6.9-1L12 2z"/></svg>
@@ -659,16 +659,16 @@
         </button>
       </div>
 
-      <!-- SUB-VIEW 1: STANDARD PROXY (INCLUDED SMART POOL + URNETWORK) -->
+      <!-- SUB-VIEW 1: SMART PROXY (INCLUDED SMART POOL + URNETWORK) -->
       <div id="proxySubSmart">
         <div class="ws-ts-header" style="margin-bottom:16px;">
           <div>
-            <h1 class="ws-ts-title">Standard Proxy</h1>
-            <p class="ws-ts-sub">Pool bawaan <strong>Smart Proxy</strong> (URnetwork / static sticky) — otomatis pilih proxy paling sehat &amp; rendah ping untuk tiap akun dengan failover otomatis.</p>
+            <h1 class="ws-ts-title">Smart Proxy</h1>
+            <p class="ws-ts-sub">Pool bawaan <strong>Smart Proxy</strong> — otomatis pilih proxy sticky paling sehat &amp; rendah ping untuk tiap akun dengan failover otomatis.</p>
           </div>
           <div class="btn-group">
             <button class="btn btn-ghost btn-sm" id="btnSpreadSmart" onclick="spreadAccountsProxies()">Spread Evenly</button>
-            <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Standard Pool</button>
+            <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Smart Pool</button>
           </div>
         </div>
 
@@ -1330,8 +1330,8 @@
           <div class="field">
             <label>Mode Proxy Vault</label>
             <select id="vaultProxyModeSelect" onchange="toggleVaultProxyFields()">
-              <option value="smart">Standard Proxy — Smart Auto (Recommended)</option>
-              <option value="countries">Standard Proxy — Chosen Countries</option>
+              <option value="smart">Smart Proxy — Auto (Recommended)</option>
+              <option value="countries">Smart Proxy — Chosen Countries</option>
               <option value="premium">Premium Proxy — Residential Sticky (Per-GB)</option>
               <option value="custom">My Proxies — Custom Group</option>
               <option value="direct">Direct — Tanpa Proxy</option>
@@ -1452,6 +1452,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214i"></script>
+  <script src="/static/app.js?v=20261214j"></script>
 </body>
 </html>

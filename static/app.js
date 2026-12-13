@@ -1667,7 +1667,7 @@ function renderVault() {
               ? `My Proxies · ${v.proxy_group || "Default"}`
               : pm === "countries" && (v.proxy_countries || []).length > 0
               ? `Countries: ${(v.proxy_countries || []).join(", ")}`
-              : "Standard Smart Proxy";
+              : "Smart Proxy";
           return `
       <div class="nf-vault-card ${selectedVaultId === v.id ? "active" : ""}" onclick="selectVaultTab(${v.id})">
         <div class="nf-vault-top">
@@ -1753,7 +1753,7 @@ function renderVault() {
         const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
         proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
       } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
-        proxyHtml = `<span class="nf-proxy-badge direct" title="Akan otomatis pilih proxy saat Start">Standard Auto</span>`;
+        proxyHtml = `<span class="nf-proxy-badge direct" title="Akan otomatis pilih proxy saat Start">Smart Auto</span>`;
       }
       return `
     <tr>
