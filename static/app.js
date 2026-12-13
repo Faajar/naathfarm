@@ -239,6 +239,8 @@ async function fetchAdminGames() {
 function renderOwnerUi() {
   const navBtn = document.getElementById("navAdminGames");
   if (navBtn) navBtn.classList.toggle("hidden", !isOwner);
+  const navNode = document.getElementById("navConnectNode");
+  if (navNode) navNode.classList.toggle("hidden", !isOwner);
 
   const card = document.getElementById("ownerProfileCard");
   if (card) card.classList.toggle("owner-active", isOwner);
@@ -2101,331 +2103,73 @@ function closeConsoleModal() {
   document.getElementById("consoleModal").classList.add("hidden");
 }
 
-// ---------- Colab Bridge Modal ----------
+// ---------- VPS Cluster Modal (Owner Only) ----------
+
+async function rotateNodeToken() {
+  if (!confirm("Rotate Node Auth Token? Semua VPS Worker lama harus update NODE_TOKEN baru.")) return;
+  try {
+    await api("/api/remote/rotate-token", { method: "POST" });
+    showToast("Node Token berhasil di-rotate!");
+    await openColabBridge();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
 
 async function openColabBridge() {
+  if (!isOwner) return showToast("Hanya Owner yang dapat menghubungkan VPS Worker.", true);
   document.getElementById("colabModal").classList.remove("hidden");
   try {
     const info = await api("/api/remote/info");
     document.getElementById("ingestTokenInput").value = info.ingest_token;
-    const snippet = `# === NAATHFARM COLAB WORKER NODE (Zero-Config) ===
-# Cukup ganti PANEL_URL lalu klik Run! Semua akun, cookie, Place ID, skrip Luau,
-# dan tombol Start/Stop dikontrol 100% dari Web Lokal NaathFarm kamu.
 
-import os, json, time, subprocess, threading, urllib.request, psutil
-
-PANEL_URL = "https://GANTI-DENGAN-URL-TRYCLOUDFLARE-KAMU.trycloudflare.com"
-INGEST_TOKEN = "${info.ingest_token}"
-NODE_NAME = "Google Colab"
-
-ROVE_BIN = "/content/rove"
-ROVE_DATA_DIR = "/content/data"
-SECRETS_DIR = "/content/.rove_secrets"
-SCRIPTS_DIR = "/content/.rove_scripts"
-
-if not os.path.exists(ROVE_BIN):
-    print("Mengunduh Rove Linux binary (${info.rove_release})...")
-    subprocess.run(["wget", "-qO", ROVE_BIN, "${info.rove_linux_url}"], check=True)
-    os.chmod(ROVE_BIN, 0o755)
-
-if not os.path.isdir(f"{ROVE_DATA_DIR}/vendor/roblox-player-scripts-745"):
-    print("Mengunduh Rove PlayerScripts bundle (wajib agar VM tidak os error 2)...")
-    subprocess.run(["rm", "-rf", ROVE_DATA_DIR], check=False)
-    subprocess.run(["git", "clone", "--depth=1", "--filter=blob:none", "--sparse", "https://github.com/alexkkork/rove.git", ROVE_DATA_DIR], check=True)
-    subprocess.run(["git", "-C", ROVE_DATA_DIR, "sparse-checkout", "set", "vendor/roblox-player-scripts-745", "runtime"], check=True)
-
-os.makedirs(SECRETS_DIR, exist_ok=True)
-os.chmod(SECRETS_DIR, 0o700)
-os.makedirs(SCRIPTS_DIR, exist_ok=True)
-
-workers = {}
-workers_lock = threading.Lock()
-pending_events = []
-
-def read_rss_mb(pid):
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            for ln in f:
-                if ln.startswith("VmRSS:"):
-                    return round(int(ln.split()[1]) / 1024.0, 1)
-    except Exception:
-        pass
-    return 0.0
-
-def cleanup_cookie(aid):
-    p = f"{SECRETS_DIR}/acc_{aid}.txt"
-    try:
-        if os.path.isfile(p):
-            with open(p, "wb") as f:
-                f.write(b"\\x00" * 64)
-            os.remove(p)
-    except Exception:
-        pass
-
-def stop_worker(aid):
-    with workers_lock:
-        w = workers.get(aid)
-        if not w:
-            return
-        w["stop"] = True
-        proc = w.get("proc")
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-            proc.wait(timeout=3)
-        except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-    cleanup_cookie(aid)
-
-def run_tab_loop(acc, profile):
-    aid = acc["account_id"]
-    label = acc["label"]
-    group = acc.get("group_name", "Colab")
-    w = {
-        "account_id": aid, "label": label, "group_name": group,
-        "status": "joining", "primary": "-", "secondary": "-",
-        "activity": "Menyiapkan Rove...", "ram_mb": 0.0, "uptime_sec": 0,
-        "last_error": "", "logs": [], "stop": False, "proc": None, "start_ts": time.time(),
+    const nodes = info.online_nodes || state?.remote_nodes || [];
+    const nBox = document.getElementById("onlineNodesList");
+    if (nBox) {
+      if (nodes.length === 0) {
+        nBox.innerHTML = `<div class="muted-xs" style="padding:8px 0;">Belum ada VPS Worker yang online. Jalankan perintah di bawah pada VPS Linux/Windows kamu.</div>`;
+      } else {
+        nBox.innerHTML = nodes
+          .map(
+            (n) => `
+          <div class="nf-vault-card active" style="cursor:default;">
+            <div class="nf-vault-top">
+              <div class="nf-vault-title"><span class="nf-vault-dot" style="background:#10b981;box-shadow:0 0 8px #10b981;"></span>${escHtml(n.node_name)}</div>
+              <strong class="mono text-emerald" style="font-size:12px;">${n.active_tabs || 0} tabs</strong>
+            </div>
+            <div class="nf-vault-meta mono">
+              <span>${n.cpus || 0} vCPU</span>
+              <span>${n.ram_used_gb || 0}/${n.ram_total_gb || 0} GB RAM</span>
+            </div>
+          </div>`
+          )
+          .join("");
+      }
     }
-    with workers_lock:
-        workers[aid] = w
 
-    cookie_path = f"{SECRETS_DIR}/acc_{aid}.txt"
-    script_path = f"{SCRIPTS_DIR}/prof_{profile['id']}.luau"
+    const panelOrigin =
+      location.origin.startsWith("http://127.0.0.1") || location.origin.startsWith("http://localhost")
+        ? "https://panel.domainmu.com"
+        : location.origin;
+    const snippet = `# === 1. LINUX VPS (Ubuntu / Debian · 24/7 systemd service) ===
+git clone https://github.com/Faajar/naathfarm.git
+cd naathfarm
+PANEL_URL="${panelOrigin}" \\
+NODE_TOKEN="${info.ingest_token}" \\
+NODE_NAME="VPS-1" \\
+bash deploy/install_linux_worker.sh
 
-    while not w["stop"]:
-        try:
-            with open(cookie_path, "w") as f:
-                f.write(acc["cookie"].strip() + "\\n")
-            os.chmod(cookie_path, 0o600)
+# (Atau jalankan langsung tanpa systemd):
+PANEL_URL="${panelOrigin}" NODE_TOKEN="${info.ingest_token}" NODE_NAME="VPS-1" python3 vps_worker.py
 
-            cmd = [
-                ROVE_BIN, "join",
-                "--place-id", str(profile["place_id"]),
-                "--credential-file", cookie_path,
-                "--session-seconds", str(profile.get("session_seconds", 3600)),
-            ]
-            if profile.get("job_id"):
-                cmd += ["--job-id", profile["job_id"]]
-            cmd.append("--afk" if profile.get("afk", True) else "--lightweight")
-            cmd.append("--no-physics" if profile.get("no_physics", True) else "--physics")
-
-            code = (profile.get("script_code") or "").strip()
-            if code:
-                safe_lbl = label.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
-                safe_grp = group.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
-                push_url = PANEL_URL.rstrip("/") + "/api/remote/push"
-                bridge = f'''-- [NaathFarm Live TrackStats Bridge]
-do
-    local _orig_print = print
-    local _req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
-    local function _nf_esc(s)
-        return tostring(s or "-"):gsub("\\\\\\\\", "\\\\\\\\\\\\\\\\"):gsub('"', '\\\\\\\\"'):gsub("\\\\n", " "):gsub("\\\\r", "")
-    end
-    local function _nf_push(p, s, a, raw)
-        if not _req then return end
-        local body = string.format('{{"node_name":"Colab Live","tabs":[{{"account_id":{aid},"label":"{safe_lbl}","group_name":"{safe_grp}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}', _nf_esc(p), _nf_esc(s), _nf_esc(a), _nf_esc(raw))
-        task.spawn(function()
-            pcall(_req, {{ Url = "{push_url}", Method = "POST", Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{INGEST_TOKEN}" }}, Body = body }})
-        end)
-    end
-    local function _nf_log(raw)
-        if not _req then return end
-        local body = string.format('{{"node_name":"Colab Live","tabs":[{{"account_id":{aid},"label":"{safe_lbl}","group_name":"{safe_grp}","status":"running","logs":["%s"]}}]}}', _nf_esc(raw))
-        task.spawn(function()
-            pcall(_req, {{ Url = "{push_url}", Method = "POST", Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{INGEST_TOKEN}" }}, Body = body }})
-        end)
-    end
-    _nf_push("Connected", "-", "Script Started", "Luau script started in Colab Rove")
-    getfenv(0).print = function(...)
-        _orig_print(...)
-        local t = {{}}
-        for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end
-        local ln = table.concat(t, " ")
-        local idx = string.find(ln, "[TRACKSTATS]", 1, true)
-        if idx then
-            local j = string.sub(ln, idx + 12)
-            _nf_push(string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-", string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-", string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running", ln)
-        elseif string.find(ln, "[LOG]", 1, true) then
-            _nf_log(ln)
-        end
-    end
-end
-'''
-                with open(script_path, "w") as f:
-                    f.write(bridge + "\\n" + code)
-                cmd += ["--script", script_path, "--lua-memory-mib", str(profile.get("lua_memory_mib", 16))]
-
-            env = os.environ.copy()
-            env["ROVE_DATA_ROOT"] = ROVE_DATA_DIR
-            if profile.get("no_game_scripts"):
-                env["ROVE_NO_GAME_SCRIPTS"] = "1"
-            if acc.get("proxy"):
-                env["ROVE_PROXY"] = acc["proxy"]
-            if profile.get("afk", True):
-                env["ROVE_AFK"] = "1"
-                env["ROVE_AFK_FPS"] = str(profile.get("afk_fps", 2))
-            if profile.get("use_tmpfs", True) and os.path.exists("/dev/shm"):
-                env["TMPDIR"] = "/dev/shm"
-
-            w["status"] = "joining"
-            w["activity"] = f"Connecting Place {profile['place_id']}..."
-            w["start_ts"] = time.time()
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-            w["proc"] = proc
-            summary_ok = None
-
-            for raw in proc.stdout:
-                line = raw.strip()
-                if not line:
-                    continue
-                print(f"[{label}] {line}")
-                w["logs"].append(line)
-                if "[TRACKSTATS]" in line:
-                    try:
-                        d = json.loads(line.split("[TRACKSTATS]", 1)[1].strip())
-                        w["primary"] = str(d.get("primary", "-"))
-                        w["secondary"] = str(d.get("secondary", "-"))
-                        w["activity"] = str(d.get("activity", "Running"))
-                        w["status"] = "running"
-                    except Exception:
-                        pass
-                elif line.startswith("{") and line.endswith("}"):
-                    try:
-                        jd = json.loads(line)
-                        if isinstance(jd.get("ok"), bool):
-                            summary_ok = jd["ok"]
-                        errs = []
-                        for k in ("error", "message", "disconnect_reason", "reason"):
-                            v = jd.get(k)
-                            if isinstance(v, str) and v.strip():
-                                errs.append(v.strip())
-                        for lk in ("live", "live_session"):
-                            lv = jd.get(lk)
-                            if isinstance(lv, dict):
-                                dn = lv.get("disconnect_notification")
-                                if isinstance(dn, dict):
-                                    c, k, r = dn.get("reason_code"), dn.get("kind") or "disconnect", dn.get("reason")
-                                    m = f"{k} (code {c})" if c is not None else str(k)
-                                    if isinstance(r, str) and r.strip():
-                                        m += f": {r.strip()}"
-                                    errs.append(m)
-                                ac = lv.get("application_close")
-                                if isinstance(ac, dict) and not dn:
-                                    errs.append(f"server closed ({json.dumps(ac)})")
-                                er = lv.get("engine_runtime")
-                                if isinstance(er, dict) and isinstance(er.get("error"), str) and er["error"].strip():
-                                    errs.append(f"VM: {er['error'].strip()}")
-                                for k in ("error", "disconnect_reason", "close_reason", "script_error"):
-                                    v = lv.get(k)
-                                    if isinstance(v, str) and v.strip():
-                                        errs.append(f"{k}: {v.strip()}")
-                        if errs:
-                            w["last_error"] = " | ".join(errs)[:220]
-                        elif summary_ok is False:
-                            w["last_error"] = f"Sesi gagal di stage: {jd.get('stage') or 'unknown'}"
-                    except Exception:
-                        pass
-                elif any(k in line.lower() for k in ("connected", "joined", "world")):
-                    w["status"] = "running"
-
-            rc = proc.wait()
-            cleanup_cookie(aid)
-            if w["stop"]:
-                w["status"] = "stopped"
-                w["activity"] = "Stopped"
-                w["ram_mb"] = 0.0
-                break
-            if rc == 0 and summary_ok is not False and profile.get("auto_restart", True):
-                w["status"] = "waiting"
-                w["activity"] = "Auto-rejoin (3s)..."
-                time.sleep(3)
-                continue
-            w["status"] = "issue" if (rc != 0 or summary_ok is False) else "stopped"
-            w["activity"] = f"Exited ({rc})"
-            w["ram_mb"] = 0.0
-            pending_events.append(("error" if w["status"] == "issue" else "info", f"{label} selesai ({w['last_error'] or f'exit {rc}'})"))
-            break
-        except Exception as e:
-            w["status"] = "issue"
-            w["last_error"] = str(e)[:180]
-            w["logs"].append(f"Exception: {e}")
-            cleanup_cookie(aid)
-            break
-
-def handle_start_batch(cmd):
-    profile = cmd["profile"]
-    stagger = float(profile.get("stagger_seconds", 2.5))
-    for i, acc in enumerate(cmd["accounts"]):
-        stop_worker(acc["account_id"])
-        threading.Thread(target=run_tab_loop, args=(acc, profile), daemon=True).start()
-        if i < len(cmd["accounts"]) - 1 and stagger > 0:
-            time.sleep(stagger)
-
-print(f"Menghubungkan Colab Node ke {PANEL_URL} ...")
-print(f"Spek Colab: {os.cpu_count()} vCPU | {round(psutil.virtual_memory().total/(1024**3), 1)} GB RAM")
-print("Siap! Buka http://127.0.0.1:8080 di PC kamu -> lihat badge 'Colab Node: Online' -> klik Start Fleet!")
-
-while True:
-    vm = psutil.virtual_memory()
-    tabs_payload = []
-    with workers_lock:
-        for aid, w in workers.items():
-            proc = w.get("proc")
-            if proc and proc.poll() is None:
-                w["ram_mb"] = read_rss_mb(proc.pid)
-                w["uptime_sec"] = int(time.time() - w["start_ts"])
-                if w["uptime_sec"] >= 8 and w["status"] == "joining":
-                    w["status"] = "running"
-                    w["activity"] = "Connected (Colab Live)"
-            logs_batch = w["logs"][-40:]
-            w["logs"].clear()
-            tabs_payload.append({
-                "account_id": aid, "label": w["label"], "group_name": w["group_name"],
-                "status": w["status"], "primary": w["primary"], "secondary": w["secondary"],
-                "activity": w["activity"], "ram_mb": w["ram_mb"], "uptime_sec": w["uptime_sec"],
-                "last_error": w["last_error"], "logs": logs_batch,
-            })
-
-    ev_level, ev_msg = ("info", None)
-    if pending_events:
-        ev_level, ev_msg = pending_events.pop(0)
-
-    body = {
-        "node_name": NODE_NAME,
-        "cpus": os.cpu_count() or 1,
-        "ram_used_gb": round(vm.used / (1024**3), 2),
-        "ram_total_gb": round(vm.total / (1024**3), 2),
-        "active_tabs": sum(1 for t in tabs_payload if t["status"] in ("running", "joining")),
-        "tabs": tabs_payload,
-        "event_level": ev_level,
-        "event_message": ev_msg,
-    }
-    try:
-        req = urllib.request.Request(
-            PANEL_URL.rstrip("/") + "/api/remote/poll",
-            data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Ingest-Token": INGEST_TOKEN},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            for cmd in data.get("commands", []):
-                act = cmd.get("action")
-                if act == "start_batch":
-                    threading.Thread(target=handle_start_batch, args=(cmd,), daemon=True).start()
-                elif act == "stop":
-                    stop_worker(cmd["account_id"])
-                elif act == "stop_all":
-                    for aid in list(workers.keys()):
-                        stop_worker(aid)
-    except Exception as e:
-        print("[POLL WARN]", e)
-    time.sleep(2)
-`;
+# === 2. WINDOWS RDP (PowerShell) ===
+git clone https://github.com/Faajar/naathfarm.git
+cd naathfarm
+python -m venv .venv; .\\.venv\\Scripts\\pip.exe install psutil
+$env:PANEL_URL="${panelOrigin}"
+$env:NODE_TOKEN="${info.ingest_token}"
+$env:NODE_NAME="RDP-1"
+.\\.venv\\Scripts\\python.exe vps_worker.py`;
     document.getElementById("colabSnippetBox").textContent = snippet;
   } catch (err) {
     showToast(err.message, true);

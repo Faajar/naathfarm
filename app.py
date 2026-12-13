@@ -1549,14 +1549,32 @@ async def clear_demo_fleet():
 
 
 @app.get("/api/remote/info")
-async def get_remote_bridge_info():
-    """Return local ingest token & endpoint details for connecting Google Colab."""
+async def get_remote_bridge_info(request: Request):
+    """Return Owner-only ingest token & VPS cluster setup details."""
+    _require_owner(request)
     return {
-        "ingest_token": INGEST_TOKEN,
+        "ingest_token": fleet.ingest_token,
         "push_path": "/api/remote/push",
+        "poll_path": "/api/remote/poll",
         "rove_release": ROVE_RELEASE_TAG,
         "rove_linux_url": ROVE_LINUX_URL,
+        "online_nodes": fleet.get_online_remote_nodes(),
     }
+
+
+@app.post("/api/remote/rotate-token")
+async def rotate_remote_ingest_token(request: Request):
+    """Owner-only rotation of X-Ingest-Token (immediately invalidates compromised/old VPS workers)."""
+    _require_owner(request)
+    global INGEST_TOKEN
+    new_tok = "nf_" + secrets.token_urlsafe(24)
+    tok_path = DATA_DIR / ".ingest.token"
+    tok_path.write_text(new_tok + "\n", encoding="utf-8")
+    lock_file_permissions(tok_path)
+    INGEST_TOKEN = new_tok
+    fleet.ingest_token = new_tok
+    fleet.push_event("warn", "[Owner] Node Ingest Token di-rotate! Update NODE_TOKEN di VPS Worker kamu.")
+    return {"ok": True, "ingest_token": new_tok}
 
 
 def _apply_remote_tabs(payload: RemotePushPayload) -> list[int]:
@@ -1650,7 +1668,7 @@ async def push_remote_trackstats(
     x_ingest_token: str | None = Header(default=None),
 ):
     """Receive live TrackStats, status, RAM, and stdout logs from a remote Colab/VPS worker."""
-    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), INGEST_TOKEN):
+    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
     updated_ids = _apply_remote_tabs(payload)
     return {"ok": True, "updated": len(updated_ids)}
@@ -1661,8 +1679,8 @@ async def poll_remote_node(
     payload: RemotePushPayload,
     x_ingest_token: str | None = Header(default=None),
 ):
-    """Bidirectional Colab Node heartbeat: receives live TrackStats + returns queued Start/Stop jobs."""
-    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), INGEST_TOKEN):
+    """Bidirectional VPS/Colab Node heartbeat: receives live TrackStats + returns queued Start/Stop jobs."""
+    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
     updated_ids = _apply_remote_tabs(payload)
     commands = fleet.register_remote_heartbeat(

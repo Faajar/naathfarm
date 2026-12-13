@@ -368,17 +368,23 @@ class FleetManager:
             if sc:
                 script_code = self._settings_luau_header() + "\n" + sc["code"]
 
-        # Distribute accounts round-robin across all online remote nodes!
+        # Distribute accounts by most free RAM (least-loaded VPS balancer, ~0.055 GB projected per tab)
         per_node_jobs: dict[str, list[dict[str, Any]]] = {n["node_name"]: [] for n in online_nodes}
+        free_ram_gb: dict[str, float] = {
+            n["node_name"]: max(0.2, float(n.get("ram_total_gb") or 8.0) - float(n.get("ram_used_gb") or 0.0))
+            for n in online_nodes
+        }
+        est_tab_gb = 0.055 if profile.get("no_game_scripts") else 0.30
         node_names = [n["node_name"] for n in online_nodes]
         total_jobs = 0
 
-        for idx, aid in enumerate(account_ids):
+        for aid in account_ids:
             acc = db.get_account_with_secret(aid)
             if not acc or acc.get("encrypted_cookie") == "REMOTE_MANAGED":
                 continue
             plaintext_cookie = self.vault.decrypt(acc["encrypted_cookie"])
-            target_node = node_names[idx % len(node_names)]
+            target_node = max(node_names, key=lambda nm: free_ram_gb[nm])
+            free_ram_gb[target_node] -= est_tab_gb
             proxy_url = self.pick_proxy_url(aid)
             db.set_account_status(aid, "waiting", "", profile_id)
             db.update_telemetry(aid, activity=f"Queued -> {target_node}", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)

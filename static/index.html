@@ -83,9 +83,9 @@
           <span class="nf-owner-tag">OWNER</span>
         </button>
 
-        <button class="ws-sb-item" onclick="openColabBridge()">
+        <button class="ws-sb-item nf-owner-nav hidden" id="navConnectNode" onclick="openColabBridge()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <span>Connect Node</span>
+          <span>VPS Cluster</span>
           <span class="ws-sb-dot" id="sbNodeDot"></span>
         </button>
       </nav>
@@ -1235,39 +1235,44 @@
   <!-- Floating Tooltip for Dot-Matrix -->
   <div id="matrixTooltip" class="tooltip hidden"></div>
 
-  <!-- Remote Worker Node Modal -->
+  <!-- VPS Worker Cluster Modal (Owner Only) -->
   <div id="colabModal" class="modal-backdrop hidden" onclick="closeColabBridge()">
     <div class="modal-drawer" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3>Connect Remote Worker Node</h3>
-          <div class="muted-xs">Sambungkan server Linux / VPS / Cloud Worker ke dashboard NaathFarm — semua akun &amp; profil tetap dikontrol dari sini.</div>
+          <h3>VPS Worker Cluster <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h3>
+          <div class="muted-xs">Sambungkan 1 atau banyak VPS Linux / Windows RDP ke Master NaathFarm via outbound HTTPS — tanpa buka port firewall di VPS Worker!</div>
         </div>
         <button class="btn-icon" onclick="closeColabBridge()">✕</button>
       </div>
 
       <div class="form-stack">
         <div class="field">
-          <label>1. Jalankan tunnel di PowerShell PC lokal (biarkan terbuka)</label>
-          <div style="display:flex;gap:8px;">
-            <input type="text" id="tunnelCmdInput" class="mono" readonly value="cloudflared tunnel --url http://127.0.0.1:8080" style="flex:1;" />
-            <button class="btn btn-ghost btn-sm" onclick="copyField('tunnelCmdInput')">Copy</button>
-          </div>
-          <span class="muted-xs">Salin URL <code>https://xxxx.trycloudflare.com</code> yang muncul di terminal, lalu tempel ke <code>PANEL_URL</code> di Colab.</span>
+          <label>Online Worker Nodes (otomatis di-load-balance berdasarkan sisa RAM terbanyak)</label>
+          <div id="onlineNodesList" class="nf-vaults-grid" style="margin-bottom:0;"></div>
         </div>
 
         <div class="field">
-          <label>2. Ingest Token (otomatis terpasang di snippet di bawah)</label>
+          <label>Node Auth Token (<code>X-Ingest-Token</code> — rahasia, khusus Owner)</label>
           <div style="display:flex;gap:8px;">
             <input type="text" id="ingestTokenInput" class="mono" readonly value="Memuat..." style="flex:1;color:var(--emerald);" />
             <button class="btn btn-cyan btn-sm" onclick="copyField('ingestTokenInput')">Copy Token</button>
+            <button class="btn btn-danger-ghost btn-sm" onclick="rotateNodeToken()">Rotate</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Expose Master Lokal via Cloudflare Tunnel (jika Master belum di domain HTTPS)</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="tunnelCmdInput" class="mono" readonly value="cloudflared tunnel --url http://127.0.0.1:8080" style="flex:1;" />
+            <button class="btn btn-ghost btn-sm" onclick="copyField('tunnelCmdInput')">Copy</button>
           </div>
         </div>
       </div>
 
       <div class="field" style="flex:1;display:flex;flex-direction:column;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <label>3. Paste &amp; Run di 1 Cell Google Colab (cukup ganti <code>PANEL_URL</code> saja!)</label>
+          <label>Perintah Setup VPS Worker (Linux Ubuntu/Debian &amp; Windows RDP — built-in SmartProxyBridge)</label>
           <button class="btn-xs btn-cyan" onclick="copyColabSnippet()">Copy Snippet</button>
         </div>
         <pre id="colabSnippetBox" class="console-box mono" style="flex:1;">Memuat snippet...</pre>
@@ -1452,6 +1457,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214j"></script>
+  <script src="/static/app.js?v=20261214k"></script>
 </body>
 </html>

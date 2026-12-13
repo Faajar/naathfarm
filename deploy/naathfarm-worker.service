@@ -1,0 +1,16 @@
+[Unit]
+Description=NaathFarm Multi-VPS Worker Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/naathfarm
+EnvironmentFile=/opt/naathfarm/.worker.env
+ExecStart=/opt/naathfarm/.venv/bin/python /opt/naathfarm/vps_worker.py
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
