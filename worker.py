@@ -283,10 +283,10 @@ class FleetManager:
                 results.append({"id": pid, "ok": False, "error": f"Decrypt error: {exc}"})
                 return
             async with sem:
-                res = await test_proxy_health(raw_url, timeout=10.0)
+                res = await test_proxy_health(raw_url, timeout=15.0)
             if res["ok"]:
                 ping = float(res["ping_ms"])
-                health = "busy" if ping >= 900.0 else "healthy"
+                health = "busy" if ping >= 3500.0 else "healthy"
                 counts[health] += 1
                 db.update_proxy_health(
                     pid,

@@ -2821,6 +2821,14 @@ function renderProxies() {
   // Render Premium Proxy sub-view
   const prem = sp.premium || {};
   const premConfigured = !!prem.configured;
+  // Hide Premium Proxy sub-tab & Vault option from regular users until Owner configures a Premium Gateway
+  const showPrem = isOwner || premConfigured;
+  document.getElementById("btnProxySubPremium")?.classList.toggle("hidden", !showPrem);
+  const premVaultOpt = document.querySelector('#vaultProxyModeSelect option[value="premium"]');
+  if (premVaultOpt) premVaultOpt.hidden = !showPrem;
+  if (!showPrem && proxySubTab === "premium") {
+    switchProxySub("smart");
+  }
   setTxt("premProxyBadge", premConfigured ? "Active" : "Setup");
   const qGb = Number(prem.quota_gb || 0);
   const uGb = Number(prem.used_gb || 0);

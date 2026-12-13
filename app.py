@@ -540,9 +540,9 @@ def build_state_snapshot() -> dict[str, Any]:
             load_label = "None"
         elif unstable_n >= len(plist):
             load_label = "Unstable"
-        elif assigned_n >= len(plist) * 15 or avg_ping >= 850:
+        elif assigned_n >= len(plist) * 15 or avg_ping >= 4500:
             load_label = "Busy"
-        elif assigned_n >= len(plist) * 5 or avg_ping >= 450:
+        elif assigned_n >= len(plist) * 5 or avg_ping >= 2500:
             load_label = "Average"
         else:
             load_label = "Quiet"
