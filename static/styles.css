@@ -3136,6 +3136,16 @@ input[type="password"]:focus {
   background: rgba(16, 185, 129, 0.12);
   color: #34d399;
 }
+.nf-preset-btn.nf-preset-kaitun2 {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.13);
+  color: #38bdf8;
+}
+.nf-preset-btn.nf-preset-kaitun2:hover {
+  border-color: rgba(56, 189, 248, 0.8);
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
 
 .gs-changed-badge {
   display: inline-flex;

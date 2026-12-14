@@ -1744,6 +1744,7 @@ local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
 local isKaitun = primaryMode:find("Kaitun") ~= nil
+local isKaitunV2 = primaryMode:find("v2") ~= nil or primaryMode:find("Fast Power") ~= nil
 local isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
 logBot("v2.7 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | lv=" .. tostring(getPlayerLevel(data)) .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
@@ -1929,22 +1930,40 @@ while true do
                     end
                 end
             else
-                -- Standard non-sniper mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
+                -- Standard / Kaitun v2 Fast Power mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
                 local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
                 local minCost = (pullSize == 50) and 5000 or 1000
-                if gems - keep >= minCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
-                    currentActivity = "Summon x" .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
+                local maxBurst = (isKaitunV2 and pullSize == 50) and 10 or 1
+                local didAnyPull = false
+                for burst = 1, maxBurst do
+                    local curGems = tonumber(rawget(data, "gems")) or gems
+                    local livePwr = getCurrentPower(data)
+                    if curGems - keep < minCost then break end
+                    if targetPwr > 0 and livePwr >= targetPwr then break end
+                    if budget > 0 and spentGems >= budget then break end
+                    currentActivity = (isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
                     local ok, res
                     if banner ~= "standard" and #banner > 0 then
                         ok, res = safeInvoke("Roll", pullSize, banner)
                     else
                         ok, res = safeInvoke("Roll", pullSize)
                     end
-                    logBot("Roll(" .. pullSize .. "," .. banner .. ") -> " .. serializeShort(res))
-                    if ok and type(res) == "table" and res.ok ~= false then
-                        spentGems += minCost
-                        task.wait(1.2)
-                        syncBestTeam(data)
+                    if not (ok and type(res) == "table" and res.ok ~= false) then
+                        logBot("Roll(" .. pullSize .. "," .. banner .. ") stopped -> " .. serializeShort(res))
+                        break
+                    end
+                    spentGems += minCost
+                    gems = curGems - minCost
+                    didAnyPull = true
+                    if burst == 1 or burst % 5 == 0 then
+                        logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
+                    end
+                    task.wait(1.15)
+                end
+                if didAnyPull then
+                    syncBestTeam(data)
+                    if isKaitunV2 then
+                        doLevelAndAwaken(data)
                     end
                 end
             end
@@ -1961,8 +1980,9 @@ while true do
             doGuildMaintenance(data)
         end
 
-        -- 3) UPGRADES, BLACKSMITH, CRESTS, PETS, RAMEN, TAVERN, BOND (every 90s)
-        if now - lastMaintAt >= 90 then
+        -- 3) UPGRADES, BLACKSMITH, CRESTS, PETS, RAMEN, TAVERN, BOND (45s in Kaitun v2 Power Rush, 90s otherwise)
+        local maintInterval = (isKaitunV2 and getCurrentPower(data) < (tonumber(T.summonUntilPower) or 200000)) and 45 or 90
+        if now - lastMaintAt >= maintInterval then
             lastMaintAt = now
             syncBestTeam(data)
             doLevelAndAwaken(data)
