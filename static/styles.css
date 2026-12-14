@@ -3131,6 +3131,11 @@ input[type="password"]:focus {
   color: #6ee7b7;
   transform: translateY(-1px);
 }
+.nf-preset-btn.nf-preset-kaitun {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+}
 
 @media (max-width: 860px) {
   .app-shell { flex-direction: column; }

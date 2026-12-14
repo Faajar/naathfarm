@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215g" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -640,9 +640,10 @@
 
         <div class="nf-preset-bar">
           <span class="nf-preset-lbl">Quick Presets</span>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('fast_gems')">Fast Gems</button>
+          <button type="button" class="nf-preset-btn nf-preset-kaitun" onclick="applyGsPreset('kaitun')">Kaitun (Lv 0 → Endgame)</button>
+          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('fast_gems')">Fast Gems (Raid Meta)</button>
           <button type="button" class="nf-preset-btn" onclick="applyGsPreset('fast_level')">Fast Level (Infinity)</button>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('trade_farmer')">Trade Farmer (Max Legend Gear)</button>
+          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('trade_farmer')">Trade Farmer (Max Legend)</button>
           <button type="button" class="nf-preset-btn" onclick="applyGsPreset('balanced')">Balanced Full Farm</button>
         </div>
 
@@ -1742,6 +1743,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215f"></script>
+  <script src="/static/app.js?v=20261215g"></script>
 </body>
 </html>

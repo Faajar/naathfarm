@@ -158,6 +158,15 @@ local RAMEN_RECIPES = {
     { id = "onigiri",   label = "Onigiri",              need = { nori = 1, plum = 1, rice = 2 } },
 }
 
+-- Verified active milestone codes with minimum Player Level requirements (total 1.4M Gems + 300K Ore + 3.5K Crest Tokens)
+local BUILTIN_CODES = {
+    { code = "50KCCU",  minLv = 30 },
+    { code = "100KCCU", minLv = 40 },
+    { code = "150KCCU", minLv = 50 },
+    { code = "200KCCU", minLv = 50 },
+    { code = "310KCCU", minLv = 55 },
+}
+
 -- ============================================================================
 -- FULL BINARY REPLICATOR DECODER (100% full PlayerData decode with 0x10 support)
 -- ============================================================================
@@ -421,7 +430,7 @@ end
 local joinedAt = os.clock()
 local lastBattleEventAt = 0
 local battleCount = 0
-local currentActivity = "Starting v2.6"
+local currentActivity = "Starting v2.7"
 local raidDiffCap = 3
 local raidFallbackUntil = 0
 local lastRaidDiffUsed = 1
@@ -887,22 +896,64 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2) Upgrade worn gear levels (respecting maxGearLevel, gearCap, gearUpgradeMinRarity & oreToKeep)
+    -- 2) Balanced Upgrade of worn gear (levels lowest worn pieces first for max Power/Ore!)
     local ore = tonumber(rawget(data, "ore")) or 0
     local oreKeep = tonumber(T.oreToKeep) or 10000
     local minUpR = getGearUpgradeMinR()
+    local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
     if F.autoUpgradeGear and ore > oreKeep then
-        local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
+        local upCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
-            if type(gv) == "table" and (tonumber(gv.l) or 0) < maxLv and gr >= minUpR and gr <= gearCap then
-                local ok, res = safeInvoke("Gear", "upgrade", gid)
-                if ok and type(res) == "table" and res.ok == true then
-                    logBot("Gear upgrade " .. gid .. " -> +" .. tostring(res.l or "?"))
-                    task.wait(0.3)
-                end
+            local gl = type(gv) == "table" and (tonumber(gv.l) or 0) or 999
+            if type(gv) == "table" and gl < maxLv and gr >= minUpR and gr <= gearCap then
+                table.insert(upCands, { id = gid, l = gl, r = gr })
+            end
+        end
+        table.sort(upCands, function(a, b)
+            if a.l ~= b.l then return a.l < b.l end
+            return a.r > b.r
+        end)
+        local upgraded = 0
+        for _, cand in ipairs(upCands) do
+            local ok, res = safeInvoke("Gear", "upgrade", cand.id)
+            if ok and type(res) == "table" and res.ok == true then
+                logBot("Gear upgrade " .. cand.id .. " -> +" .. tostring(res.l or (cand.l + 1)))
+                upgraded += 1
+                task.wait(0.25)
+                if upgraded >= 3 then break end
+            else
                 break
+            end
+        end
+    end
+
+    -- 2b) Auto Limit Break / Star-Up worn gear once max level is reached (prioritizes lowest stars + highest allowed rarity)
+    if F.autoLimitBreakGear ~= false and ore > oreKeep then
+        local maxStars = math.max(1, math.floor(tonumber(T.maxGearStars) or 5))
+        local lbCands = {}
+        for _, gid in ipairs(wornList) do
+            local gv = gearTbl[gid]
+            if type(gv) == "table" then
+                local gr = tonumber(gv.r) or 1
+                local gl = tonumber(gv.l) or 0
+                local gst = tonumber(gv.st or gv.stars or 0) or 0
+                if gr >= minUpR and gr <= gearCap and gl >= math.min(maxLv, 10) and gst < maxStars then
+                    table.insert(lbCands, { id = gid, st = gst, r = gr })
+                end
+            end
+        end
+        table.sort(lbCands, function(a, b)
+            if a.st ~= b.st then return a.st < b.st end
+            return a.r > b.r
+        end)
+        if #lbCands > 0 then
+            local cand = lbCands[1]
+            local ok, res = safeInvoke("Gear", "star", cand.id)
+            if ok and type(res) == "table" and res.ok == true then
+                logBot("Gear Limit Break " .. cand.id .. " -> " .. tostring(res.st or res.stars or (cand.st + 1)) .. "*")
+                task.wait(0.3)
             end
         end
     end
@@ -1089,6 +1140,72 @@ local function doPets(data)
             if ok and type(res) == "table" and res.ok == true then
                 logBot("Sold " .. #sellIds .. " pets (<=" .. tostring(O.sellPetsUpTo or "Common") .. ")")
             end
+        end
+    end
+end
+
+local codeState = {}
+local lastCodeCheckLv = -1
+
+local function getPlayerLevel(data)
+    return math.floor(tonumber((data and rawget(data, "level")) or (lp and lp:GetAttribute("Level")) or 1) or 1)
+end
+
+local function doAutoRedeemCodes(data)
+    if not data then return end
+    local curLv = getPlayerLevel(data)
+    if curLv == lastCodeCheckLv then return end
+    lastCodeCheckLv = curLv
+
+    local alreadyMap = {}
+    local redeemedTbl = rawget(data, "codes")
+    if type(redeemedTbl) == "table" then
+        for k, v in pairs(redeemedTbl) do
+            if type(k) == "string" and v then alreadyMap[k:upper()] = true end
+            if type(v) == "string" then alreadyMap[v:upper()] = true end
+        end
+    end
+
+    local list = {}
+    local seen = {}
+    if F.autoRedeemBuiltinCodes ~= false then
+        for _, entry in ipairs(BUILTIN_CODES) do
+            local c = entry.code:upper()
+            if not seen[c] then
+                seen[c] = true
+                table.insert(list, { code = c, minLv = entry.minLv or 0 })
+            end
+        end
+    end
+    local rawCodes = tostring(O.redeemCodes or "")
+    for token in string.gmatch(rawCodes, "[^,%s]+") do
+        local cPart, lvPart = string.match(token, "^([^:]+):?(%d*)$")
+        if cPart and #cPart > 0 then
+            local c = cPart:upper()
+            if not seen[c] then
+                seen[c] = true
+                table.insert(list, { code = c, minLv = tonumber(lvPart) or 0 })
+            end
+        end
+    end
+
+    for _, entry in ipairs(list) do
+        local c = entry.code
+        if not alreadyMap[c] and codeState[c] ~= "done" and curLv >= entry.minLv then
+            local ok, res = safeInvoke("Code", c)
+            local msg = (type(res) == "table" and res.msg) and tostring(res.msg) or serializeShort(res)
+            local lowMsg = msg:lower()
+            if ok and type(res) == "table" and res.ok == true then
+                codeState[c] = "done"
+                logBot("Code(" .. c .. ") REDEEMED at Lv." .. curLv .. "!")
+            elseif lowMsg:find("already") or lowMsg:find("expired") or lowMsg:find("invalid") or lowMsg:find("used") then
+                codeState[c] = "done"
+            elseif lowMsg:find("level") or lowMsg:find("lv") then
+                codeState[c] = "wait_lv"
+            else
+                codeState[c] = "retry"
+            end
+            task.wait(0.4)
         end
     end
 end
@@ -1404,19 +1521,20 @@ end
 -- ============================================================================
 -- STARTUP HANDSHAKE & SERVER SETTINGS SYNC
 -- ============================================================================
-report("Booting APL v2.6...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
+report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
 
 local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
+local isKaitun = primaryMode:find("Kaitun") ~= nil
 local isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
-logBot("v2.6 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | gems=" .. tostring(data and rawget(data, "gems")))
+logBot("v2.7 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | lv=" .. tostring(getPlayerLevel(data)) .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
 -- Push built-in server flags immediately
 if F.auto2xSpeed then safeFire("Setting", "speed", 2) end
 if F.keepAutoUltsOn then safeFire("Setting", "auto", true) end
-if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode then
+if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode and not isKaitun then
     safeFire("Setting", "storyAuto", true)
 elseif primaryMode == "Raid Focus" or isInfMode then
     safeFire("Setting", "storyAuto", false)
@@ -1424,10 +1542,10 @@ end
 safeFire("Setting", "raidAuto", (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false)
 if F.autoBossRush and not isInfMode then safeFire("Setting", "opt", "rushAuto", true) end
 
--- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems if waveResetAt == 0)
+-- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems / Kaitun if waveResetAt == 0)
 local waveResetVal = math.max(0, math.floor(tonumber(T.waveResetAt) or 0))
-if waveResetVal == 0 and (primaryMode == "Fast Level (Infinity)" or primaryMode == "Fast Gems") then
-    local bw = data and tonumber(rawget(data, "bestWave")) or 0
+if waveResetVal == 0 and (primaryMode == "Fast Level (Infinity)" or primaryMode == "Fast Gems" or isKaitun) then
+    local bw = data and tonumber(rawget(data, "best")) or 0
     if bw >= 50 then
         waveResetVal = math.clamp(math.floor(bw * 0.65), 40, 100)
     else
@@ -1453,16 +1571,9 @@ task.spawn(function()
     end
 end)
 
-if data then syncBestTeam(data) end
-
--- Redeem Promo Codes once on startup
-local rawCodes = tostring(O.redeemCodes or "")
-if #rawCodes > 0 then
-    for code in string.gmatch(rawCodes, "[^,%s]+") do
-        local _, res = safeInvoke("Code", code)
-        logBot("Code(" .. code .. ") -> " .. serializeShort(res))
-        task.wait(0.5)
-    end
+if data then
+    syncBestTeam(data)
+    doAutoRedeemCodes(data)
 end
 
 -- ============================================================================
@@ -1504,7 +1615,8 @@ while true do
             local targetPwr = tonumber(T.summonUntilPower) or 0
             local budget = tonumber(T.summonBudget) or 0
             local curPwr = getCurrentPower(data)
-            local pullSize = (O.summonSize == "x50") and 50 or 10
+            -- In Kaitun mode, automatically use x50 pulls when gems >= 5000 for 5x faster team building!
+            local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
             local minCost = (pullSize == 50) and 5000 or 1000
             local banner = tostring(O.summonBanner or "standard")
             if gems - keep >= minCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
@@ -1524,9 +1636,10 @@ while true do
             end
         end
 
-        -- 2) CLAIMS, DAILY & GUILD (every 60s)
+        -- 2) CLAIMS, CODES, DAILY & GUILD (every 60s)
         if now - lastClaimAt >= 60 then
             lastClaimAt = now
+            doAutoRedeemCodes(data)
             doClaimsAndDaily(data)
             if F.autoOpenWbBags ~= false and (tonumber(rawget(data, "wbBags")) or 0) > 0 then
                 safeInvoke("WorldBoss", "openbag")
@@ -1549,13 +1662,71 @@ while true do
 
         -- 4) MODE-AWARE BATTLE SCHEDULER (only starts when idle >= 15s so active fights never interrupt!)
         local idleFor = now - lastBattleEventAt
-        local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems") and 12 or 20
+        local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 12 or 20
         local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - lastBattleStartAt >= minGap)
 
         if canStart then
             local started = false
 
-            if primaryMode == "Raid Focus" then
+            if isKaitun then
+                -- ================================================================
+                -- KAITUN 4-PHASE FULL PROGRESSION (Lv 0 -> Lv 55 Codes -> Raid Meta)
+                -- ================================================================
+                local kLv = getPlayerLevel(data)
+                local kPwr = getCurrentPower(data)
+                local kNorm = getHighestCleared(rawget(data, "story"))
+                local kHard = getHighestCleared(rawget(data, "storyHard"))
+                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+
+                if kLv < 30 and kNorm < 65 and storyFailCount < 2 then
+                    -- PHASE 1: Early Story Push (Normal 1-1..7-5) -> gear drops + first-clear Gems + unlock features
+                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started and tryStartStory(data) then
+                        started = true
+                        currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. ")"
+                    else
+                        storyFailCount += 1
+                    end
+                elseif kLv < 55 then
+                    -- PHASE 2: Fast Level Sprint in Infinity -> Lv 30/40/50/55 unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
+                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started then
+                        safeFire("Setting", "storyAuto", false)
+                        if w ~= lastObservedWave then
+                            lastObservedWave = w
+                            lastWaveAdvanceAt = now
+                        elseif F.autoWaveStallReset ~= false and w > 10 and (now - lastWaveAdvanceAt) >= 90 then
+                            local snap = math.max(20, w - 5)
+                            safeFire("Setting", "opt", "waveReset", snap)
+                            logBot("Kaitun P2 stall at W" .. w .. " -> reset cap W" .. snap)
+                            lastWaveAdvanceAt = now
+                        end
+                        currentActivity = "Kaitun P2 · Leveling Lv." .. kLv .. "/55 (W" .. w .. ")"
+                    end
+                elseif kHard < 65 and kPwr >= 60000 and storyFailCount < 2 then
+                    -- PHASE 3: Post-Code Story Push (Normal/Hard) + WB + Boss Rush + Arena
+                    if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started and tryStartBossRush(data) then started = true end
+                    if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
+                    if not started and tryStartStory(data) then
+                        started = true
+                        currentActivity = "Kaitun P3 · Story Push (Lv." .. kLv .. ")"
+                    else
+                        storyFailCount += 1
+                    end
+                else
+                    -- PHASE 4: Endgame Fast Gems Farmer (World Boss -> Raid Nightmare -> Boss Rush -> Guild Boss -> Arena -> Infinity)
+                    if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
+                    if not started and tryStartBossRush(data) then started = true end
+                    if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
+                    if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
+                    if not started then
+                        currentActivity = "Kaitun P4 · Endgame Raid/Gems (W" .. w .. ")"
+                    end
+                end
+
+            elseif primaryMode == "Raid Focus" then
                 -- Continuous Raid priority (selected bosses + difficulty + party mode)
                 if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then
                     started = true; lastSideAt = now
