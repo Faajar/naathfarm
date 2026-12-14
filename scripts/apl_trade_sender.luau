@@ -218,7 +218,7 @@ if (FILTERS.secret_units or FILTERS.mythic_units) and type(directData.owned) == 
         if want and not teamSet[tostring(hid)] then
             local qty = type(val) == "number" and math.floor(val) or 1
             if qty >= 1 then
-                table.insert(offers, { kind = "single", key = "char:" .. tostring(hid), cat = "units" })
+                table.insert(offers, { kind = "char", key = tostring(hid), cat = "units" })
             end
         end
     end
@@ -233,7 +233,7 @@ if (wantSecretGear or wantMythicGear) and type(directData.gear) == "table" then
             local r = tonumber(gv.r) or 1
             local want = (wantSecretGear and r >= 6) or (wantMythicGear and r == 5)
             if want then
-                table.insert(offers, { kind = "single", key = tostring(gid), cat = "gear" })
+                table.insert(offers, { kind = "gear", key = tostring(gid), cat = "gear" })
             end
         end
     end
@@ -246,7 +246,7 @@ if (FILTERS.legendary_pets or FILTERS.shiny_pets) and type(directData.petBag) ==
             local r = PET_RARITY_NUM[tostring(pv.k)] or 1
             local isShiny = (tonumber(pv.sh) or 0) > 0
             if (FILTERS.legendary_pets and r >= 4) or (FILTERS.shiny_pets and isShiny) then
-                table.insert(offers, { kind = "single", key = "pet:" .. tostring(pid), cat = "pets" })
+                table.insert(offers, { kind = "pet", key = tostring(pid), cat = "pets" })
             end
         end
     end
@@ -312,24 +312,32 @@ end
 
 -- Add items to trade window (cap 24 items per trade for safety)
 local addedTotal = 0
+local rejectMsgs = {}
 for _, item in ipairs(offers) do
     if addedTotal >= 24 then break end
     local ok, res
     if item.kind == "egg" then
         ok, res = safeInvoke("Trade", "add", "egg", item.key, item.qty)
     else
-        ok, res = safeInvoke("Trade", "add", item.key)
+        ok, res = safeInvoke("Trade", "add", item.kind, item.key)
     end
     if ok and (type(res) ~= "table" or res.ok ~= false) then
         addedTotal += (item.kind == "egg" and item.qty or 1)
         counts[item.cat] = (counts[item.cat] or 0) + (item.kind == "egg" and item.qty or 1)
+    else
+        local reason = (type(res) == "table" and res.msg) and tostring(res.msg) or tostring(res)
+        if #rejectMsgs < 3 then
+            table.insert(rejectMsgs, item.key .. "=" .. reason)
+        end
+        logEv("Server rejected " .. tostring(item.key) .. ": " .. reason)
     end
     task.wait(0.25)
 end
 
 if addedTotal == 0 then
     safeInvoke("Trade", "cancel")
-    finishTrade(true, 0, "No tradeable items accepted by server")
+    local detail = #rejectMsgs > 0 and (" (" .. table.concat(rejectMsgs, "; ") .. ")") or ""
+    finishTrade(true, 0, "No tradeable items accepted" .. detail)
     return
 end
 
