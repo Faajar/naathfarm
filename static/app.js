@@ -34,7 +34,7 @@ const VIEW_BREADCRUMBS = {
   scripts: ["Automation", "Scripts"],
   profiles: ["Automation", "Launch Profiles"],
   "admin-games": ["Owner", "Game Catalog"],
-  "admin-users": ["Owner", "Users & Keys"],
+  "admin-users": ["Owner", "Users & Quotas"],
 };
 
 function switchMainView(viewName) {
@@ -378,11 +378,7 @@ async function fetchAdminUsersAndKeys() {
 }
 
 function handleSidebarPrimaryCta() {
-  if (!isOwner && currentUser && (Number(currentUser.max_tabs || 0) <= 0 || currentUser.is_expired)) {
-    openOwnerAuthModal();
-  } else {
-    switchMainView("overview");
-  }
+  switchMainView("overview");
 }
 
 function renderOwnerUi() {
@@ -408,7 +404,7 @@ function renderOwnerUi() {
 
   const ctaLabel = document.getElementById("sbPrimaryCtaLabel");
   if (ctaLabel) {
-    ctaLabel.textContent = !isOwner && (Number(currentUser?.max_tabs || 0) <= 0 || currentUser?.is_expired) ? "Redeem License Key" : "Manage Fleet";
+    ctaLabel.textContent = "Manage Fleet";
   }
 
   if (!isOwner && (document.getElementById("view-admin-games")?.classList.contains("active") || document.getElementById("view-admin-users")?.classList.contains("active"))) {
