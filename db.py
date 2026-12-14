@@ -71,6 +71,7 @@ DEFAULT_GAME_SETTINGS = {
         "autoAwaken": True,
         "autoCrest": True,
         "autoSalvage": True,
+        "smartSalvageLegend": True,
         "autoPets": True,
         "autoHatchEggs": False,
         "autoFusePets": True,

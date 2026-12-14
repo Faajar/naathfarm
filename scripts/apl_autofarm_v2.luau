@@ -1019,20 +1019,42 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 4) Bulk Salvage low-rarity unequipped gear
+    -- 4) Bulk Salvage low-rarity unequipped gear (auto-escalates to <=Legendary once team is full Legendary+ maxed OR bag >= 85/100!)
     if F.autoSalvage then
         local maxRarName = tostring(O.salvageUpTo or "Epic")
         local maxRar = GEAR_RAR_NUM[maxRarName] or 3
+        local totalBag = countTable(gearTbl)
+        if F.smartSalvageLegend ~= false and maxRar < 4 then
+            local team = getTeamArray(data)
+            local teamSlotsNeeded = math.max(4, #team * 4)
+            local wornLegMaxed = 0
+            for _, hid in ipairs(team) do
+                local slots = equipTbl[hid]
+                if type(slots) == "table" then
+                    for _, gid in pairs(slots) do
+                        local gv = gearTbl[gid]
+                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 and (tonumber(gv.l) or 0) >= math.min(maxLv, 5) then
+                            wornLegMaxed += 1
+                        end
+                    end
+                end
+            end
+            if wornLegMaxed >= teamSlotsNeeded or totalBag >= 85 then
+                maxRar = 4
+                maxRarName = "Legendary (Smart)"
+            end
+        end
         local toSalvage = 0
         for gid, gv in pairs(gearTbl) do
             if type(gv) == "table" and not wornSet[gid] and not gv.lk then
                 if (tonumber(gv.r) or 1) <= maxRar then toSalvage += 1 end
             end
         end
-        if toSalvage >= 5 then
+        local minBatch = totalBag >= 85 and 1 or 5
+        if toSalvage >= minBatch then
             local ok, res = safeInvoke("Gear", "salvageall", maxRar)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Gear salvageall(<=" .. maxRarName .. ") -> " .. serializeShort(res))
+                logBot("Gear salvageall(<=" .. maxRarName .. ", bag=" .. totalBag .. ") -> " .. serializeShort(res))
             end
         end
     end
