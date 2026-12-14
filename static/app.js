@@ -1534,14 +1534,15 @@ function renderTrackStatsView() {
   const visibleAllItems = allItems.filter((x) => isTierVisible(x.rarity));
 
   setTxt("gwBadgeHeroes", visibleHeroes.length);
-  setTxt("gwBadgeBag", visibleGear.length + currencies.length);
+  setTxt("gwBadgeGear", visibleGear.length);
+  setTxt("gwBadgeBag", currencies.length);
   setTxt("gwBadgePets", visiblePets.length);
   setTxt("tsTabAccCount", accounts.length);
   setTxt("tsTabItemCount", visibleAllItems.length);
 
   renderGwTierBar();
 
-  const gwTitles = { heroes: "Heroes", bag: "Bag", pets: "Pets", progress: "Progress" };
+  const gwTitles = { heroes: "Heroes", gear: "Gear", bag: "Bag", pets: "Pets", progress: "Progress" };
   setTxt("gwTitlePill", gwTitles[gwTab] || "Heroes");
   const footerRight = document.getElementById("gwFooterRight");
   if (footerRight) footerRight.innerHTML = `${GEM_SVG} ${fmtCompact(ts.total_gems || 0)}`;
@@ -1550,9 +1551,9 @@ function renderTrackStatsView() {
   const gwBody = document.getElementById("gwBody");
   if (gwBody) {
     let nextGwHtml = "";
-    if (gwTab === "heroes" || gwTab === "pets") {
-      const rawPool = gwTab === "heroes" ? heroes : pets;
-      const tierPool = gwTab === "heroes" ? visibleHeroes : visiblePets;
+    if (gwTab === "heroes" || gwTab === "gear" || gwTab === "pets") {
+      const rawPool = gwTab === "heroes" ? heroes : gwTab === "gear" ? gear : pets;
+      const tierPool = gwTab === "heroes" ? visibleHeroes : gwTab === "gear" ? visibleGear : visiblePets;
       const hiddenCount = Math.max(0, rawPool.length - tierPool.length);
       const list = tierPool.filter(
         (x) => !gwQ || x.name.toLowerCase().includes(gwQ) || x.rarity.toLowerCase().includes(gwQ)
@@ -1596,6 +1597,7 @@ function renderTrackStatsView() {
         })
         .join("");
 
+      const emptySingular = gwTab === "heroes" ? "hero" : gwTab === "gear" ? "gear piece" : "pet";
       const inspHtml = gwSelectedItem
         ? `
           <div class="ws-gw-box">
@@ -1617,14 +1619,30 @@ function renderTrackStatsView() {
           </div>`
         : `
           <div class="ws-gw-box" style="text-align:center;padding:22px 16px;">
-            <div class="ws-gw-box-title">Select a ${gwTab === "heroes" ? "hero" : "pet"}</div>
+            <div class="ws-gw-box-title">Select a ${emptySingular}</div>
             <div class="ws-gw-box-sub" style="margin-bottom:0;">Click one to list accounts holding it</div>
           </div>`;
 
-      const rarDist = (ts.rarity_dist || []).filter((rd) => isTierVisible(rd.rarity));
+      // Compute rarity holder breakdown matching current tab (heroes / gear / pets)
+      const totalAccDenom = Math.max(1, accounts.length);
+      let rarDist;
+      if (gwTab === "heroes") {
+        rarDist = (ts.rarity_dist || []).filter((rd) => isTierVisible(rd.rarity));
+      } else {
+        const holderByRar = {};
+        for (const it of rawPool) {
+          if (!isTierVisible(it.rarity)) continue;
+          const set = (holderByRar[it.rarity] = holderByRar[it.rarity] || new Set());
+          for (const hid of it.holders || []) set.add(hid);
+        }
+        rarDist = ALL_TIERS.filter((r) => isTierVisible(r)).map((r) => {
+          const cnt = holderByRar[r] ? holderByRar[r].size : 0;
+          return { rarity: r, accounts: cnt, pct: Math.round((cnt / totalAccDenom) * 100) };
+        });
+      }
       const rarBarsHtml = `
         <div class="ws-gw-box">
-          <div class="ws-gw-box-title">Rarity</div>
+          <div class="ws-gw-box-title">${gwTab === "gear" ? "Gear Rarity" : gwTab === "pets" ? "Pet Rarity" : "Rarity"}</div>
           <div class="ws-gw-box-sub">Accounts holding each · click to filter</div>
           ${rarDist
             .map((rd) => {
@@ -1652,13 +1670,8 @@ function renderTrackStatsView() {
           <div class="ws-gw-side">${inspHtml}${rarBarsHtml}</div>
         </div>`;
     } else if (gwTab === "bag") {
-      const fGear = visibleGear.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
       const fCurr = currencies.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
-      const hiddenGear = Math.max(0, gear.length - visibleGear.length);
-      setTxt(
-        "gwFooterLeft",
-        `${fGear.length} gear · ${fCurr.length} resources${hiddenGear > 0 ? ` · ${hiddenGear} lower-tier hidden` : ""}`
-      );
+      setTxt("gwFooterLeft", `${fCurr.length} resources & currencies`);
 
       const currCards = fCurr
         .map(
@@ -1672,28 +1685,11 @@ function renderTrackStatsView() {
         )
         .join("");
 
-      const gearCards = fGear
-        .map((g) => {
-          const color = RARITY_COLOR[g.rarity] || "#facc15";
-          return `
-            <div class="ws-sprite-card card-${escHtml(g.rarity)}" onclick="selectGwItem('${escHtml(g.id)}'); filterAccountsBySelectedItem();">
-              <span class="ws-sprite-qty mono">×${fmtCompact(g.total)}</span>
-              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(g.name, "Gear", g.rarity)}</div>
-              <div class="ws-sprite-name" title="${escHtml(g.name)}">${escHtml(g.name)}</div>
-              <div class="ws-sprite-acc">${g.accounts} ${g.accounts === 1 ? "account" : "accounts"}</div>
-            </div>`;
-        })
-        .join("");
-
       nextGwHtml = `
         <div class="ws-gw-list-scroll">
           <div class="ws-rarity-group">
             <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Rare">Currencies &amp; Resources</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fCurr.length}</span></div>
             <div class="ws-sprite-grid">${currCards || `<div class="muted-xs">No resources yet.</div>`}</div>
-          </div>
-          <div class="ws-rarity-group">
-            <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Legendary">Gear</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fGear.length}</span></div>
-            <div class="ws-sprite-grid">${gearCards || `<div class="muted-xs">No gear matches the selected tiers.</div>`}</div>
           </div>
         </div>`;
     } else if (gwTab === "progress") {
@@ -1752,7 +1748,8 @@ function renderTrackStatsView() {
       if (tsHolderFilterIds && !tsHolderFilterIds.has(a.id)) return false;
       const ex = a.extra || {};
       if (tsRarityFilter) {
-        const hasR = (ex.heroes || []).some((h) => h.rarity === tsRarityFilter);
+        const pool = gwTab === "gear" ? ex.gear || [] : gwTab === "pets" ? ex.pets || [] : ex.heroes || [];
+        const hasR = pool.some((it) => it.rarity === tsRarityFilter);
         if (!hasR) return false;
       }
       if (q) {
@@ -2324,13 +2321,31 @@ function renderVault() {
         proxyHtml = `<span class="nf-proxy-badge direct">Smart Auto</span>`;
       }
 
-      const actTxt =
-        isOwner && a.ram_mb > 0
-          ? `${a.ram_mb.toFixed(1)} MB · ${fmtUptime(a.uptime_sec)}`
-          : a.uptime_sec > 0
-          ? `${a.activity || "Running"} · ${fmtUptime(a.uptime_sec)}`
-          : a.activity || "Idle";
       const isRun = a.status === "running" || a.status === "joining";
+      const ex = a.extra || {};
+      const liveAct =
+        a.activity && a.activity !== "-"
+          ? a.activity
+          : a.status === "running"
+          ? "Farming"
+          : a.status === "joining"
+          ? "Joining server…"
+          : a.status === "issue"
+          ? "Error"
+          : "Idle";
+      const progParts = [];
+      if (ex.story) progParts.push(`Story ${ex.story}`);
+      if (ex.best_wave || ex.wave) progParts.push(`Wave ${ex.best_wave || ex.wave}`);
+      if (ex.level) progParts.push(`Lv.${ex.level}`);
+      if (ex.gems) progParts.push(`${fmtCompact(ex.gems)} Gems`);
+      if (progParts.length === 0 && a.secondary_metric && a.secondary_metric !== "-") {
+        progParts.push(a.secondary_metric);
+      }
+      if (a.uptime_sec > 0) progParts.push(fmtUptime(a.uptime_sec));
+      if (isOwner && a.ram_mb > 0) progParts.push(`${a.ram_mb.toFixed(0)} MB`);
+      const progSub = progParts.join(" · ");
+      const dotCls =
+        a.status === "running" ? "live" : a.status === "joining" ? "joining" : a.status === "issue" ? "issue" : "";
 
       return `
     <tr>
@@ -2350,7 +2365,12 @@ function renderVault() {
       </td>
       <td>${proxyHtml}</td>
       <td><span class="status-badge ${escHtml(healthCls)}"${errTitle}>${escHtml(healthText)}</span></td>
-      <td class="mono muted-xs">${escHtml(actTxt)}</td>
+      <td>
+        <div class="nf-acc-prog-cell">
+          <div class="nf-acc-act-line"><span class="nf-acc-act-dot ${dotCls}"></span><span>${escHtml(liveAct)}</span></div>
+          ${progSub ? `<div class="nf-acc-prog-meta mono">${escHtml(progSub)}</div>` : ""}
+        </div>
+      </td>
       <td>
         <button class="btn-xs btn-ghost" onclick="toggleSpare(${a.id}, ${!a.is_spare})">
           ${a.is_spare ? "Spare" : "Active"}
@@ -3713,7 +3733,8 @@ async function clearAllProxies(poolType = "custom") {
 const TRADE_FILTER_DEFS = [
   { key: "secret_units", label: "Secret Units" },
   { key: "mythic_units", label: "Mythic Units" },
-  { key: "divine_mythic_gear", label: "Divine / Mythic Gear" },
+  { key: "secret_divine_gear", label: "Secret / Divine Gear" },
+  { key: "mythic_gear", label: "Mythic Gear" },
   { key: "legendary_pets", label: "Legendary+ Pets" },
   { key: "shiny_pets", label: "Shiny Pets" },
   { key: "pet_eggs", label: "Pet Eggs" },
@@ -3725,7 +3746,8 @@ const TRADE_FILTER_DEFS = [
 let tradeFiltersDraft = {
   secret_units: true,
   mythic_units: false,
-  divine_mythic_gear: true,
+  secret_divine_gear: true,
+  mythic_gear: false,
   legendary_pets: true,
   shiny_pets: true,
   pet_eggs: true,

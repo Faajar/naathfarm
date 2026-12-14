@@ -20,7 +20,8 @@ SENDER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_sender.luau"
 DEFAULT_TRADE_FILTERS: dict[str, bool] = {
     "secret_units": True,
     "mythic_units": False,
-    "divine_mythic_gear": True,
+    "secret_divine_gear": True,
+    "mythic_gear": False,
     "legendary_pets": True,
     "shiny_pets": True,
     "pet_eggs": True,

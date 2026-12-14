@@ -1225,6 +1225,7 @@ input:focus, select:focus, textarea:focus {
 }
 .ws-gw-tab:hover { opacity: 1; transform: translateY(-2px); }
 .ws-gw-tab.tab-heroes   { background: linear-gradient(180deg, #a855f7 0%, #6d28d9 100%); }
+.ws-gw-tab.tab-gear     { background: linear-gradient(180deg, #38bdf8 0%, #0369a1 100%); }
 .ws-gw-tab.tab-bag      { background: linear-gradient(180deg, #c7864d 0%, #854d1e 100%); }
 .ws-gw-tab.tab-pets     { background: linear-gradient(180deg, #d8a94a 0%, #92671b 100%); }
 .ws-gw-tab.tab-progress { background: linear-gradient(180deg, #d84b5a 0%, #8f1d2e 100%); }
@@ -2976,6 +2977,42 @@ input[type="password"]:focus {
   font-size: 11px;
   color: #64748b;
   flex-shrink: 0;
+}
+.nf-acc-prog-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+}
+.nf-acc-act-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.nf-acc-act-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #475569;
+  flex-shrink: 0;
+}
+.nf-acc-act-dot.live {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+}
+.nf-acc-act-dot.joining {
+  background: #38bdf8;
+}
+.nf-acc-act-dot.issue {
+  background: #f43f5e;
+}
+.nf-acc-prog-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 @media (max-width: 860px) {

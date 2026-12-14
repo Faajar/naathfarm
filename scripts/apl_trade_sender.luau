@@ -219,12 +219,15 @@ if (FILTERS.secret_units or FILTERS.mythic_units) and type(directData.owned) == 
     end
 end
 
--- 2. Divine / Mythic Gear
-if FILTERS.divine_mythic_gear and type(directData.gear) == "table" then
+-- 2. Secret / Divine Gear (r >= 6) & Mythic Gear (r == 5)
+local wantSecretGear = FILTERS.secret_divine_gear or FILTERS.divine_mythic_gear
+local wantMythicGear = FILTERS.mythic_gear or FILTERS.divine_mythic_gear
+if (wantSecretGear or wantMythicGear) and type(directData.gear) == "table" then
     for gid, gv in pairs(directData.gear) do
         if type(gv) == "table" and not wornGear[tostring(gid)] and not gv.lk then
             local r = tonumber(gv.r) or 1
-            if r >= 5 then
+            local want = (wantSecretGear and r >= 6) or (wantMythicGear and r == 5)
+            if want then
                 table.insert(offers, { kind = "single", key = tostring(gid), cat = "gear" })
             end
         end
