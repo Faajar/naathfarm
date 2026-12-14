@@ -884,6 +884,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
         "game_settings": db.get_game_settings(user_id=uid),
+        "game_settings_defaults": db.DEFAULT_GAME_SETTINGS,
         "trade": trade_hub.get_status(user["id"]) if user else None,
         "events": visible_events,
     }
@@ -1899,6 +1900,17 @@ async def update_game_settings_api(payload: dict[str, Any], request: Request):
     uid = user["id"] if user["id"] > 0 else None
     saved = db.save_game_settings(payload, user_id=uid)
     fleet.push_event("success", "Game Settings disimpan (otomatis masuk ke NAATH_SETTINGS saat Start/Restart).")
+    return saved
+
+
+@app.post("/api/game-settings/reset")
+async def reset_game_settings_api(request: Request):
+    import copy
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    defaults = copy.deepcopy(db.DEFAULT_GAME_SETTINGS)
+    saved = db.save_game_settings(defaults, user_id=uid)
+    fleet.push_event("info", "Game Settings di-reset ke default.")
     return saved
 
 

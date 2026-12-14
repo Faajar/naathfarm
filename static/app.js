@@ -3330,8 +3330,105 @@ const GS_SCHEMA = {
   ],
 };
 
+let gsChangedOnly = false;
+
+function getGsDefaults() {
+  return (state && state.game_settings_defaults) || { features: {}, options: {}, tuning: {} };
+}
+
+function normGsVal(item, v) {
+  if (item.type === "toggle") return Boolean(v);
+  if (item.type === "number") return Number(v ?? 0);
+  if (item.type === "multichip") {
+    return String(v ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .sort()
+      .join(",");
+  }
+  return String(v ?? "").trim();
+}
+
+function isGsItemChanged(item) {
+  if (!gsDraft || !item || item.kind === "header") return false;
+  const defs = getGsDefaults();
+  const curVal = (gsDraft[item.sec] || {})[item.key];
+  const defVal = (defs[item.sec] || {})[item.key];
+  if (curVal === undefined && defVal === undefined) return false;
+  return normGsVal(item, curVal) !== normGsVal(item, defVal);
+}
+
+function updateGsChangedIndicators() {
+  let totalChanged = 0;
+  const bySec = {};
+  for (const [secName, list] of Object.entries(GS_SCHEMA)) {
+    let cnt = 0;
+    for (const item of list) {
+      if (isGsItemChanged(item)) cnt++;
+    }
+    bySec[secName] = cnt;
+    totalChanged += cnt;
+  }
+
+  const badge = document.getElementById("gsChangedBadge");
+  if (badge) {
+    if (totalChanged > 0) {
+      badge.classList.remove("hidden");
+      badge.classList.toggle("active", gsChangedOnly);
+      badge.textContent = gsChangedOnly
+        ? `Showing ${totalChanged} changed ✕`
+        : `${totalChanged} changed from default`;
+    } else {
+      gsChangedOnly = false;
+      badge.classList.add("hidden");
+      badge.classList.remove("active");
+    }
+  }
+
+  const resetBtn = document.getElementById("btnGsReset");
+  if (resetBtn) {
+    resetBtn.disabled = totalChanged === 0;
+    resetBtn.style.opacity = totalChanged === 0 ? "0.45" : "1";
+  }
+
+  document.querySelectorAll("#gsNav .gs-nav-btn").forEach((btn) => {
+    const sec = btn.dataset.sec;
+    const cnt = bySec[sec] || 0;
+    let pill = btn.querySelector(".gs-nav-diff-pill");
+    if (cnt > 0) {
+      if (!pill) {
+        pill = document.createElement("span");
+        pill.className = "gs-nav-diff-pill";
+        btn.appendChild(pill);
+      }
+      pill.textContent = String(cnt);
+    } else if (pill) {
+      pill.remove();
+    }
+  });
+}
+
+function toggleGsChangedOnly() {
+  gsChangedOnly = !gsChangedOnly;
+  renderGameSettings();
+}
+
+function resetGsField(sec, key) {
+  if (!gsDraft) return;
+  const defs = getGsDefaults();
+  if (!gsDraft[sec]) gsDraft[sec] = {};
+  if (defs[sec] && defs[sec][key] !== undefined) {
+    gsDraft[sec][key] = defs[sec][key];
+  } else {
+    delete gsDraft[sec][key];
+  }
+  renderGameSettings();
+}
+
 function switchGsSection(sec) {
   gsSection = sec;
+  gsChangedOnly = false;
   document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.sec === sec);
   });
@@ -3358,16 +3455,22 @@ function renderGsItem(item) {
   }
   const bucket = (gsDraft && gsDraft[item.sec]) || {};
   const val = bucket[item.key];
+  const changed = isGsItemChanged(item);
+  const rowCls = changed ? "gs-row gs-row-changed" : "gs-row";
+  const rowAttr = `data-gs-sec="${escHtml(item.sec)}" data-gs-key="${escHtml(item.key)}"`;
+  const titleBadge = changed
+    ? `<span class="gs-changed-tag">changed</span><button type="button" class="gs-row-reset" onclick="resetGsField('${item.sec}','${item.key}')" title="Reset this setting to default">↺</button>`
+    : "";
 
   if (item.type === "toggle") {
     return `
-      <div class="gs-row">
+      <div class="${rowCls}" ${rowAttr}>
         <div>
-          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-title">${escHtml(item.title)}${titleBadge}</div>
           <div class="gs-row-desc">${escHtml(item.desc)}</div>
         </div>
         <label class="switch">
-          <input type="checkbox" ${val ? "checked" : ""} onchange="setGsField('${item.sec}','${item.key}',this.checked)" />
+          <input type="checkbox" ${val ? "checked" : ""} onchange="setGsField('${item.sec}','${item.key}',this.checked,true)" />
           <span class="slider"></span>
         </label>
       </div>`;
@@ -3387,9 +3490,9 @@ function renderGsItem(item) {
       })
       .join("");
     return `
-      <div class="gs-row gs-row-stack">
+      <div class="${rowCls} gs-row-stack" ${rowAttr}>
         <div>
-          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-title">${escHtml(item.title)}${titleBadge}</div>
           <div class="gs-row-desc">${escHtml(item.desc)}</div>
         </div>
         <div class="gs-chip-grid">${chipsHtml}</div>
@@ -3404,31 +3507,31 @@ function renderGsItem(item) {
       })
       .join("");
     return `
-      <div class="gs-row">
+      <div class="${rowCls}" ${rowAttr}>
         <div>
-          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-title">${escHtml(item.title)}${titleBadge}</div>
           <div class="gs-row-desc">${escHtml(item.desc)}</div>
         </div>
-        <select onchange="setGsField('${item.sec}','${item.key}',this.value)" style="min-width:210px;">${optsHtml}</select>
+        <select onchange="setGsField('${item.sec}','${item.key}',this.value,true)" style="min-width:210px;">${optsHtml}</select>
       </div>`;
   }
   if (item.type === "number") {
     return `
-      <div class="gs-row">
+      <div class="${rowCls}" ${rowAttr}>
         <div>
-          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-title">${escHtml(item.title)}${titleBadge}</div>
           <div class="gs-row-desc">${escHtml(item.desc)}</div>
         </div>
-        <input type="number" class="mono" min="${item.min ?? 0}" max="${item.max ?? 999999999}" step="${item.step ?? 1}" value="${val ?? 0}" oninput="setGsField('${item.sec}','${item.key}',Number(this.value))" style="width:155px;" />
+        <input type="number" class="mono" min="${item.min ?? 0}" max="${item.max ?? 999999999}" step="${item.step ?? 1}" value="${val ?? 0}" oninput="setGsField('${item.sec}','${item.key}',Number(this.value),false)" style="width:155px;" />
       </div>`;
   }
   return `
-    <div class="gs-row">
+    <div class="${rowCls}" ${rowAttr}>
       <div>
-        <div class="gs-row-title">${escHtml(item.title)}</div>
+        <div class="gs-row-title">${escHtml(item.title)}${titleBadge}</div>
         <div class="gs-row-desc">${escHtml(item.desc)}</div>
       </div>
-      <input type="text" value="${escHtml(val ?? "")}" oninput="setGsField('${item.sec}','${item.key}',this.value)" style="min-width:230px;" />
+      <input type="text" value="${escHtml(val ?? "")}" oninput="setGsField('${item.sec}','${item.key}',this.value,false)" style="min-width:230px;" />
     </div>`;
 }
 
@@ -3437,6 +3540,19 @@ function renderGameSettings() {
   const body = document.getElementById("gsBody");
   if (!body) return;
   const q = (document.getElementById("gsFilterInput")?.value || "").toLowerCase().trim();
+
+  updateGsChangedIndicators();
+
+  if (gsChangedOnly) {
+    const allItems = Object.values(GS_SCHEMA).flat().filter((it) => it.kind !== "header" && isGsItemChanged(it));
+    const hits = q
+      ? allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q))
+      : allItems;
+    body.innerHTML = hits.length
+      ? hits.map(renderGsItem).join("")
+      : `<div class="empty-state">All settings match default values.</div>`;
+    return;
+  }
 
   if (q) {
     // Search across ALL categories when filter text is entered
@@ -3450,10 +3566,34 @@ function renderGameSettings() {
   body.innerHTML = list.map(renderGsItem).join("");
 }
 
-function setGsField(section, key, value) {
+function setGsField(section, key, value, rerender = false) {
   if (!gsDraft) return;
   if (!gsDraft[section]) gsDraft[section] = {};
   gsDraft[section][key] = value;
+  if (rerender) {
+    renderGameSettings();
+  } else {
+    updateGsChangedIndicators();
+    const row = document.querySelector(`#gsBody .gs-row[data-gs-sec="${section}"][data-gs-key="${key}"]`);
+    if (row) {
+      const item = Object.values(GS_SCHEMA).flat().find((it) => it.sec === section && it.key === key);
+      if (item) row.classList.toggle("gs-row-changed", isGsItemChanged(item));
+    }
+  }
+}
+
+async function resetGameSettings() {
+  if (!confirm("Reset semua Game Settings ke pengaturan default?")) return;
+  try {
+    const saved = await api("/api/game-settings/reset", { method: "POST" });
+    gsDraft = JSON.parse(JSON.stringify(saved));
+    if (state) state.game_settings = saved;
+    gsChangedOnly = false;
+    renderGameSettings();
+    showToast("Game Settings di-reset ke default.");
+  } catch (err) {
+    showToast(err.message, true);
+  }
 }
 
 async function saveGameSettings() {
@@ -3463,6 +3603,8 @@ async function saveGameSettings() {
       body: JSON.stringify(gsDraft),
     });
     gsDraft = saved;
+    if (state) state.game_settings = saved;
+    renderGameSettings();
     showToast("Settings saved. Restart tabs to apply changes.");
   } catch (err) {
     showToast(err.message, true);

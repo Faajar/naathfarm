@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215g" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215k" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -627,11 +627,15 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Game Settings <span class="text-cyan">· Anime Pixel Legends</span></h2>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h2 class="card-title">Game Settings <span class="text-cyan">· Anime Pixel Legends</span></h2>
+              <button type="button" id="gsChangedBadge" class="gs-changed-badge hidden" onclick="toggleGsChangedOnly()" title="Click to filter modified settings only">0 changed</button>
+            </div>
             <p class="card-subtitle">Changes apply to your accounts on the next start or restart.</p>
           </div>
           <div class="btn-group">
             <input type="text" id="gsFilterInput" class="input-sm" placeholder="Filter settings..." oninput="renderGameSettings()" />
+            <button class="btn btn-danger-ghost btn-sm" id="btnGsReset" onclick="resetGameSettings()" title="Reset all settings back to default">Reset to Default</button>
             <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()">Export</button>
             <button class="btn btn-ghost btn-sm" onclick="importGameSettings()">Import</button>
             <button class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Save</button>
@@ -1743,6 +1747,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215j"></script>
+  <script src="/static/app.js?v=20261215k"></script>
 </body>
 </html>

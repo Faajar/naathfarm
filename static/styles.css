@@ -3137,6 +3137,89 @@ input[type="password"]:focus {
   color: #34d399;
 }
 
+.gs-changed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+.gs-changed-badge:hover {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(251, 191, 36, 0.7);
+}
+.gs-changed-badge.active {
+  background: #f59e0b;
+  color: #090d16;
+  border-color: #fbbf24;
+}
+.gs-changed-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.gs-row-changed {
+  border-left: 2px solid rgba(245, 158, 11, 0.75);
+  padding-left: 10px;
+  background: rgba(245, 158, 11, 0.035);
+  border-radius: 6px;
+}
+.gs-changed-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  vertical-align: middle;
+}
+.gs-row-reset {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.gs-row-reset:hover {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.1);
+}
+.gs-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gs-nav-diff-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+.gs-nav-btn.active .gs-nav-diff-pill {
+  background: rgba(0, 0, 0, 0.22);
+  color: #03111c;
+}
+
 @media (max-width: 860px) {
   .app-shell { flex-direction: column; }
   .ws-sidebar { width: 100%; height: auto; position: relative; }
