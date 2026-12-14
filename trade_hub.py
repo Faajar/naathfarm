@@ -36,7 +36,7 @@ _QUIET_SRV_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 
 
 def find_quiet_public_server(place_id: int) -> dict[str, Any] | None:
-    """Find the quietest open Roblox public server (1..maxPlayers-5) for a clean Trade Room."""
+    """Find a quiet, guaranteed-open Roblox public server (prefer 2..maxPlayers-6 players)."""
     pid = int(place_id)
     now = time.time()
     cached = _QUIET_SRV_CACHE.get(pid)
@@ -54,18 +54,24 @@ def find_quiet_public_server(place_id: int) -> dict[str, Any] | None:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         servers = data.get("data") or []
-        best = None
+        best_open = None   # playing >= 2 (avoids 1-player private/reserved/closing instances)
+        best_any = None
         for srv in servers:
             jid = str(srv.get("id") or "").strip()
             playing = int(srv.get("playing") or 0)
             max_p = int(srv.get("maxPlayers") or 12)
-            if not jid or playing >= max(2, max_p - 4):
+            if not jid or playing <= 0 or playing >= max(2, max_p - 5):
                 continue
-            if best is None or playing < best["playing"]:
-                best = {"job_id": jid, "playing": playing, "max_players": max_p}
-        if best:
-            _QUIET_SRV_CACHE[pid] = (now, best)
-        return best
+            cand = {"job_id": jid, "playing": playing, "max_players": max_p}
+            if playing >= 2:
+                if best_open is None or playing < best_open["playing"]:
+                    best_open = cand
+            if best_any is None or playing < best_any["playing"]:
+                best_any = cand
+        chosen = best_open or best_any
+        if chosen:
+            _QUIET_SRV_CACHE[pid] = (now, chosen)
+        return chosen
     except Exception:
         return dict(cached[1]) if cached else None
 
@@ -360,38 +366,87 @@ class TradeHubManager:
 
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
             rec_code = self._build_config_lua(rec_cfg) + "\n" + rec_tpl
-            job.push_log(f"Launching Receiver '{job.receiver_label}'…", "info")
-            await self._launch_trade_tab(
-                job.receiver_account_id,
-                job.place_id,
-                job.target_job_id,
-                rec_code,
-                "Trade Receiver",
-            )
 
-            # Wait up to 45s for Receiver to report JobId & UserId
-            t0 = time.time()
-            while job.status == "starting_receiver" and (time.time() - t0) < 45:
-                await asyncio.sleep(0.5)
+            # Attempt 1: chosen quiet/manual JobId; Attempt 2 (auto fallback): open Roblox matchmaking
+            max_attempts = 2 if job.target_job_id else 1
+            for rec_try in range(max_attempts):
+                if job.status != "starting_receiver":
+                    break
+                if rec_try == 0:
+                    job.push_log(f"Launching Receiver '{job.receiver_label}'…", "info")
+                else:
+                    job.target_job_id = ""
+                    job.push_log("Auto-switching Receiver to an open public server…", "warn")
+
+                await self._launch_trade_tab(
+                    job.receiver_account_id,
+                    job.place_id,
+                    job.target_job_id,
+                    rec_code,
+                    "Trade Receiver",
+                )
+
+                # Wait up to 45s for Receiver [TRADE_READY], checking early process exits immediately
+                t0 = time.time()
+                early_err = ""
+                while job.status == "starting_receiver" and (time.time() - t0) < 45:
+                    await asyncio.sleep(0.5)
+                    w = self.fleet.workers.get(job.receiver_account_id)
+                    if w is None or (w.task and w.task.done()):
+                        acc_now = db.get_account_with_secret(job.receiver_account_id)
+                        early_err = (acc_now or {}).get("last_error") or "Receiver exited before joining"
+                        break
+                    acc_now = db.get_account_with_secret(job.receiver_account_id)
+                    if acc_now and acc_now.get("status") == "issue":
+                        early_err = acc_now.get("last_error") or "Receiver join issue"
+                        break
+
+                if job.status == "running" and job.target_job_id and job.receiver_user_id > 0:
+                    break
+
+                if early_err:
+                    job.push_log(f"Receiver join rejected ({early_err[:120]})", "warn")
+                    try:
+                        await self.fleet.stop_single(job.receiver_account_id)
+                    except Exception:
+                        pass
+                    # If this was attempt 1 with a specific JobId, loop to attempt 2 (open server)
+                    if rec_try + 1 < max_attempts:
+                        _QUIET_SRV_CACHE.pop(int(job.place_id), None)
+                        await asyncio.sleep(1.0)
+                        continue
+                break
 
             if job.status != "running" or not job.target_job_id or job.receiver_user_id <= 0:
                 if job.status == "starting_receiver":
                     job.status = "error"
-                    job.push_log("Receiver failed to report JobId/UserId within 45s.", "error")
+                    job.push_log("Receiver failed to join & report JobId/UserId.", "error")
                     await self.fleet.stop_single(job.receiver_account_id)
                 return
 
             # Dispatch batched senders into Receiver's JobId
             while job.status == "running" and (job.queue or job.active_senders):
-                # Enforce 90s per-sender timeout so queue never stalls
+                # Enforce 90s per-sender timeout & detect early crash/exit immediately
                 now = time.time()
                 for sid, started_ts in list(job.active_senders.items()):
-                    if now - started_ts > 90:
+                    elapsed = now - started_ts
+                    w_s = self.fleet.workers.get(sid)
+                    acc_s = db.get_account_with_secret(sid)
+                    crashed = elapsed > 4.0 and (
+                        w_s is None
+                        or (w_s.task and w_s.task.done())
+                        or (acc_s and acc_s.get("status") == "issue")
+                    )
+                    if elapsed > 90 or crashed:
                         job.active_senders.pop(sid, None)
-                        acc = db.get_account_with_secret(sid)
-                        lbl = acc["label"] if acc else f"#{sid}"
-                        job.failed.append({"account_id": sid, "label": lbl, "reason": "Timed out (90s)"})
-                        job.push_log(f"✕ {lbl}: timed out after 90s", "warn")
+                        lbl = acc_s["label"] if acc_s else f"#{sid}"
+                        reason = (
+                            (acc_s.get("last_error") or "Sender exited early")
+                            if crashed
+                            else "Timed out (90s)"
+                        )
+                        job.failed.append({"account_id": sid, "label": lbl, "reason": reason[:120]})
+                        job.push_log(f"✕ {lbl}: {reason[:120]}", "warn")
                         asyncio.create_task(self._finish_sender(job, sid))
 
                 while len(job.active_senders) < job.batch_size and job.queue and job.status == "running":
