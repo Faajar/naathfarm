@@ -2992,7 +2992,7 @@ const GS_PRESETS = {
   kaitun: {
     label: "Kaitun (Lv 0 → Endgame)",
     features: {
-      autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true,
+      autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: true, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: false, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
@@ -3008,11 +3008,13 @@ const GS_PRESETS = {
       mode: "Kaitun (Lv 0 → Endgame)",
       storyDifficulty: "Auto Highest",
       storyTargetMode: "Push Next Stage",
+      raidBosses: "Siege Golem, Twin Devils, Skeleton Knight, Arsenal Horror",
       raidDifficulty: "Auto Highest",
       raidPartyMode: "Solo",
       arenaTarget: "Lowest Power",
       summonBanner: "standard",
-      summonSize: "x10",
+      summonSize: "x50",
+      targetMythicCombo: "brothers_nazarick",
       heroMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
       gearMaxEquipRarity: "Max Legendary (Keep Mythic+ Free)",
       gearUpgradeMinRarity: "Epic+",
@@ -3090,7 +3092,7 @@ const GS_PRESETS = {
   balanced: {
     label: "Balanced Full Farm",
     features: {
-      autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true,
+      autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoGear: true, autoUpgradeGear: true,
       autoUnequipAboveCap: true, autoAwaken: true, autoCrest: true, autoSalvage: true,
       autoPets: true, autoFusePets: true, autoSellCommonPets: true, keepShinyPets: true,
@@ -3228,7 +3230,19 @@ const GS_SCHEMA = {
         { value: "adolla", label: "Origin Flame" },
       ],
     },
-    { sec: "options", key: "summonSize", type: "select", title: "Pull Size", desc: "Number of pulls per summon.", choices: ["x10", "x50"] },
+    { sec: "options", key: "summonSize", type: "select", title: "Pull Size", desc: "Number of pulls per summon (Normal x50 = 5,000 Gems gives best Mythic rate per Gem).", choices: ["x50", "x10"] },
+    { sec: "features", key: "smartBannerSniper", type: "toggle", title: "Smart Banner Sniper (Wait for Target Mythics)", desc: "Hold Gems until the 20-min rotating Featured Mythic matches a missing target from your chosen 4-Mythic Combo, then burst Normal x50 until it drops." },
+    {
+      sec: "options", key: "targetMythicCombo", type: "select", title: "Target 4-Mythic Combo (Sniper)",
+      desc: "Which 4-Mythic Double Combo the Banner Sniper waits for before spending Gems.",
+      choices: [
+        { value: "brothers_nazarick", label: "Brothers + Nazarick (Fire + Light + 2 Dark) [Recommended]" },
+        { value: "mask_brothers", label: "Inherited Mask + Brothers (Water + 2 Fire + Light)" },
+        { value: "mask_nazarick", label: "Inherited Mask + Nazarick (Water + Fire + 2 Dark)" },
+        { value: "clover_brothers", label: "Clover Rivals + Brothers (Dark + Nature + Fire + Light)" },
+        { value: "any_missing", label: "Any 4 Missing Standard Mythics" },
+      ],
+    },
     { sec: "tuning", key: "gemsToKeep", type: "number", title: "Gems To Keep", desc: "Minimum gems reserve never spent on summoning.", min: 0, max: 1000000000, step: 500 },
     { sec: "tuning", key: "summonUntilPower", type: "number", title: "Summon Until Power", desc: "Stop summoning once Power reaches this target (0 = no cap).", min: 0, max: 1000000000, step: 5000 },
     { sec: "tuning", key: "summonBudget", type: "number", title: "Session Gem Budget", desc: "Max gems to spend per session (0 = unlimited).", min: 0, max: 1000000000, step: 1000 },
@@ -3237,7 +3251,7 @@ const GS_SCHEMA = {
     {
       sec: "options", key: "heroMaxEquipRarity", type: "select", title: "Max Equipped Hero Rarity",
       desc: "Cap hero rarity placed on active team so Secret units stay free for Auto-Trade.",
-      choices: ["Any (All Rarities)", "Max Mythic (Keep Secret Free)", "Max Legendary"],
+      choices: ["Any (All Rarities)", "Max Mythic (Keep Secret/Divine Free)", "Max Legendary"],
     },
     { sec: "features", key: "autoLevelTeam", type: "toggle", title: "Auto Level Team", desc: "Use dupes and XP scrolls to level active team heroes." },
     { sec: "features", key: "autoAwaken", type: "toggle", title: "Auto Awaken", desc: "Awaken team heroes when eligible." },

@@ -755,6 +755,51 @@ local function getTeamArray(data)
     return res
 end
 
+local SNIPER_TARGETS = {
+    brothers_nazarick = { "firefoot", "ashknight", "sorcerer", "overseer" },
+    mask_brothers     = { "tempest", "flamemask", "firefoot", "ashknight" },
+    mask_nazarick     = { "tempest", "flamemask", "sorcerer", "overseer" },
+    clover_brothers   = { "antimagic", "windspirit", "firefoot", "ashknight" },
+    any_missing       = { "firefoot", "ashknight", "sorcerer", "overseer", "tempest", "flamemask", "pride", "knight", "shadow", "herohunter", "elias" },
+}
+local lastSniperHoldSig = ""
+
+local function rollResultHasHero(res, targetId)
+    if type(res) ~= "table" or not targetId then return false end
+    local tgt = tostring(targetId):lower()
+    local function scan(t, depth)
+        if type(t) ~= "table" or depth > 3 then return false end
+        for k, v in pairs(t) do
+            if type(v) == "string" and v:lower() == tgt then return true end
+            if type(k) == "string" and k:lower() == tgt and v == true then return true end
+            if type(v) == "table" and scan(v, depth + 1) then return true end
+        end
+        return false
+    end
+    return scan(res, 0)
+end
+
+local function isHeroOwned(data, hid)
+    local owned = data and rawget(data, "owned")
+    if type(owned) ~= "table" then return false end
+    if owned[hid] ~= nil then return true end
+    local low = tostring(hid):lower()
+    for k in pairs(owned) do
+        if tostring(k):lower() == low then return true end
+    end
+    return false
+end
+
+local function countOwnedLegPlus(data)
+    local owned = data and rawget(data, "owned")
+    if type(owned) ~= "table" then return 0 end
+    local cnt = 0
+    for hid, entry in pairs(owned) do
+        local rnk = RARITY_RANK[getHeroRarity(hid, entry)] or 3
+        if rnk >= RARITY_RANK.Legendary and rnk <= RARITY_RANK.Mythic then cnt += 1 end
+    end
+    return cnt
+end
 local lastTeamSig = ""
 local function syncBestTeam(data)
     if not F.autoBestTeam or not data then return end
@@ -1786,23 +1831,121 @@ while true do
             local targetPwr = tonumber(T.summonUntilPower) or 0
             local budget = tonumber(T.summonBudget) or 0
             local curPwr = getCurrentPower(data)
-            -- In Kaitun mode, automatically use x50 pulls when gems >= 5000 for 5x faster team building!
-            local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
-            local minCost = (pullSize == 50) and 5000 or 1000
             local banner = tostring(O.summonBanner or "standard")
-            if gems - keep >= minCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
-                currentActivity = "Summon x" .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
-                local ok, res
-                if banner ~= "standard" and #banner > 0 then
-                    ok, res = safeInvoke("Roll", pullSize, banner)
-                else
-                    ok, res = safeInvoke("Roll", pullSize)
+            local sniperOn = (F.smartBannerSniper == true)
+
+            if sniperOn then
+                local comboKey = tostring(O.targetMythicCombo or "brothers_nazarick")
+                local targets = SNIPER_TARGETS[comboKey] or SNIPER_TARGETS.brothers_nazarick
+                local missing = {}
+                local missingSet = {}
+                local ownedTargetCount = 0
+                for _, hid in ipairs(targets) do
+                    if isHeroOwned(data, hid) then
+                        ownedTargetCount += 1
+                    else
+                        table.insert(missing, hid)
+                        missingSet[hid] = true
+                    end
                 end
-                logBot("Roll(" .. pullSize .. "," .. banner .. ") -> " .. serializeShort(res))
-                if ok and type(res) == "table" and res.ok ~= false then
-                    spentGems += minCost
-                    task.wait(1.2)
-                    syncBestTeam(data)
+                local needGoal = (comboKey == "any_missing") and 4 or #targets
+                local legPlusCount = countOwnedLegPlus(data)
+
+                if ownedTargetCount >= needGoal then
+                    -- All target combo Mythics already owned -> save 100% of Gems!
+                    local doneSig = "DONE:" .. comboKey
+                    if lastSniperHoldSig ~= doneSig then
+                        lastSniperHoldSig = doneSig
+                        logBot("Banner Sniper COMPLETE (" .. ownedTargetCount .. "/" .. needGoal .. " target Mythics owned) -> holding all Gems!")
+                    end
+                elseif curPwr < 20000 and legPlusCount < 4 then
+                    -- Stage A: Early Lv 0 bootstrap (don't stall waiting for banner before having a 4-hero starter team)
+                    local pullSize = (gems - keep >= 5000) and 50 or 10
+                    local minCost = (pullSize == 50) and 5000 or 1000
+                    if gems - keep >= minCost and (budget <= 0 or spentGems < budget) then
+                        currentActivity = "Early Summon x" .. pullSize
+                        local ok, res = safeInvoke("Roll", pullSize)
+                        logBot("Early Roll(" .. pullSize .. ", standard) -> " .. serializeShort(res))
+                        if ok and type(res) == "table" and res.ok ~= false then
+                            spentGems += minCost
+                            task.wait(1.15)
+                            syncBestTeam(data)
+                        end
+                    end
+                else
+                    -- Stage B: Smart Banner Sniper (Normal 100-Gem x50 = 5,000 Gems ONLY when FeaturedMythic is a missing target!)
+                    local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                    local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
+                    local useBanner = nil
+                    local activeTarget = nil
+                    if #feat > 0 and missingSet[feat] then
+                        useBanner = "standard"
+                        activeTarget = feat
+                    elseif comboKey == "clover_brothers" and (missingSet["antimagic"] or missingSet["windspirit"]) then
+                        useBanner = "cloverrivals"
+                        activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
+                    end
+
+                    if useBanner and gems - keep >= 5000 and (budget <= 0 or spentGems < budget) then
+                        -- Burst Normal x50 pulls (up to 12x per tick) so even full 500K pity finishes well inside the 20m window
+                        for burst = 1, 12 do
+                            local curGems = tonumber(rawget(data, "gems")) or gems
+                            if curGems - keep < 5000 then break end
+                            if budget > 0 and spentGems >= budget then break end
+                            if activeTarget and isHeroOwned(data, activeTarget) then break end
+                            if useBanner == "standard" then
+                                local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                                if liveFeat ~= feat then break end
+                            end
+                            currentActivity = "Sniper x50 (" .. prettyName(activeTarget or useBanner) .. ")"
+                            local ok, res
+                            if useBanner ~= "standard" then
+                                ok, res = safeInvoke("Roll", 50, useBanner)
+                            else
+                                ok, res = safeInvoke("Roll", 50)
+                            end
+                            if not (ok and type(res) == "table" and res.ok ~= false) then
+                                logBot("Sniper Roll(50," .. useBanner .. ") stopped -> " .. serializeShort(res))
+                                break
+                            end
+                            spentGems += 5000
+                            gems = curGems - 5000
+                            if burst == 1 or burst % 5 == 0 then
+                                logBot("Sniper Roll(50," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
+                            end
+                            task.wait(1.15)
+                            if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
+                                logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
+                                syncBestTeam(data)
+                                break
+                            end
+                        end
+                    elseif not useBanner then
+                        local holdSig = feat .. "|" .. featNext .. "|" .. table.concat(missing, ",")
+                        if lastSniperHoldSig ~= holdSig then
+                            lastSniperHoldSig = holdSig
+                            logBot("Banner Sniper: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ", Need=" .. table.concat(missing, ",") .. ")")
+                        end
+                    end
+                end
+            else
+                -- Standard non-sniper mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
+                local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
+                local minCost = (pullSize == 50) and 5000 or 1000
+                if gems - keep >= minCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
+                    currentActivity = "Summon x" .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
+                    local ok, res
+                    if banner ~= "standard" and #banner > 0 then
+                        ok, res = safeInvoke("Roll", pullSize, banner)
+                    else
+                        ok, res = safeInvoke("Roll", pullSize)
+                    end
+                    logBot("Roll(" .. pullSize .. "," .. banner .. ") -> " .. serializeShort(res))
+                    if ok and type(res) == "table" and res.ok ~= false then
+                        spentGems += minCost
+                        task.wait(1.2)
+                        syncBestTeam(data)
+                    end
                 end
             end
         end
