@@ -63,6 +63,28 @@ class ManagedWorker:
 _PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
 
 
+def classify_issue_reason(last_error: str, activity: str = "") -> tuple[str, str]:
+    """Classify a Roblox/Rove failure into a clear (code, label) indicator."""
+    raw = f"{last_error or ''} {activity or ''}".lower()
+    if any(k in raw for k in ("facelock", "face_lock", "persona", "biometric", "age_verification", "id_verification", "identity_verification", "security_lock", "account_locked", "account locked")):
+        return "facelock", "Facelock"
+    if any(k in raw for k in ("twostep", "two-step", "two_step", "2fa", "authenticator")):
+        return "2fa", "2FA Required"
+    if any(k in raw for k in ("account_challenge_required", "challenge", "captcha", "arkose", "funcaptcha", "verify your account")):
+        return "captcha", "Captcha"
+    if any(k in raw for k in ("moderated", "banned", "terminated", "account_deleted", "account deleted", "warned")):
+        return "banned", "Banned"
+    if any(k in raw for k in ("expired", "http 401", "401", "unauthorized", "could not verify the account session", "invalid cookie", "invalid_credentials", "authentication_failed", "cookie tidak valid")):
+        return "expired", "Cookie Expired"
+    if any(k in raw for k in ("https request failed", "proxy", "timed out", "timeout", "connection", "socket", "dns", "eof", "reset", "network")):
+        return "proxy", "Proxy Error"
+    if any(k in raw for k in ("private instance", "server is full", "restricted", "cannot join")):
+        return "server", "Server Closed"
+    if any(k in raw for k in ("kicked", "disconnect", "same account launched", "code 273", "code 267", "server closed")):
+        return "kicked", "Disconnected"
+    return "error", "Issue"
+
+
 def resolve_roblox_username_from_cookie(cookie: str, proxy_url: str | None = None) -> tuple[str | None, int | None]:
     """Resolve the real Roblox username & UserId from a .ROBLOSECURITY cookie."""
     import urllib.request
@@ -1173,9 +1195,10 @@ class FleetManager:
 
                 if is_fatal or worker.consecutive_failures >= 2:
                     err_msg = last_err_line or f"Exit code {exit_code}"
+                    _, iss_lbl = classify_issue_reason(err_msg)
                     db.set_account_status(aid, "issue", err_msg, worker.profile_id)
-                    db.update_telemetry(aid, activity="Issue", ram_mb=0.0, cpu_pct=0.0)
-                    self.push_event("error", f"{label} bermasalah: {err_msg}", aid)
+                    db.update_telemetry(aid, activity=iss_lbl, ram_mb=0.0, cpu_pct=0.0)
+                    self.push_event("error", f"{label} ({iss_lbl}): {err_msg}", aid)
                     if profile.get("auto_swap"):
                         await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                     break
@@ -1188,7 +1211,10 @@ class FleetManager:
                     db.update_telemetry(aid, activity=f"Reconnecting ({backoff:.0f}s)...", restarts=worker.restarts)
                     await asyncio.sleep(backoff)
                 else:
-                    db.set_account_status(aid, "issue", last_err_line or f"Exit {exit_code}", worker.profile_id)
+                    err_msg = last_err_line or f"Exit {exit_code}"
+                    _, iss_lbl = classify_issue_reason(err_msg)
+                    db.set_account_status(aid, "issue", err_msg, worker.profile_id)
+                    db.update_telemetry(aid, activity=iss_lbl, ram_mb=0.0, cpu_pct=0.0)
                     break
 
             except asyncio.CancelledError:
@@ -1408,12 +1434,18 @@ end
         ok = data.get("ok") if isinstance(data.get("ok"), bool) else None
         stage = str(data.get("stage") or "")
 
-        # Extract any real (non-null, non-empty) error message
+        # Extract any real (non-null, non-empty) error message (including challenge / allocation details)
         err_parts: list[str] = []
-        for key in ("error", "message", "disconnect_reason", "reason"):
+        for key in ("error", "message", "disconnect_reason", "reason", "last_allocation_message", "challenge_type", "challenge_kind"):
             val = data.get(key)
             if isinstance(val, str) and val.strip():
                 err_parts.append(val.strip())
+        ch_obj = data.get("challenge") or data.get("account_challenge")
+        if isinstance(ch_obj, dict):
+            for ck in ("type", "kind", "challenge_type", "reason", "message"):
+                cv = ch_obj.get(ck)
+                if isinstance(cv, str) and cv.strip():
+                    err_parts.append(cv.strip())
 
         for live_key in ("live", "live_session"):
             live = data.get(live_key)

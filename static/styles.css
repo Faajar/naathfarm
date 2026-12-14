@@ -3015,6 +3015,89 @@ input[type="password"]:focus {
   white-space: nowrap;
 }
 
+/* ==================== ISSUE REASON BADGES & BREAKDOWN ==================== */
+.status-badge.issue-captcha {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+.status-badge.issue-facelock {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fb7185;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+.status-badge.issue-2fa {
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+  border: 1px solid rgba(168, 85, 247, 0.38);
+}
+.status-badge.issue-banned {
+  background: rgba(220, 38, 38, 0.22);
+  color: #f87171;
+  border: 1px solid rgba(220, 38, 38, 0.48);
+}
+.status-badge.issue-expired {
+  background: rgba(236, 72, 153, 0.16);
+  color: #f472b6;
+  border: 1px solid rgba(236, 72, 153, 0.38);
+}
+.status-badge.issue-proxy {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+}
+.status-badge.issue-kicked,
+.status-badge.issue-server {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+.nf-issue-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  background: rgba(244, 63, 94, 0.05);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.nf-issue-bar-lbl {
+  color: var(--muted);
+  font-weight: 600;
+  margin-right: 4px;
+}
+.nf-issue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.nf-issue-chip:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+.nf-issue-chip.active {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+}
+.nf-acc-err-hint {
+  font-size: 11px;
+  color: #fca5a5;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 860px) {
   .app-shell { flex-direction: column; }
   .ws-sidebar { width: 100%; height: auto; position: relative; }

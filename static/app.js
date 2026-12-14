@@ -25,6 +25,57 @@ let adminKeys = [];
 let proxySubTab = "smart"; // "smart" | "custom"
 let vaultSelectedCountries = new Set();
 let accStatusFilter = "all"; // "all" | "running" | "valid" | "issue" | "spare"
+let accIssueCodeFilter = null; // null | "captcha" | "facelock" | "2fa" | "banned" | "expired" | "proxy" | "kicked" | "server" | "error"
+
+const ISSUE_HINT = {
+  captcha: "Needs manual Captcha verification",
+  facelock: "Account locked (Facelock / ID check)",
+  "2fa": "2FA / Two-Step Verification required",
+  banned: "Account moderated or banned",
+  expired: "Cookie expired or invalid — re-import",
+  proxy: "Proxy or network timeout — retry or check proxy",
+  kicked: "Disconnected / kicked from server",
+  server: "Target server full or private",
+  error: "Session error — open Log for details",
+};
+
+function getIssueMeta(a) {
+  if (!a || a.status !== "issue") return null;
+  const code = a.issue_code || "error";
+  const label = a.issue_label || "Issue";
+  const cls = code && code !== "error" ? `issue issue-${code}` : "issue";
+  const hint = ISSUE_HINT[code] || ISSUE_HINT.error;
+  return { code, label, cls, hint };
+}
+
+function renderAccStatusBadge(a, withDot = false) {
+  const errTitle = a.last_error ? ` title="${escHtml(a.last_error)}"` : "";
+  const im = getIssueMeta(a);
+  if (im) {
+    return `<span class="status-badge ${escHtml(im.cls)}"${errTitle}>${withDot ? '<i class="dot dot-issue"></i>' : ""}${escHtml(im.label)}</span>`;
+  }
+  if (a.activity === "Cookie Valid" && a.status === "idle") {
+    return `<span class="status-badge running"${errTitle}>${withDot ? '<i class="dot dot-running"></i>' : ""}Valid</span>`;
+  }
+  const dotCls =
+    a.status === "running"
+      ? "dot-running"
+      : ["waiting", "joining"].includes(a.status)
+      ? "dot-waiting"
+      : "dot-idle";
+  return `<span class="status-badge ${escHtml(a.status)}"${errTitle}>${withDot ? `<i class="dot ${dotCls}"></i>` : ""}${escHtml(a.status)}</span>`;
+}
+
+function setAccIssueFilter(code) {
+  accIssueCodeFilter = accIssueCodeFilter === code ? null : code;
+  if (accIssueCodeFilter) {
+    accStatusFilter = "issue";
+    document.querySelectorAll("#accStatusFilterPills .pill").forEach((b) => {
+      b.classList.toggle("active", b.dataset.accfilter === "issue");
+    });
+  }
+  renderVault();
+}
 
 const ALL_TIERS = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
 const DEFAULT_TIERS = ["Divine", "Secret", "Mythic", "Legendary"];
@@ -1474,7 +1525,7 @@ function renderTrackStatsView() {
           <div class="nf-folder-card" onclick="openInvModal(${a.id})">
             <div class="nf-vault-top">
               <strong class="mono">${escHtml(a.label)}</strong>
-              <span class="status-badge ${escHtml(a.status)}">${escHtml(a.status)}</span>
+              ${renderAccStatusBadge(a, false)}
             </div>
             <div class="mono text-cyan" style="font-size:13px;">${escHtml(a.primary_metric)}</div>
             <div class="muted-xs mono">${escHtml(a.secondary_metric)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</div>
@@ -1810,7 +1861,7 @@ function renderTrackStatsView() {
                 <div>
                   <button class="ws-acc-name-btn mono" onclick="openInvModal(${a.id})">${escHtml(a.label)}</button>
                   <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
-                    <span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span>
+                    ${renderAccStatusBadge(a, true)}
                     <span class="muted-xs">${escHtml(a.group_name)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</span>
                   </div>
                 </div>
@@ -2002,7 +2053,7 @@ function renderOverview() {
         <td>${escHtml(a.activity)}</td>
         <td class="mono nf-owner-only">${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</td>
         <td class="mono" style="color:var(--muted);">${fmtUptime(a.uptime_sec)}</td>
-        <td><span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span></td>
+        <td>${renderAccStatusBadge(a, true)}</td>
         <td class="text-right">
           <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
           <button class="btn-xs btn-ghost" onclick="restartAccount(${a.id})">Restart</button>
@@ -2170,6 +2221,7 @@ function selectVaultTab(vaultId) {
 
 function setAccFilter(f) {
   accStatusFilter = f;
+  if (f !== "issue") accIssueCodeFilter = null;
   document.querySelectorAll("#accStatusFilterPills .pill").forEach((b) => {
     b.classList.toggle("active", b.dataset.accfilter === f);
   });
@@ -2267,6 +2319,38 @@ function renderVault() {
       : "All Accounts";
   }
 
+  // Issue breakdown strip (shows Captcha / Facelock / Cookie Expired / Proxy counts at a glance)
+  const scopedAccounts = activeVault ? allAccounts.filter((a) => a.vault_id === activeVault.id) : allAccounts;
+  const issueBar = document.getElementById("accIssueSummaryBar");
+  if (issueBar) {
+    const issueCounts = {};
+    let totalIss = 0;
+    for (const a of scopedAccounts) {
+      const im = getIssueMeta(a);
+      if (!im) continue;
+      totalIss += 1;
+      if (!issueCounts[im.code]) issueCounts[im.code] = { code: im.code, label: im.label, count: 0 };
+      issueCounts[im.code].count += 1;
+    }
+    if (totalIss === 0) {
+      issueBar.classList.add("hidden");
+      accIssueCodeFilter = null;
+    } else {
+      issueBar.classList.remove("hidden");
+      const chipsHtml = Object.values(issueCounts)
+        .sort((x, y) => y.count - x.count)
+        .map(
+          (ic) =>
+            `<button type="button" class="nf-issue-chip ${accIssueCodeFilter === ic.code ? "active" : ""}" onclick="setAccIssueFilter('${escHtml(ic.code)}')"><span class="status-badge issue-${escHtml(ic.code)}" style="padding:1px 6px;font-size:10px;">${escHtml(ic.label)}</span><span class="mono">${ic.count}</span></button>`
+        )
+        .join("");
+      const clearBtn = accIssueCodeFilter
+        ? `<button type="button" class="btn-xs btn-ghost" onclick="setAccIssueFilter(null)">Clear</button>`
+        : "";
+      issueBar.innerHTML = `<span class="nf-issue-bar-lbl">Issues (${totalIss}):</span>${chipsHtml}${clearBtn}`;
+    }
+  }
+
   const q = (document.getElementById("accSearchInput")?.value || "").toLowerCase().trim();
   const filtered = allAccounts.filter((a) => {
     if (activeVault && a.vault_id !== activeVault.id) return false;
@@ -2274,8 +2358,12 @@ function renderVault() {
     if (accStatusFilter === "valid" && !(a.status === "running" || a.activity === "Cookie Valid")) return false;
     if (accStatusFilter === "issue" && a.status !== "issue") return false;
     if (accStatusFilter === "spare" && !a.is_spare) return false;
+    if (accIssueCodeFilter) {
+      const im = getIssueMeta(a);
+      if (!im || im.code !== accIssueCodeFilter) return false;
+    }
     if (q) {
-      const hay = `${a.label} ${a.group_name} ${a.activity || ""} ${a.proxy_country || ""}`.toLowerCase();
+      const hay = `${a.label} ${a.group_name} ${a.activity || ""} ${a.issue_label || ""} ${a.last_error || ""} ${a.proxy_country || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -2297,15 +2385,7 @@ function renderVault() {
 
   tbody.innerHTML = filtered
     .map((a) => {
-      let healthText = a.status;
-      let healthCls = a.status;
-      if (a.activity === "Cookie Valid" && a.status === "idle") {
-        healthText = "Valid";
-        healthCls = "running";
-      } else if (a.status === "issue") {
-        healthText = a.activity || "Issue";
-      }
-      const errTitle = a.last_error ? ` title="${escHtml(a.last_error)}"` : "";
+      const im = getIssueMeta(a);
       const moveOpts = vaults
         .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
         .join("");
@@ -2323,16 +2403,15 @@ function renderVault() {
 
       const isRun = a.status === "running" || a.status === "joining";
       const ex = a.extra || {};
-      const liveAct =
-        a.activity && a.activity !== "-"
-          ? a.activity
-          : a.status === "running"
-          ? "Farming"
-          : a.status === "joining"
-          ? "Joining server…"
-          : a.status === "issue"
-          ? "Error"
-          : "Idle";
+      const liveAct = im
+        ? im.hint
+        : a.activity && a.activity !== "-"
+        ? a.activity
+        : a.status === "running"
+        ? "Farming"
+        : a.status === "joining"
+        ? "Joining server…"
+        : "Idle";
       const progParts = [];
       if (ex.story) progParts.push(`Story ${ex.story}`);
       if (ex.best_wave || ex.wave) progParts.push(`Wave ${ex.best_wave || ex.wave}`);
@@ -2346,6 +2425,12 @@ function renderVault() {
       const progSub = progParts.join(" · ");
       const dotCls =
         a.status === "running" ? "live" : a.status === "joining" ? "joining" : a.status === "issue" ? "issue" : "";
+      const errSubHtml =
+        im && a.last_error
+          ? `<div class="nf-acc-err-hint mono" title="${escHtml(a.last_error)}">${escHtml(a.last_error)}</div>`
+          : progSub
+          ? `<div class="nf-acc-prog-meta mono">${escHtml(progSub)}</div>`
+          : "";
 
       return `
     <tr>
@@ -2364,11 +2449,11 @@ function renderVault() {
         </select>
       </td>
       <td>${proxyHtml}</td>
-      <td><span class="status-badge ${escHtml(healthCls)}"${errTitle}>${escHtml(healthText)}</span></td>
+      <td>${renderAccStatusBadge(a, false)}</td>
       <td>
         <div class="nf-acc-prog-cell">
           <div class="nf-acc-act-line"><span class="nf-acc-act-dot ${dotCls}"></span><span>${escHtml(liveAct)}</span></div>
-          ${progSub ? `<div class="nf-acc-prog-meta mono">${escHtml(progSub)}</div>` : ""}
+          ${errSubHtml}
         </div>
       </td>
       <td>

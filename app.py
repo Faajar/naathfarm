@@ -38,7 +38,7 @@ from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_prox
 import urnetwork
 from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server
 from vault import CookieVault
-from worker import FleetManager, resolve_roblox_username_from_cookie
+from worker import FleetManager, classify_issue_reason, resolve_roblox_username_from_cookie
 
 ensure_dirs()
 db.init_db()
@@ -810,14 +810,17 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         else [ev for ev in fleet.events if ev.get("account_id") in own_aids]
     )
 
-    visible_accounts = (
-        accounts
-        if is_owner
-        else [
-            {k: v for k, v in a.items() if k not in ("ram_mb", "cpu_pct")}
-            for a in accounts
-        ]
-    )
+    visible_accounts = []
+    for a in accounts:
+        row = dict(a) if is_owner else {k: v for k, v in a.items() if k not in ("ram_mb", "cpu_pct")}
+        if row.get("status") == "issue":
+            icode, ilbl = classify_issue_reason(row.get("last_error") or "", row.get("activity") or "")
+            row["issue_code"] = icode
+            row["issue_label"] = ilbl
+        else:
+            row["issue_code"] = ""
+            row["issue_label"] = ""
+        visible_accounts.append(row)
 
     summary_payload: dict[str, Any] = {
         "total": len(accounts),
