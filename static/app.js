@@ -162,6 +162,7 @@ const VIEW_BREADCRUMBS = {
   gamesettings: ["Settings", "Game Settings"],
   accounts: ["Workspace", "Accounts"],
   proxies: ["Network", "Proxies"],
+  trade: ["Automation", "Auto-Trade"],
   scripts: ["Owner", "Scripts"],
   profiles: ["Owner", "Profiles"],
   "admin-games": ["Owner", "Game Catalog"],
@@ -903,6 +904,7 @@ function handleSidebarJump(raw) {
   else if (q.includes("set")) switchMainView("gamesettings");
   else if (q.includes("acc") || q.includes("fold") || q.includes("cook")) switchMainView("accounts");
   else if (q.includes("prox")) switchMainView("proxies");
+  else if (q.includes("trad")) switchMainView("trade");
   else if (isOwner && q.includes("scr")) switchMainView("scripts");
   else if (isOwner && q.includes("prof")) switchMainView("profiles");
 }
@@ -1259,6 +1261,9 @@ function connectWS() {
         if (document.getElementById("view-proxies").classList.contains("active")) {
           renderProxies();
         }
+        if (document.getElementById("view-trade")?.classList.contains("active")) {
+          renderTradeView();
+        }
       }
     } catch (e) {
       console.error(e);
@@ -1288,6 +1293,7 @@ function renderAll() {
   renderGameSettings();
   renderVault();
   renderProxies();
+  renderTradeView();
   renderScriptsList();
   renderProfilesList();
   if (isOwner) renderAdminGames();
@@ -1322,6 +1328,16 @@ function renderTopBar() {
   setTxt("navAccCount", s.total);
   setTxt("navTrackPill", s.running);
   setTxt("navProxyCount", (state.proxies || []).filter((p) => p.enabled).length);
+  const trPill = document.getElementById("navTradePill");
+  if (trPill) {
+    const trActive = !!state?.trade?.active;
+    trPill.classList.toggle("hidden", !trActive);
+    if (trActive) {
+      const done = state.trade.completed_count || 0;
+      const tot = done + (state.trade.active_count || 0) + (state.trade.queued_count || 0);
+      trPill.textContent = tot > 0 ? `${done}/${tot}` : "LIVE";
+    }
+  }
 
   const sbIss = document.getElementById("sbIssuesBadge");
   if (sbIss) {
@@ -3686,6 +3702,249 @@ async function clearAllProxies(poolType = "custom") {
   try {
     const res = await api(`/api/proxies?pool_type=${encodeURIComponent(poolType)}`, { method: "DELETE" });
     showToast(`Menghapus ${res.removed} proxy.`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ---------- Auto-Trade Hub ----------
+
+const TRADE_FILTER_DEFS = [
+  { key: "secret_units", label: "Secret Units" },
+  { key: "mythic_units", label: "Mythic Units" },
+  { key: "divine_mythic_gear", label: "Divine / Mythic Gear" },
+  { key: "legendary_pets", label: "Legendary+ Pets" },
+  { key: "shiny_pets", label: "Shiny Pets" },
+  { key: "pet_eggs", label: "Pet Eggs" },
+  { key: "beast_eggs", label: "Beast Eggs" },
+  { key: "wb_bags", label: "WB Bags" },
+  { key: "mythic_tokens", label: "Mythic Tokens" },
+];
+
+let tradeFiltersDraft = {
+  secret_units: true,
+  mythic_units: false,
+  divine_mythic_gear: true,
+  legendary_pets: true,
+  shiny_pets: true,
+  pet_eggs: true,
+  beast_eggs: true,
+  wb_bags: true,
+  mythic_tokens: true,
+};
+let _tradeSelectSig = "";
+
+function toggleTradeFilter(key) {
+  tradeFiltersDraft[key] = !tradeFiltersDraft[key];
+  renderTradeFilterChips();
+}
+
+function renderTradeFilterChips() {
+  const box = document.getElementById("tradeFilterChips");
+  if (!box) return;
+  const html = TRADE_FILTER_DEFS.map((f) => {
+    const on = !!tradeFiltersDraft[f.key];
+    return `<button type="button" class="gs-chip ${on ? "active" : ""}" onclick="toggleTradeFilter('${f.key}')">${escHtml(f.label)}</button>`;
+  }).join("");
+  patchHtmlKeepScroll(box, html, "tradeFilterChips");
+}
+
+function updateTradeSenderHint() {
+  const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
+  const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
+  const accounts = state?.accounts || [];
+  const eligible = accounts.filter((a) => {
+    if (a.id === recId) return false;
+    if (folderVal && String(a.vault_id) !== folderVal) return false;
+    return true;
+  });
+  const el = document.getElementById("tradeSenderCountHint");
+  if (el) el.textContent = `${eligible.length} ${eligible.length === 1 ? "sender" : "senders"} ready`;
+}
+
+function renderTradeView() {
+  if (!state) return;
+  renderTradeFilterChips();
+
+  const accounts = state.accounts || [];
+  const vaults = state.vaults || [];
+  const sig = `${accounts.map((a) => `${a.id}:${a.label}:${a.vault_id}`).join(",")}|${vaults.map((v) => `${v.id}:${v.name}`).join(",")}`;
+
+  const recSel = document.getElementById("tradeReceiverSelect");
+  const fldSel = document.getElementById("tradeFolderSelect");
+  if (sig !== _tradeSelectSig && recSel && fldSel) {
+    _tradeSelectSig = sig;
+    const prevRec = recSel.value;
+    const prevFld = fldSel.value;
+    recSel.innerHTML =
+      accounts.length > 0
+        ? accounts
+            .map((a) => {
+              const vName = vaults.find((v) => v.id === a.vault_id)?.name || "Main";
+              return `<option value="${a.id}">${escHtml(a.label)} (${escHtml(vName)})</option>`;
+            })
+            .join("")
+        : `<option value="">No accounts added</option>`;
+    if (prevRec && accounts.some((a) => String(a.id) === prevRec)) recSel.value = prevRec;
+
+    fldSel.innerHTML =
+      `<option value="">All Folders (${accounts.length})</option>` +
+      vaults
+        .map((v) => `<option value="${v.id}">${escHtml(v.name)} (${v.total_accounts || 0})</option>`)
+        .join("");
+    if (prevFld && vaults.some((v) => String(v.id) === prevFld)) fldSel.value = prevFld;
+  }
+  updateTradeSenderHint();
+
+  const tr = state.trade || { status: "idle", active: false, logs: [] };
+  const isActive = !!tr.active;
+
+  // Toggle Start / Stop buttons
+  document.getElementById("btnStartTrade")?.classList.toggle("hidden", isActive);
+  document.getElementById("btnStartTradeTop")?.classList.toggle("hidden", isActive);
+  document.getElementById("btnStopTrade")?.classList.toggle("hidden", !isActive);
+  document.getElementById("btnStopTradeTop")?.classList.toggle("hidden", !isActive);
+
+  // Status badge
+  const badge = document.getElementById("tradeStatusBadge");
+  if (badge) {
+    const map = {
+      idle: ["Idle", "idle"],
+      starting_receiver: ["Starting Receiver", "joining"],
+      running: ["Sweeping", "running"],
+      completed: ["Completed", "running"],
+      stopped: ["Stopped", "idle"],
+      error: ["Error", "issue"],
+    };
+    const [txt, cls] = map[tr.status] || ["Idle", "idle"];
+    badge.textContent = txt;
+    badge.className = `status-badge ${cls}`;
+  }
+
+  // Session meta
+  const metaEl = document.getElementById("tradeSessionMeta");
+  if (metaEl) {
+    if (tr.receiver_label) {
+      const rName = tr.receiver_username ? `@${tr.receiver_username}` : tr.receiver_label;
+      const jShort = tr.job_id ? ` · Job ${tr.job_id.slice(0, 10)}…` : "";
+      metaEl.textContent = `Receiver: ${rName}${jShort}`;
+    } else {
+      metaEl.textContent = "No active trade session";
+    }
+  }
+
+  const queued = Number(tr.queued_count || 0);
+  const activeCnt = Number(tr.active_count || 0);
+  const doneCnt = Number(tr.completed_count || 0);
+  const failCnt = Number(tr.failed_count || 0);
+  const itemsCnt = Number(tr.total_items_sent || 0);
+
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setTxt("tradeKpiQueued", queued);
+  setTxt("tradeKpiActive", activeCnt);
+  setTxt("tradeKpiDone", doneCnt);
+  setTxt("tradeKpiItems", fmtNum(itemsCnt));
+
+  const totalSenders = queued + activeCnt + doneCnt + failCnt;
+  const processed = doneCnt + failCnt;
+  const pct = totalSenders > 0 ? Math.round((processed / totalSenders) * 100) : 0;
+  const fill = document.getElementById("tradeProgressFill");
+  if (fill) fill.style.width = `${pct}%`;
+  setTxt("tradeProgressPct", `${pct}%`);
+  setTxt(
+    "tradeProgressText",
+    totalSenders > 0
+      ? `${processed} of ${totalSenders} senders processed`
+      : isActive
+      ? "Booting Receiver tab…"
+      : "Ready to start"
+  );
+  setTxt("tradeFailedHint", failCnt > 0 ? `${failCnt} failed / timed out` : "");
+
+  // Live logs
+  const logBox = document.getElementById("tradeLogList");
+  if (logBox) {
+    const logs = tr.logs || [];
+    const html =
+      logs.length === 0
+        ? `<div class="muted-xs" style="padding:18px;text-align:center;">Start a sweep to watch live receiver handshakes and item transfers.</div>`
+        : logs
+            .map(
+              (l) => `
+          <div class="nf-trade-log-row ${escHtml(l.level || "info")}">
+            <span class="nf-trade-log-time mono">${escHtml(l.time || "")}</span>
+            <span>${escHtml(l.message || "")}</span>
+          </div>`
+            )
+            .join("");
+    patchHtmlKeepScroll(logBox, html, "tradeLogList");
+  }
+}
+
+async function findQuietTradeServer() {
+  const btn = document.getElementById("btnFindQuietSrv");
+  const hint = document.getElementById("tradeQuietHint");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Searching…";
+  }
+  try {
+    const srv = await api("/api/trade/quiet-server?place_id=127888232241302");
+    const inp = document.getElementById("tradeJobIdInput");
+    if (inp) inp.value = srv.job_id || "";
+    if (hint) {
+      hint.textContent = `Quiet server found: ${srv.playing}/${srv.max_players} players online (${(srv.job_id || "").slice(0, 12)}…).`;
+    }
+    showToast(`Found quiet server (${srv.playing}/${srv.max_players} players).`);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Find Quiet Server";
+    }
+  }
+}
+
+async function startTradeSweep() {
+  const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
+  if (!recId) return showToast("Select a Receiver account first.", true);
+  const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
+  const vault_id = folderVal ? Number(folderVal) : null;
+  const batch_size = Number(document.getElementById("tradeBatchSelect")?.value || 3);
+  const manual_job_id = (document.getElementById("tradeJobIdInput")?.value || "").trim();
+  const protect_team = !!document.getElementById("tradeProtectTeam")?.checked;
+  const resume_farming = !!document.getElementById("tradeResumeFarm")?.checked;
+
+  const filters = { ...tradeFiltersDraft, protect_team };
+  try {
+    await api("/api/trade/start", {
+      method: "POST",
+      body: JSON.stringify({
+        receiver_account_id: recId,
+        vault_id,
+        place_id: 127888232241302,
+        filters,
+        batch_size,
+        manual_job_id,
+        resume_farming,
+      }),
+    });
+    showToast("Auto-Trade sweep started! Booting Receiver…");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function stopTradeSweep() {
+  try {
+    await api("/api/trade/stop", { method: "POST" });
+    showToast("Auto-Trade sweep stopped.");
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);

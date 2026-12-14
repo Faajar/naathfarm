@@ -36,6 +36,7 @@ from config import (
 import db
 from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_proxy_url, test_proxy_health
 import urnetwork
+from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server
 from vault import CookieVault
 from worker import FleetManager
 
@@ -99,6 +100,8 @@ OWNER_SESSION_TOKEN = hmac.new(
 ).hexdigest()
 LOCAL_PORT = int(os.environ.get("ROVE_PANEL_PORT", "8080"))
 fleet = FleetManager(vault, ingest_token=INGEST_TOKEN, local_port=LOCAL_PORT)
+trade_hub = TradeHubManager(fleet)
+fleet.on_trade_line = trade_hub.handle_script_line
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 
@@ -240,6 +243,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await trade_hub.shutdown()
         await fleet.shutdown()
 
 
@@ -425,6 +429,18 @@ class FleetStartRequest(BaseModel):
     vault_id: int | None = None
     dry_run: bool = False
     target: str = Field(default="local")  # "local" | "remote" | "naath-engine" | "auto"
+
+
+class TradeSweepStartPayload(BaseModel):
+    receiver_account_id: int
+    vault_id: int | None = None
+    sender_account_ids: list[int] | None = None
+    place_id: int = Field(default=127888232241302, ge=1)
+    farm_profile_id: int | None = None
+    filters: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_TRADE_FILTERS))
+    batch_size: int = Field(default=3, ge=1, le=6)
+    manual_job_id: str = Field(default="", max_length=128)
+    resume_farming: bool = True
 
 
 class BenchNaathRequest(BaseModel):
@@ -865,6 +881,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
         "game_settings": db.get_game_settings(user_id=uid),
+        "trade": trade_hub.get_status(user["id"]) if user else None,
         "events": visible_events,
     }
 
@@ -2097,6 +2114,82 @@ def _apply_remote_tabs(payload: RemotePushPayload) -> list[int]:
             f"[{payload.node_name}] {payload.event_message[:200]}",
         )
     return updated_ids
+
+
+@app.get("/api/trade/status")
+async def get_trade_status(request: Request):
+    user = _require_user(request)
+    return trade_hub.get_status(user["id"])
+
+
+@app.get("/api/trade/quiet-server")
+async def get_trade_quiet_server(request: Request, place_id: int = 127888232241302):
+    _require_user(request)
+    srv = await asyncio.to_thread(find_quiet_public_server, int(place_id))
+    if not srv:
+        raise HTTPException(status_code=404, detail="No quiet public server found right now. Try again or paste a Job ID.")
+    return srv
+
+
+@app.post("/api/trade/start")
+async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
+    user = _require_user(request)
+    if user.get("is_expired") and not user.get("is_owner"):
+        raise HTTPException(status_code=403, detail="Subscription expired. Please renew to run Auto-Trade.")
+
+    rec = _check_account_access(user, db.get_account_with_secret(payload.receiver_account_id))
+    uid_scope = user["id"] if int(user.get("id") or 0) > 0 else None
+
+    sender_ids: list[int] = []
+    if payload.sender_account_ids:
+        for sid in payload.sender_account_ids:
+            acc = _check_account_access(user, db.get_account_with_secret(int(sid)))
+            if acc["id"] != rec["id"]:
+                sender_ids.append(acc["id"])
+    else:
+        if payload.vault_id is not None:
+            _check_vault_access(user, db.get_vault(payload.vault_id))
+        accs = db.list_accounts(user_id=uid_scope)
+        for a in accs:
+            if a["id"] == rec["id"]:
+                continue
+            if payload.vault_id is not None and a.get("vault_id") != payload.vault_id:
+                continue
+            sender_ids.append(a["id"])
+
+    if not sender_ids:
+        raise HTTPException(status_code=400, detail="Select at least 1 sender account (other than the Receiver).")
+
+    farm_prof_id = payload.farm_profile_id
+    if farm_prof_id is None and payload.resume_farming:
+        profs = db.list_profiles()
+        matched = next((p for p in profs if int(p.get("place_id") or 0) == int(payload.place_id)), None)
+        if matched:
+            farm_prof_id = matched["id"]
+        elif profs:
+            farm_prof_id = profs[0]["id"]
+
+    try:
+        res = await trade_hub.start_sweep(
+            user_id=user["id"],
+            receiver_account_id=rec["id"],
+            sender_account_ids=sender_ids,
+            place_id=payload.place_id,
+            farm_profile_id=farm_prof_id,
+            filters=payload.filters,
+            batch_size=payload.batch_size,
+            manual_job_id=payload.manual_job_id,
+            resume_farming=payload.resume_farming,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/trade/stop")
+async def stop_trade_sweep(request: Request):
+    user = _require_user(request)
+    return await trade_hub.stop_sweep(user["id"])
 
 
 @app.post("/api/remote/push")

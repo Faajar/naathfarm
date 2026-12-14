@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215b" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -118,6 +118,12 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>
           <span>Proxies</span>
           <span class="ws-sb-pill" id="navProxyCount">0</span>
+        </button>
+
+        <button class="nav-tab ws-sb-item" data-view="trade">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+          <span>Auto-Trade</span>
+          <span class="ws-sb-pill hidden" id="navTradePill" style="background:rgba(16,185,129,0.18);color:#34d399;border-color:rgba(16,185,129,0.35);">LIVE</span>
         </button>
 
         <button class="nav-tab ws-sb-item nf-owner-nav hidden" data-view="scripts">
@@ -1255,6 +1261,142 @@
       </div>
     </section>
 
+    <!-- ==================== VIEW: AUTO-TRADE HUB ==================== -->
+    <section id="view-trade" class="view">
+      <div class="ws-ts-header" style="margin-bottom:16px;">
+        <div>
+          <h1 class="ws-ts-title">Auto-Trade</h1>
+          <p class="ws-ts-sub">Consolidate units, gear, pets, and bags into one receiver on a quiet server.</p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-cyan btn-sm" id="btnStartTradeTop" onclick="startTradeSweep()">Start Trade Sweep</button>
+          <button class="btn btn-danger-ghost btn-sm hidden" id="btnStopTradeTop" onclick="stopTradeSweep()">Stop Sweep</button>
+        </div>
+      </div>
+
+      <div class="nf-trade-grid">
+        <!-- Left: Setup Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Sweep Setup</h2>
+              <p class="card-subtitle">Receiver boots first and shares its Job ID; senders join in batches.</p>
+            </div>
+            <span class="mono muted-xs" id="tradeSenderCountHint">0 senders</span>
+          </div>
+
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Receiver Account (Main / Bank)</label>
+                <select id="tradeReceiverSelect" onchange="updateTradeSenderHint()"></select>
+              </div>
+              <div class="field">
+                <label>Source Folder</label>
+                <select id="tradeFolderSelect" onchange="updateTradeSenderHint()"></select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Target Server (Job ID — optional)</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="text" id="tradeJobIdInput" class="mono" placeholder="Auto-select quiet public server" style="flex:1;" />
+                <button type="button" class="btn btn-ghost btn-sm" id="btnFindQuietSrv" onclick="findQuietTradeServer()">Find Quiet Server</button>
+              </div>
+              <div class="muted-xs" id="tradeQuietHint" style="margin-top:4px;">Leave blank to automatically pick a low-population public server (or paste a private/public Job ID).</div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label>Batch Size (Senders per Wave)</label>
+                <select id="tradeBatchSelect">
+                  <option value="1">1 sender at a time</option>
+                  <option value="2">2 senders per wave</option>
+                  <option value="3" selected>3 senders per wave (Recommended)</option>
+                  <option value="4">4 senders per wave</option>
+                  <option value="5">5 senders per wave</option>
+                  <option value="6">6 senders per wave</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Game</label>
+                <input type="text" value="Anime Pixel Legends" disabled style="opacity:0.8;" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Items to Transfer</label>
+              <div class="gs-chip-grid" id="tradeFilterChips"></div>
+            </div>
+
+            <div class="nf-trade-toggles">
+              <label class="checkbox-label">
+                <input type="checkbox" id="tradeProtectTeam" checked />
+                <span>Protect active team, equipped gear &amp; equipped pet</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="tradeResumeFarm" checked />
+                <span>Resume auto-farming automatically after trade completes</span>
+              </label>
+            </div>
+
+            <div class="form-actions" style="justify-content:flex-end;margin-top:4px;">
+              <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="btnStopTrade" onclick="stopTradeSweep()">Stop Sweep</button>
+              <button type="button" class="btn btn-cyan btn-sm" id="btnStartTrade" onclick="startTradeSweep()">Start Trade Sweep</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Live Session Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Live Session</h2>
+              <p class="card-subtitle mono" id="tradeSessionMeta">No active trade session</p>
+            </div>
+            <span class="status-badge idle" id="tradeStatusBadge">Idle</span>
+          </div>
+
+          <div class="nf-trade-kpis">
+            <div class="nf-trade-kpi">
+              <span class="nf-trade-kpi-lbl">Queued</span>
+              <strong class="mono" id="tradeKpiQueued">0</strong>
+            </div>
+            <div class="nf-trade-kpi">
+              <span class="nf-trade-kpi-lbl">In Server</span>
+              <strong class="mono" id="tradeKpiActive" style="color:var(--cyan);">0</strong>
+            </div>
+            <div class="nf-trade-kpi">
+              <span class="nf-trade-kpi-lbl">Completed</span>
+              <strong class="mono" id="tradeKpiDone" style="color:var(--emerald);">0</strong>
+            </div>
+            <div class="nf-trade-kpi">
+              <span class="nf-trade-kpi-lbl">Items Sent</span>
+              <strong class="mono" id="tradeKpiItems" style="color:#facc15;">0</strong>
+            </div>
+          </div>
+
+          <div class="nf-trade-progress-wrap">
+            <div class="nf-trade-progress-head">
+              <span class="muted-xs" id="tradeProgressText">Ready to start</span>
+              <span class="mono muted-xs" id="tradeProgressPct">0%</span>
+            </div>
+            <div class="nf-trade-progress-bar">
+              <div class="nf-trade-progress-fill" id="tradeProgressFill" style="width:0%;"></div>
+            </div>
+          </div>
+
+          <div class="nf-trade-log-head">
+            <span>Transfer Feed</span>
+            <span class="mono muted-xs" id="tradeFailedHint"></span>
+          </div>
+          <div class="nf-trade-log" id="tradeLogList">
+            <div class="muted-xs" style="padding:18px;text-align:center;">Start a sweep to watch live receiver handshakes and item transfers.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== VIEW: OWNER GAME CATALOG (ADMIN ONLY) ==================== -->
     <section id="view-admin-games" class="view">
       <div class="ws-ts-header" style="margin-bottom:16px;">
@@ -1579,6 +1721,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215a"></script>
+  <script src="/static/app.js?v=20261215b"></script>
 </body>
 </html>

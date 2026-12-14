@@ -41,8 +41,11 @@ FATAL_ERROR_MARKERS = (
 @dataclass
 class ManagedWorker:
     account_id: int
-    profile_id: int
+    profile_id: int | None
     dry_run: bool = False
+    profile_override: dict[str, Any] | None = None
+    custom_script_code: str | None = None
+    activity_label: str = ""
     process: asyncio.subprocess.Process | None = None
     task: asyncio.Task | None = None
     started_at: float = field(default_factory=time.time)
@@ -74,6 +77,7 @@ class FleetManager:
         self._launch_task: asyncio.Task | None = None
         self._monitor_task: asyncio.Task | None = None
         self._running = False
+        self.on_trade_line: Any = None
         self.proxy_bridge = SmartProxyBridge(
             resolve_upstream=self.resolve_account_upstream_proxy,
             on_traffic=self._on_proxy_traffic,
@@ -490,6 +494,11 @@ class FleetManager:
         worker = self.workers.get(account_id)
         for line in lines[-100:]:
             text = str(line)
+            if self.on_trade_line and ("[TRADE_READY]" in text or "[TRADE_EVENT]" in text or "[TRADE_DONE]" in text):
+                try:
+                    self.on_trade_line(account_id, text)
+                except Exception:
+                    pass
             if "[TRACKSTATS]" in text and len(text) > 260:
                 text = text[:240] + "... [full inventory synced]"
             else:
@@ -865,6 +874,28 @@ class FleetManager:
         else:
             worker.task = asyncio.create_task(self._run_real_worker(worker))
 
+    async def start_custom_script(
+        self,
+        account_id: int,
+        profile_override: dict[str, Any],
+        script_code: str,
+        activity_label: str = "Running",
+    ) -> None:
+        await self.stop_account(account_id, silent=True)
+        worker = ManagedWorker(
+            account_id=account_id,
+            profile_id=None,
+            dry_run=False,
+            profile_override=profile_override,
+            custom_script_code=script_code,
+            activity_label=activity_label,
+        )
+        self.workers[account_id] = worker
+        worker.task = asyncio.create_task(self._run_real_worker(worker))
+
+    async def stop_single(self, account_id: int) -> None:
+        await self.stop_account(account_id, silent=True)
+
     async def stop_account(self, account_id: int, silent: bool = False) -> None:
         worker = self.workers.get(account_id)
         if worker:
@@ -919,7 +950,7 @@ class FleetManager:
         label = acc["label"]
 
         while not worker.stop_requested and self._running:
-            profile = db.get_profile(worker.profile_id)
+            profile = worker.profile_override or (db.get_profile(worker.profile_id) if worker.profile_id else None)
             rove_bin = detect_rove_binary()
             if not profile or not rove_bin:
                 db.set_account_status(aid, "issue", "Profile atau binary Rove hilang")
@@ -929,7 +960,7 @@ class FleetManager:
             script_path = None
             try:
                 db.set_account_status(aid, "joining", "", worker.profile_id)
-                db.update_telemetry(aid, activity="Connecting...", restarts=worker.restarts)
+                db.update_telemetry(aid, activity=worker.activity_label or "Connecting...", restarts=worker.restarts)
                 worker.append_log(f"Menyiapkan sesi Rove (Place ID: {profile['place_id']})...")
 
                 cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
@@ -955,23 +986,31 @@ class FleetManager:
                 else:
                     cmd.append("--physics")
 
-                script_id = profile.get("script_id")
-                if script_id:
-                    script = db.get_script(script_id)
-                    if script:
-                        SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-                        script_path = SCRIPTS_DIR / f"script_{aid}_{script_id}.luau"
-                        wrapped = self._wrap_luau_with_live_bridge(
-                            script["code"],
-                            account_id=aid,
-                            label=label,
-                            group_name=acc.get("group_name", "Default"),
-                            push_url=f"http://127.0.0.1:{self.local_port}/api/remote/push",
-                            token=self.ingest_token,
-                        )
-                        script_path.write_text(wrapped, encoding="utf-8")
-                        cmd.extend(["--script", str(script_path)])
-                        cmd.extend(["--lua-memory-mib", str(max(8, min(1536, int(profile["lua_memory_mib"]))))])
+                raw_script_code = worker.custom_script_code
+                script_tag = "custom"
+                if raw_script_code is None:
+                    script_id = profile.get("script_id")
+                    if script_id:
+                        script = db.get_script(script_id)
+                        if script:
+                            raw_script_code = script["code"]
+                            script_tag = str(script_id)
+
+                if raw_script_code:
+                    SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+                    script_path = SCRIPTS_DIR / f"script_{aid}_{script_tag}.luau"
+                    wrapped = self._wrap_luau_with_live_bridge(
+                        raw_script_code,
+                        account_id=aid,
+                        label=label,
+                        group_name=acc.get("group_name", "Default"),
+                        push_url=f"http://127.0.0.1:{self.local_port}/api/remote/push",
+                        token=self.ingest_token,
+                        user_id=acc.get("user_id"),
+                    )
+                    script_path.write_text(wrapped, encoding="utf-8")
+                    cmd.extend(["--script", str(script_path)])
+                    cmd.extend(["--lua-memory-mib", str(max(8, min(1536, int(profile["lua_memory_mib"]))))])
 
                 env = os.environ.copy()
                 data_root = rove_bin.parent / "data"
@@ -1018,6 +1057,13 @@ class FleetManager:
                             db.set_account_status(aid, "running", "", worker.profile_id)
                             self.push_event("success", f"{label} aktif & mengirim TrackStats.", aid)
                         continue
+
+                    # Forward trade protocol signals to TradeHub immediately
+                    if self.on_trade_line and ("[TRADE_READY]" in line or "[TRADE_EVENT]" in line or "[TRADE_DONE]" in line):
+                        try:
+                            self.on_trade_line(aid, line)
+                        except Exception:
+                            pass
 
                     # Parse Rove's structured JSON output accurately (never treat "error":null as an error!)
                     if line.startswith("{") and line.endswith("}"):
@@ -1197,8 +1243,8 @@ class FleetManager:
             return "{ " + ", ".join(self._to_luau_literal(v) for v in val) + " }"
         return "nil"
 
-    def _settings_luau_header(self) -> str:
-        settings = db.get_game_settings()
+    def _settings_luau_header(self, user_id: int | None = None) -> str:
+        settings = db.get_game_settings(user_id=user_id)
         return f"-- [NaathFarm Game Settings]\nNAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
 
     def _wrap_luau_with_live_bridge(
@@ -1209,9 +1255,10 @@ class FleetManager:
         group_name: str,
         push_url: str,
         token: str,
+        user_id: int | None = None,
     ) -> str:
         """Prepend NAATH_SETTINGS + a live HTTP TrackStats/Log hook while Rove is running."""
-        settings_hdr = self._settings_luau_header()
+        settings_hdr = self._settings_luau_header(user_id=user_id)
         if not token or not push_url:
             return settings_hdr + "\n" + code
         safe_label = label.replace("\\", "\\\\").replace('"', '\\"')
@@ -1271,7 +1318,11 @@ do
             local s = string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-"
             local a = string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running"
             _nf_push(p, s, a, line)
-        elseif string.find(line, "[LOG]", 1, true) then
+        elseif string.find(line, "[LOG]", 1, true)
+            or string.find(line, "[TRADE_READY]", 1, true)
+            or string.find(line, "[TRADE_EVENT]", 1, true)
+            or string.find(line, "[TRADE_DONE]", 1, true)
+        then
             _nf_log(line)
         end
     end
