@@ -1981,7 +1981,7 @@ while true do
         end
 
         -- 3) UPGRADES, BLACKSMITH, CRESTS, PETS, RAMEN, TAVERN, BOND (45s in Kaitun v2 Power Rush, 90s otherwise)
-        local maintInterval = (isKaitunV2 and getCurrentPower(data) < (tonumber(T.summonUntilPower) or 200000)) and 45 or 90
+        local maintInterval = (isKaitunV2 and getCurrentPower(data) < 200000) and 45 or 90
         if now - lastMaintAt >= maintInterval then
             lastMaintAt = now
             syncBestTeam(data)
@@ -2037,8 +2037,8 @@ while true do
                         end
                         currentActivity = "Kaitun P2 · Leveling Lv." .. kLv .. "/55 (W" .. w .. ")"
                     end
-                elseif kHard < 65 and kPwr >= 60000 and storyFailCount < 2 then
-                    -- PHASE 3: Post-Code Story Push (Normal/Hard) + WB + Boss Rush + Arena
+                elseif not isKaitunV2 and kHard < 65 and kPwr >= 60000 and storyFailCount < 2 then
+                    -- PHASE 3 (Kaitun v1): Post-Code Story Push (Normal/Hard) + WB + Boss Rush + Arena
                     if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started and tryStartBossRush(data) then started = true end
                     if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
@@ -2048,8 +2048,15 @@ while true do
                     else
                         storyFailCount += 1
                     end
+                elseif isKaitunV2 then
+                    -- PHASE 3 (Kaitun v2 — 5M Secret Rush): Lv 55+ -> PURE SPAM RAID BOSS (Gems + Gear) + WB, zero wasted side detours!
+                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
+                    if not started then
+                        currentActivity = "Kaitun v2 · Spam Raid + 5M Summon (Lv." .. kLv .. ")"
+                    end
                 else
-                    -- PHASE 4: Endgame Fast Gems Farmer (World Boss -> Raid Nightmare -> Boss Rush -> Guild Boss -> Arena -> Infinity)
+                    -- PHASE 4 (Kaitun v1): Endgame Fast Gems Farmer (World Boss -> Raid Nightmare -> Boss Rush -> Guild Boss -> Arena -> Infinity)
                     if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
                     if not started and tryStartBossRush(data) then started = true end
