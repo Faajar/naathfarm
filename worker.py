@@ -1005,19 +1005,37 @@ class FleetManager:
                 worker.append_log(f"Menyiapkan sesi Rove (Place ID: {profile['place_id']})...")
 
                 cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
+                ps_link_path = None
+                priv_link = str(profile.get("private_link") or "").strip()
 
-                cmd = [
-                    str(rove_bin),
-                    "join",
-                    "--place-id",
-                    str(profile["place_id"]),
-                    "--credential-file",
-                    str(cookie_path),
-                    "--session-seconds",
-                    str(max(1, min(86400, int(profile["session_seconds"])))),
-                ]
-                if profile.get("job_id"):
-                    cmd.extend(["--job-id", profile["job_id"].strip()])
+                if priv_link:
+                    SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+                    ps_link_path = SECRETS_DIR / f"ps_link_{aid}.txt"
+                    ps_link_path.write_text(priv_link + "\n", encoding="utf-8")
+                    lock_file_permissions(ps_link_path)
+                    cmd = [
+                        str(rove_bin),
+                        "join",
+                        "--private-link-file",
+                        str(ps_link_path),
+                        "--credential-file",
+                        str(cookie_path),
+                        "--session-seconds",
+                        str(max(1, min(86400, int(profile["session_seconds"])))),
+                    ]
+                else:
+                    cmd = [
+                        str(rove_bin),
+                        "join",
+                        "--place-id",
+                        str(profile["place_id"]),
+                        "--credential-file",
+                        str(cookie_path),
+                        "--session-seconds",
+                        str(max(1, min(86400, int(profile["session_seconds"])))),
+                    ]
+                    if profile.get("job_id"):
+                        cmd.extend(["--job-id", profile["job_id"].strip()])
                 if profile.get("afk"):
                     cmd.append("--afk")
                 else:
@@ -1182,6 +1200,11 @@ class FleetManager:
                 break
             finally:
                 self.vault.cleanup_cookie_file(aid)
+                if ps_link_path is not None:
+                    try:
+                        ps_link_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     async def _run_demo_worker(self, worker: ManagedWorker) -> None:
         """Simulated headless tab so the user can test the ZeroFarm dashboard & TrackStats immediately."""

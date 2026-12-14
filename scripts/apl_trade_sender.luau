@@ -181,10 +181,8 @@ if not directData._synced then
     return
 end
 
-if directData.tradeOk == false then
-    finishTrade(false, 0, "Trading restricted on this account")
-    return
-end
+-- Wait briefly for server PolicyService async init (initial snapshot has tradeOk=false before async update)
+task.wait(2.0)
 
 -- Build protected sets (active team + worn gear + equipped pet)
 local teamSet = {}
@@ -293,6 +291,9 @@ for attempt = 1, 4 do
             task.wait(0.3)
         end
         if tradeOpen then break end
+    elseif type(res) == "table" and res.msg then
+        tradeFailedReason = tostring(res.msg)
+        logEv("Trade ask rejected: " .. tradeFailedReason)
     end
     task.wait(2.5)
 end

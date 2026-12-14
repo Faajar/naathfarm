@@ -1310,12 +1310,12 @@
             </div>
 
             <div class="field">
-              <label>Target Server (Job ID — optional)</label>
+              <label>Target Server (Private Server Link or Job ID — optional)</label>
               <div style="display:flex;gap:8px;align-items:center;">
-                <input type="text" id="tradeJobIdInput" class="mono" placeholder="Auto-select quiet public server" style="flex:1;" />
+                <input type="text" id="tradeJobIdInput" class="mono" placeholder="Auto quiet server, or paste Roblox PS link / Job ID" style="flex:1;" />
                 <button type="button" class="btn btn-ghost btn-sm" id="btnFindQuietSrv" onclick="findQuietTradeServer()">Find Quiet Server</button>
               </div>
-              <div class="muted-xs" id="tradeQuietHint" style="margin-top:4px;">Leave blank to automatically pick a low-population public server (or paste a private/public Job ID).</div>
+              <div class="muted-xs" id="tradeQuietHint" style="margin-top:4px;">Leave blank to auto-pick a quiet public server, or paste a Roblox Private Server link (<code>roblox.com/share?...</code>) or Job ID.</div>
             </div>
 
             <div class="form-row-2">

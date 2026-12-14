@@ -87,6 +87,7 @@ class TradeJob:
     batch_size: int = 3
     resume_farming: bool = True
     target_job_id: str = ""
+    private_link: str = ""
     receiver_user_id: int = 0
     receiver_username: str = ""
     status: str = "starting_receiver"  # starting_receiver | running | completed | stopped | error
@@ -192,9 +193,15 @@ class TradeHubManager:
             raise ValueError("No sender accounts selected (at least 1 account other than Receiver is required).")
 
         merged_filters = {**DEFAULT_TRADE_FILTERS, **(filters or {})}
-        # Resolve quiet public server if user didn't provide a manual JobId
-        chosen_jid = (manual_job_id or "").strip()
-        if not chosen_jid:
+        # Support either a Roblox Private Server Link or a JobId (or auto quiet public server)
+        raw_target = (manual_job_id or "").strip()
+        private_link = ""
+        chosen_jid = ""
+        if raw_target.lower().startswith(("http://", "https://")) and "roblox.com" in raw_target.lower():
+            private_link = raw_target
+        elif raw_target:
+            chosen_jid = raw_target
+        else:
             quiet = await asyncio.to_thread(find_quiet_public_server, place_id)
             if quiet and quiet.get("job_id"):
                 chosen_jid = quiet["job_id"]
@@ -216,6 +223,7 @@ class TradeHubManager:
             batch_size=max(1, min(6, int(batch_size))),
             resume_farming=bool(resume_farming),
             target_job_id=chosen_jid,
+            private_link=private_link,
             queue=deque(senders),
             allowed_usernames=[],  # Allow fleet UIDs dynamically; Receiver stays in quiet/private server
         )
@@ -224,7 +232,9 @@ class TradeHubManager:
         for sid in senders:
             self._account_to_user[sid] = user_id
 
-        if chosen_jid:
+        if private_link:
+            job.push_log("Using Private Server link for Receiver & Senders.", "info")
+        elif chosen_jid:
             job.push_log(f"Selected quiet Trade Server: {chosen_jid[:12]}…", "info")
         else:
             job.push_log("Starting Receiver to allocate Trade Server…", "info")
@@ -335,12 +345,21 @@ class TradeHubManager:
             except Exception:
                 pass
 
-    async def _launch_trade_tab(self, account_id: int, place_id: int, job_id: str, script_code: str, label_activity: str) -> None:
+    async def _launch_trade_tab(
+        self,
+        account_id: int,
+        place_id: int,
+        job_id: str,
+        script_code: str,
+        label_activity: str,
+        private_link: str = "",
+    ) -> None:
         base_profile = {
             "id": None,
             "name": label_activity,
             "place_id": place_id,
             "job_id": job_id,
+            "private_link": private_link,
             "session_seconds": 3600,
             "afk": True,
             "afk_fps": 2,
@@ -367,8 +386,8 @@ class TradeHubManager:
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
             rec_code = self._build_config_lua(rec_cfg) + "\n" + rec_tpl
 
-            # Attempt 1: chosen quiet/manual JobId; Attempt 2 (auto fallback): open Roblox matchmaking
-            max_attempts = 2 if job.target_job_id else 1
+            # Attempt 1: chosen PS link / quiet JobId; Attempt 2 (auto fallback for public JobId only): open matchmaking
+            max_attempts = 2 if (job.target_job_id and not job.private_link) else 1
             for rec_try in range(max_attempts):
                 if job.status != "starting_receiver":
                     break
@@ -384,6 +403,7 @@ class TradeHubManager:
                     job.target_job_id,
                     rec_code,
                     "Trade Receiver",
+                    private_link=job.private_link,
                 )
 
                 # Wait up to 45s for Receiver [TRADE_READY], checking early process exits immediately
@@ -460,9 +480,19 @@ class TradeHubManager:
                     snd_code = self._build_config_lua(snd_cfg) + "\n" + snd_tpl
                     acc = db.get_account_with_secret(sid)
                     lbl = acc["label"] if acc else f"#{sid}"
-                    job.push_log(f"Sending {lbl} → Job {job.target_job_id[:8]}…", "info")
+                    job.push_log(
+                        f"Sending {lbl} → {'Private Server' if job.private_link else 'Job ' + job.target_job_id[:8] + '…'}",
+                        "info",
+                    )
                     try:
-                        await self._launch_trade_tab(sid, job.place_id, job.target_job_id, snd_code, "Auto-Trading")
+                        await self._launch_trade_tab(
+                            sid,
+                            job.place_id,
+                            "" if job.private_link else job.target_job_id,
+                            snd_code,
+                            "Auto-Trading",
+                            private_link=job.private_link,
+                        )
                     except Exception as exc:
                         job.active_senders.pop(sid, None)
                         job.failed.append({"account_id": sid, "label": lbl, "reason": str(exc)[:120]})

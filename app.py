@@ -439,7 +439,7 @@ class TradeSweepStartPayload(BaseModel):
     farm_profile_id: int | None = None
     filters: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_TRADE_FILTERS))
     batch_size: int = Field(default=3, ge=1, le=6)
-    manual_job_id: str = Field(default="", max_length=128)
+    manual_job_id: str = Field(default="", max_length=512)
     resume_farming: bool = True
 
 
