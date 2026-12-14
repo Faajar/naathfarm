@@ -361,8 +361,9 @@ def init_db() -> None:
                 INSERT INTO vaults (name, game_id, color, proxy_group, notes, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                ("Main Vault", apl_id, "#10b981", "Default", "Primary farming accounts", now_boot),
+                ("Main", apl_id, "#10b981", "Default", "", now_boot),
             )
+        conn.execute("UPDATE vaults SET name = 'Main' WHERE name = 'Main Vault'")
         default_vault = conn.execute("SELECT id, name FROM vaults ORDER BY id ASC LIMIT 1").fetchone()
         if default_vault:
             conn.execute(
@@ -1324,7 +1325,7 @@ def create_user(
             conn.execute(
                 """
                 INSERT INTO vaults (user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
-                VALUES (?, 'Main Vault', ?, '#10b981', 'Default', 'smart', '[]', 'Default farming vault', ?)
+                VALUES (?, 'Main', ?, '#10b981', 'Default', 'smart', '[]', '', ?)
                 """,
                 (uid, gid, now),
             )
@@ -1344,7 +1345,7 @@ def claim_legacy_data_for_owner(owner_id: int) -> None:
             conn.execute(
                 """
                 INSERT INTO vaults (user_id, name, game_id, color, proxy_group, proxy_mode, proxy_countries_json, notes, created_at)
-                VALUES (?, 'Main Vault', ?, '#10b981', 'Default', 'smart', '[]', 'Owner primary vault', ?)
+                VALUES (?, 'Main', ?, '#10b981', 'Default', 'smart', '[]', '', ?)
                 """,
                 (owner_id, gid, time.time()),
             )

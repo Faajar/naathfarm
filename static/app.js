@@ -24,17 +24,48 @@ let adminUsers = [];
 let adminKeys = [];
 let proxySubTab = "smart"; // "smart" | "custom"
 let vaultSelectedCountries = new Set();
+let accStatusFilter = "all"; // "all" | "running" | "valid" | "issue" | "spare"
+
+const FOLDER_COLORS = [
+  { value: "#10b981", label: "Emerald" },
+  { value: "#06b6d4", label: "Cyan" },
+  { value: "#3b82f6", label: "Blue" },
+  { value: "#a855f7", label: "Violet" },
+  { value: "#f59e0b", label: "Amber" },
+  { value: "#f43f5e", label: "Rose" },
+  { value: "#64748b", label: "Slate" },
+];
+
+function folderIconSvg(color = "#10b981", size = 15) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${escHtml(color)}28" stroke="${escHtml(color)}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>`;
+}
+
+function renderColorSwatches(containerId, inputId, activeVal) {
+  const box = document.getElementById(containerId);
+  const inp = document.getElementById(inputId);
+  const val = activeVal || "#10b981";
+  if (inp) inp.value = val;
+  if (!box) return;
+  box.innerHTML = FOLDER_COLORS.map(
+    (c) =>
+      `<button type="button" class="nf-swatch ${c.value === val ? "active" : ""}" style="background:${c.value};" title="${c.label}" aria-label="${c.label}" onclick="pickColorSwatch('${containerId}','${inputId}','${c.value}')"></button>`
+  ).join("");
+}
+
+function pickColorSwatch(containerId, inputId, val) {
+  renderColorSwatches(containerId, inputId, val);
+}
 
 const VIEW_BREADCRUMBS = {
-  overview: ["Home", "Fleet Control"],
+  overview: ["Home", "Fleet"],
   trackstats: ["Results", "Track stats"],
   gamesettings: ["Settings", "Game Settings"],
-  accounts: ["Workspace", "Accounts Vault"],
-  proxies: ["Network", "Proxy Pool"],
-  scripts: ["Automation", "Scripts"],
-  profiles: ["Automation", "Launch Profiles"],
+  accounts: ["Workspace", "Accounts"],
+  proxies: ["Network", "Proxies"],
+  scripts: ["Owner", "Scripts"],
+  profiles: ["Owner", "Profiles"],
   "admin-games": ["Owner", "Game Catalog"],
-  "admin-users": ["Owner", "Users & Quotas"],
+  "admin-users": ["Owner", "Users"],
 };
 
 function switchMainView(viewName) {
@@ -115,14 +146,13 @@ function openVaultModal(vaultId = null) {
       .join("");
   }
   const existing = vaultId ? (state?.vaults || []).find((v) => v.id === vaultId) : null;
-  document.getElementById("vaultModalTitle").textContent = existing ? `Edit Vault: ${existing.name}` : "Buat Vault Baru";
+  document.getElementById("vaultModalTitle").textContent = existing ? `Edit Folder: ${existing.name}` : "New Folder";
   document.getElementById("vaultEditId").value = existing ? String(existing.id) : "";
   document.getElementById("vaultNameInput").value = existing ? existing.name : "";
   document.getElementById("vaultNotesInput").value = existing ? existing.notes || "" : "";
   if (existing && existing.game_id && gSel) gSel.value = String(existing.game_id);
   else if (selectedGameId && gSel) gSel.value = String(selectedGameId);
-  const cSel = document.getElementById("vaultColorSelect");
-  if (cSel) cSel.value = existing ? existing.color || "#10b981" : "#10b981";
+  renderColorSwatches("vaultColorSwatches", "vaultColorSelect", existing ? existing.color || "#10b981" : "#10b981");
   const pmSel = document.getElementById("vaultProxyModeSelect");
   if (pmSel) pmSel.value = existing ? existing.proxy_mode || "smart" : "smart";
   const pgInp = document.getElementById("vaultProxyGroupInput");
@@ -136,6 +166,33 @@ function closeVaultModal() {
   document.getElementById("vaultModal").classList.add("hidden");
 }
 
+function openImportAccountsModal() {
+  const vaults = state?.vaults || [];
+  const impSel = document.getElementById("importVaultSelect");
+  if (impSel) {
+    impSel.innerHTML = vaults
+      .map((v) => `<option value="${v.id}">${escHtml(v.name)} — ${escHtml(v.game_name)}</option>`)
+      .join("");
+    if (selectedVaultId !== null && vaults.some((v) => v.id === selectedVaultId)) {
+      impSel.value = String(selectedVaultId);
+    }
+  }
+  updateImportLineCount();
+  document.getElementById("importAccountsModal")?.classList.remove("hidden");
+  setTimeout(() => document.getElementById("bulkCookiesInput")?.focus(), 40);
+}
+
+function closeImportAccountsModal() {
+  document.getElementById("importAccountsModal")?.classList.add("hidden");
+}
+
+function updateImportLineCount() {
+  const txt = document.getElementById("bulkCookiesInput")?.value || "";
+  const lines = txt.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const el = document.getElementById("importLineCount");
+  if (el) el.textContent = `${lines.length} ${lines.length === 1 ? "line" : "lines"}`;
+}
+
 async function saveVaultForm() {
   const editId = document.getElementById("vaultEditId").value;
   const name = document.getElementById("vaultNameInput").value.trim();
@@ -145,21 +202,21 @@ async function saveVaultForm() {
   const proxy_group = document.getElementById("vaultProxyGroupInput")?.value.trim() || "Default";
   const proxy_countries = [...vaultSelectedCountries];
   const notes = document.getElementById("vaultNotesInput").value.trim();
-  if (!name) return showToast("Nama Vault wajib diisi.", true);
+  if (!name) return showToast("Folder name is required.", true);
   try {
     if (editId) {
       await api(`/api/vaults/${editId}`, {
         method: "PUT",
         body: JSON.stringify({ name, game_id, color, proxy_mode, proxy_group, proxy_countries, notes }),
       });
-      showToast(`Vault '${name}' diperbarui.`);
+      showToast(`Folder '${name}' updated.`);
     } else {
       const res = await api("/api/vaults", {
         method: "POST",
         body: JSON.stringify({ name, game_id, color, proxy_mode, proxy_group, proxy_countries, notes }),
       });
       selectedVaultId = res.id;
-      showToast(`Vault '${name}' berhasil dibuat!`);
+      showToast(`Folder '${name}' created.`);
     }
     closeVaultModal();
     await refreshOnce();
@@ -171,11 +228,11 @@ async function saveVaultForm() {
 async function deleteVaultById(vaultId) {
   const v = (state?.vaults || []).find((x) => x.id === vaultId);
   if (!v) return;
-  if (!confirm(`Hapus Vault '${v.name}'? Akun di dalamnya akan dipindahkan ke Vault utama.`)) return;
+  if (!confirm(`Delete folder '${v.name}'? Its accounts will move to your main folder.`)) return;
   try {
     await api(`/api/vaults/${vaultId}`, { method: "DELETE" });
     if (selectedVaultId === vaultId) selectedVaultId = null;
-    showToast(`Vault '${v.name}' dihapus.`);
+    showToast(`Folder '${v.name}' deleted.`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
@@ -189,13 +246,13 @@ async function startVaultFleet(vaultId) {
     (g && g.default_profile_id) ||
     Number(document.getElementById("launchProfileSelect")?.value) ||
     state?.profiles?.[0]?.id;
-  if (!profId) return showToast("Belum ada Launch Profile.", true);
+  if (!profId) return showToast("No launch profile available.", true);
   try {
     const res = await api("/api/fleet/start", {
       method: "POST",
       body: JSON.stringify({ profile_id: profId, vault_id: vaultId, target: "local" }),
     });
-    showToast(`Menjalankan ${res.queued} akun dari Vault '${v?.name || vaultId}'!`);
+    showToast(`Started ${res.queued} accounts in '${v?.name || vaultId}'.`);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -207,7 +264,7 @@ async function moveAccountVault(accountId, newVaultId) {
       method: "PATCH",
       body: JSON.stringify({ vault_id: Number(newVaultId) }),
     });
-    showToast("Akun dipindahkan ke Vault baru.");
+    showToast("Moved account to folder.");
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
@@ -407,7 +464,13 @@ function renderOwnerUi() {
     ctaLabel.textContent = "Manage Fleet";
   }
 
-  if (!isOwner && (document.getElementById("view-admin-games")?.classList.contains("active") || document.getElementById("view-admin-users")?.classList.contains("active"))) {
+  if (
+    !isOwner &&
+    (document.getElementById("view-admin-games")?.classList.contains("active") ||
+      document.getElementById("view-admin-users")?.classList.contains("active") ||
+      document.getElementById("view-scripts")?.classList.contains("active") ||
+      document.getElementById("view-profiles")?.classList.contains("active"))
+  ) {
     switchMainView("trackstats");
   }
   renderAdminGames();
@@ -420,16 +483,13 @@ function openOwnerAuthModal() {
   const sub = document.getElementById("ownerAuthSub");
   const sum = document.getElementById("acctModalSummary");
   const uname = currentUser?.username || "User";
-  if (title) title.textContent = `Akun: ${uname}`;
-  if (sub) sub.textContent = isOwner ? "Role: Workspace Owner (Full Access)" : "Role: Customer Member (Isolated Workspace)";
+  if (title) title.textContent = uname;
+  if (sub) sub.textContent = isOwner ? "Workspace Owner" : "Member Account";
   if (sum) {
     sum.innerHTML = isOwner
-      ? `<strong>Owner Mode Aktif</strong> — Kuota tab <strong>Unlimited</strong>, akses penuh ke <strong>Game Catalog</strong>, <strong>Users &amp; Keys</strong>, <strong>VPS Cluster</strong>, dan <strong>Smart Proxy</strong>.`
-      : `Kuota Tab: <strong>${currentUser?.max_tabs || 0} tabs</strong> · Masa Aktif: <strong>${fmtExpiry(currentUser?.expires_at)}</strong>.`;
+      ? `<strong>Owner</strong> · Unlimited tabs · Full access to Scripts, Game Catalog, Users, Proxies, and VPS Cluster.`
+      : `Tab limit: <strong>${currentUser?.max_tabs || 0} tabs</strong> · Expires: <strong>${fmtExpiry(currentUser?.expires_at)}</strong>.`;
   }
-  document.getElementById("redeemKeyWrap")?.classList.toggle("hidden", isOwner);
-  const inp = document.getElementById("redeemKeyInput");
-  if (inp) inp.value = "";
   document.getElementById("ownerAuthModal")?.classList.remove("hidden");
 }
 
@@ -474,7 +534,7 @@ function renderAdminUsers() {
               <td class="mono" style="font-weight:700;">${escHtml(u.username)}</td>
               <td><span class="ws-rarity-tag ${u.is_owner ? "rar-Mythic" : "rar-Rare"}">${u.is_owner ? "OWNER" : "MEMBER"}</span></td>
               <td class="mono">${u.active_tabs || 0} / ${u.is_owner ? "∞" : u.max_tabs}</td>
-              <td class="mono muted-xs">${u.vault_count || 0} vault · ${u.total_accounts || 0} akun</td>
+              <td class="mono muted-xs">${u.vault_count || 0} folders · ${u.total_accounts || 0} accounts</td>
               <td class="mono muted-xs">${escHtml(expTxt)}</td>
               <td><span class="status-badge ${stCls}">${stTxt}</span></td>
               <td class="text-right">
@@ -482,7 +542,7 @@ function renderAdminUsers() {
                   u.is_owner
                     ? `<span class="muted-xs">-</span>`
                     : `<button class="btn-xs btn-ghost" onclick="editUserQuota(${u.id}, ${u.max_tabs})">Set Tabs</button>
-                       <button class="btn-xs btn-cyan" onclick="extendUserDays(${u.id}, 7)">+7 Hari</button>
+                       <button class="btn-xs btn-cyan" onclick="extendUserDays(${u.id}, 7)">+7 Days</button>
                        <button class="btn-xs btn-danger-ghost" onclick="toggleUserBan(${u.id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>`
                 }
               </td>
@@ -625,14 +685,14 @@ function renderAdminGames() {
       </td>
       <td class="mono">${g.place_id ? g.place_id : "Any"}</td>
       <td><span class="ws-rarity-tag ${g.mode === "animepixel" ? "rar-Mythic" : "rar-Rare"}">${g.mode === "animepixel" ? "Anime Pixel RPG" : "Universal"}</span></td>
-      <td class="mono">${g.vault_count || 0} vault · ${g.account_count || 0} akun</td>
+      <td class="mono">${g.vault_count || 0} folders · ${g.account_count || 0} accounts</td>
       <td>
         <span class="status-badge ${g.enabled ? "running" : "idle"}">${g.enabled ? "Published" : "Hidden"}</span>
       </td>
       <td class="text-right">
         <button class="btn-xs btn-ghost" onclick="toggleGameEnabled(${g.id}, ${!g.enabled})">${g.enabled ? "Hide" : "Publish"}</button>
         <button class="btn-xs btn-ghost" onclick="openGameModal(${g.id})">Edit</button>
-        <button class="btn-xs btn-danger-ghost" onclick="deleteGameById(${g.id})">Hapus</button>
+        <button class="btn-xs btn-danger-ghost" onclick="deleteGameById(${g.id})">Delete</button>
       </td>
     </tr>`
     )
@@ -640,15 +700,15 @@ function renderAdminGames() {
 }
 
 function openGameModal(gameId = null) {
-  if (!isOwner) return showToast("Hanya Owner yang dapat mengelola Game Catalog.", true);
+  if (!isOwner) return showToast("Owner access required.", true);
   const existing = gameId ? (adminGames || []).find((g) => g.id === gameId) : null;
   document.getElementById("gameEditId").value = existing ? String(existing.id) : "";
-  document.getElementById("gameModalTitle").textContent = existing ? `Edit Game: ${existing.name}` : "Tambah Game Baru";
-  document.getElementById("btnSaveGame").textContent = existing ? "Simpan Perubahan" : "Tambah Game";
+  document.getElementById("gameModalTitle").textContent = existing ? `Edit Game: ${existing.name}` : "Add Game";
+  document.getElementById("btnSaveGame").textContent = existing ? "Save Changes" : "Add Game";
   document.getElementById("gameNameInput").value = existing ? existing.name : "";
   document.getElementById("gamePlaceInput").value = existing && existing.place_id ? String(existing.place_id) : "";
   document.getElementById("gameModeSelect").value = existing ? existing.mode || "universal" : "universal";
-  document.getElementById("gameAccentSelect").value = existing ? existing.accent || "#10b981" : "#06b6d4";
+  renderColorSwatches("gameAccentSwatches", "gameAccentSelect", existing ? existing.accent || "#10b981" : "#06b6d4");
   document.getElementById("gameNotesInput").value = existing ? existing.notes || "" : "";
   document.getElementById("gameAutoProfile").checked = true;
   document.getElementById("gameAutoProfileWrap")?.classList.toggle("hidden", !!existing);
@@ -738,10 +798,10 @@ function handleSidebarJump(raw) {
   else if (q.includes("perf")) { switchMainView("trackstats"); switchResultsSub("performance"); }
   else if (q.includes("track") || q.includes("hero") || q.includes("bag") || q.includes("result")) { switchMainView("trackstats"); switchResultsSub("trackstats"); }
   else if (q.includes("set")) switchMainView("gamesettings");
-  else if (q.includes("acc") || q.includes("vault") || q.includes("cook")) switchMainView("accounts");
+  else if (q.includes("acc") || q.includes("fold") || q.includes("cook")) switchMainView("accounts");
   else if (q.includes("prox")) switchMainView("proxies");
-  else if (q.includes("scr")) switchMainView("scripts");
-  else if (q.includes("prof")) switchMainView("profiles");
+  else if (isOwner && q.includes("scr")) switchMainView("scripts");
+  else if (isOwner && q.includes("prof")) switchMainView("profiles");
 }
 
 document.addEventListener("keydown", (ev) => {
@@ -1169,7 +1229,7 @@ function renderTopBar() {
   }
   setTxt("sbResMeta", isOwner ? `${s.total_tab_ram_mb} MB RAM · CPU ${h.cpu_pct}%` : `${s.total_tab_ram_mb} MB RAM · ${fmtExpiry(currentUser?.expires_at)}`);
 
-  // Sidebar Vaults
+  // Sidebar Folders
   const vaults = state.vaults || [];
   setTxt("sbFolderCount", vaults.length);
   const fList = document.getElementById("sbFoldersList");
@@ -1180,13 +1240,13 @@ function renderTopBar() {
             .map(
               (v) => `
             <button class="ws-sb-folder-btn ${selectedVaultId === v.id ? "active" : ""}" onclick="jumpToVault(${v.id})" title="${escHtml(v.game_name)}">
-              <span class="nf-vault-dot" style="background:${escHtml(v.color || "#10b981")};box-shadow:${v.running_accounts > 0 ? `0 0 8px ${escHtml(v.color || "#10b981")}` : "none"};"></span>
+              ${folderIconSvg(v.color || "#10b981", 14)}
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(v.name)}</span>
               <span class="cnt mono">${v.running_accounts}/${v.total_accounts}</span>
             </button>`
             )
             .join("")
-        : `<div class="muted-xs" style="padding:4px 11px;">No vaults yet</div>`;
+        : `<div class="muted-xs" style="padding:4px 11px;">No folders yet</div>`;
   }
 
   // Performance sub-view metrics
@@ -1254,18 +1314,18 @@ function renderTrackStatsView() {
   document.getElementById("aplGameWindow")?.classList.toggle("hidden", !isApl);
   document.getElementById("universalGamePanel")?.classList.toggle("hidden", isApl);
   if (!isApl) {
-    setTxt("uniGameTitle", `${activeGame.name}${activeGame.place_id ? ` (Place ${activeGame.place_id})` : ""}`);
+    setTxt("uniGameTitle", `${activeGame.name}${activeGame.place_id ? ` · Place ${activeGame.place_id}` : ""}`);
     const gameAccs = accounts.filter((a) => a.game_id === activeGame.id);
-    setTxt("uniGameSub", `${gameAccs.length} akun tertaut ke game ini · custom TrackStats & inventory otomatis muncul dari skrip Luau.`);
+    setTxt("uniGameSub", `${gameAccs.length} accounts linked to this game.`);
     const uGrid = document.getElementById("uniItemsGrid");
     if (uGrid) {
       if (gameAccs.length === 0) {
-        uGrid.innerHTML = `<div class="muted-xs" style="grid-column:1/-1;padding:12px 0;">Belum ada akun di Vault yang tertaut ke <strong>${escHtml(activeGame.name)}</strong>. Klik <strong>+ Buat Vault untuk Game Ini</strong> lalu import akunnya.</div>`;
+        uGrid.innerHTML = `<div class="muted-xs" style="grid-column:1/-1;padding:12px 0;">No accounts in <strong>${escHtml(activeGame.name)}</strong> yet. Click <strong>+ New Folder</strong> to set one up.</div>`;
       } else {
         uGrid.innerHTML = gameAccs
           .map(
             (a) => `
-          <div class="nf-vault-card" onclick="openInvModal(${a.id})">
+          <div class="nf-folder-card" onclick="openInvModal(${a.id})">
             <div class="nf-vault-top">
               <strong class="mono">${escHtml(a.label)}</strong>
               <span class="status-badge ${escHtml(a.status)}">${escHtml(a.status)}</span>
@@ -1279,13 +1339,13 @@ function renderTrackStatsView() {
     }
   }
 
-  // Vault dropdown sync
+  // Folder dropdown sync
   const folderSel = document.getElementById("tsFolderFilter");
   if (folderSel) {
     const prev = folderSel.value || "ALL";
     const vaults = state.vaults || [];
     const opts =
-      `<option value="ALL">All Vaults (${vaults.length})</option>` +
+      `<option value="ALL">All Folders (${vaults.length})</option>` +
       vaults.map((v) => `<option value="${escHtml(v.name)}">${escHtml(v.name)} (${v.total_accounts})</option>`).join("");
     if (folderSel.innerHTML !== opts) {
       folderSel.innerHTML = opts;
@@ -1649,7 +1709,7 @@ function syncDropdowns() {
   const prevGrp = grpSelect.value || "ALL";
   const groups = [...new Set(state.accounts.map((a) => a.group_name))].sort();
   const grpOpts =
-    `<option value="ALL">Semua Group (${state.accounts.filter((a) => !a.is_spare).length})</option>` +
+    `<option value="ALL">All Folders (${state.accounts.filter((a) => !a.is_spare).length})</option>` +
     groups.map((g) => `<option value="${escHtml(g)}">${escHtml(g)}</option>`).join("");
   if (grpSelect.innerHTML !== grpOpts) {
     grpSelect.innerHTML = grpOpts;
@@ -1685,12 +1745,12 @@ function renderOverview() {
   const h = state.host;
 
   document.getElementById("kpiRunning").textContent = s.running;
-  document.getElementById("kpiTotalSub").textContent = `dari ${s.total} total akun`;
+  document.getElementById("kpiTotalSub").textContent = `of ${s.total} accounts`;
   document.getElementById("kpiWaiting").textContent = s.waiting;
   document.getElementById("kpiIssues").textContent = s.issues;
-  document.getElementById("kpiSparesSub").textContent = `${s.spares_ready} akun spare siap tukar`;
+  document.getElementById("kpiSparesSub").textContent = `${s.spares_ready} spares ready`;
   document.getElementById("kpiRam").textContent = `${s.total_tab_ram_mb} MB`;
-  document.getElementById("kpiCpuSub").textContent = `Avg ${s.avg_tab_ram_mb} MB/tab · Host CPU ${h.cpu_pct}%`;
+  document.getElementById("kpiCpuSub").textContent = `Avg ${s.avg_tab_ram_mb} MB/tab · CPU ${h.cpu_pct}%`;
 
   // Dot-Matrix Grid
   const matrix = document.getElementById("dotMatrix");
@@ -1925,11 +1985,19 @@ async function downloadRove() {
   }
 }
 
-// ---------- Multi-Vault Accounts Manager ----------
+// ---------- Folders & Accounts Manager ----------
 
 function selectVaultTab(vaultId) {
   selectedVaultId = vaultId;
   renderTopBar();
+  renderVault();
+}
+
+function setAccFilter(f) {
+  accStatusFilter = f;
+  document.querySelectorAll("#accStatusFilterPills .pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.accfilter === f);
+  });
   renderVault();
 }
 
@@ -1938,62 +2006,67 @@ function renderVault() {
   const vaults = state.vaults || [];
   const allAccounts = state.accounts || [];
 
-  // 1. Render Vault Cards Strip
+  // 1. Render Folder Cards Strip
   const vGrid = document.getElementById("vaultsGrid");
   if (vGrid) {
+    const runningAll = allAccounts.filter((a) => a.status === "running").length;
     const allCard = `
-      <div class="nf-vault-card ${selectedVaultId === null ? "active" : ""}" onclick="selectVaultTab(null)">
-        <div class="nf-vault-top">
-          <div class="nf-vault-title"><span class="nf-vault-dot" style="background:#38bdf8;"></span>All Vaults</div>
-          <span class="mono muted-xs">${vaults.length} ${vaults.length === 1 ? "vault" : "vaults"}</span>
-        </div>
-        <div class="nf-vault-meta">
-          <span>Semua game &amp; akun</span>
-          <strong class="mono text-emerald">${allAccounts.filter((a) => a.status === "running").length}/${allAccounts.length}</strong>
-        </div>
-      </div>`;
-
-    const vaultCards = vaults
-      .map(
-        (v) => {
-          const pm = v.proxy_mode || "smart";
-          const pmLabel =
-            pm === "direct"
-              ? "Direct"
-              : pm === "premium"
-              ? "Premium Residential"
-              : pm === "custom"
-              ? `My Proxies · ${v.proxy_group || "Default"}`
-              : pm === "countries" && (v.proxy_countries || []).length > 0
-              ? `Countries: ${(v.proxy_countries || []).join(", ")}`
-              : "Smart Proxy";
-          return `
-      <div class="nf-vault-card ${selectedVaultId === v.id ? "active" : ""}" onclick="selectVaultTab(${v.id})">
+      <div class="nf-folder-card ${selectedVaultId === null ? "active" : ""}" onclick="selectVaultTab(null)">
         <div class="nf-vault-top">
           <div class="nf-vault-title">
-            <span class="nf-vault-dot" style="background:${escHtml(v.color || "#10b981")};"></span>
-            <span>${escHtml(v.name)}</span>
+            <span class="nf-folder-icon" style="background:rgba(56,189,248,0.12);">${folderIconSvg("#38bdf8", 16)}</span>
+            <span class="nf-folder-name">All Folders</span>
           </div>
-          <strong class="mono text-emerald" style="font-size:12px;">${v.running_accounts}/${v.total_accounts}</strong>
+          <strong class="mono text-emerald" style="font-size:12px;">${runningAll}/${allAccounts.length}</strong>
         </div>
-        <div class="nf-vault-meta">
-          <span>${escHtml(v.game_name)}</span>
-          ${v.issue_accounts > 0 ? `<span class="text-red mono">${v.issue_accounts} issue</span>` : `<span class="mono">${escHtml(pmLabel)}</span>`}
-        </div>
-        <div class="nf-vault-actions" onclick="event.stopPropagation()">
-          <button class="btn-xs btn-cyan" onclick="startVaultFleet(${v.id})">Start</button>
-          <button class="btn-xs btn-ghost" onclick="openVaultModal(${v.id})">Edit</button>
-          ${vaults.length > 1 ? `<button class="btn-xs btn-danger-ghost" onclick="deleteVaultById(${v.id})">Hapus</button>` : ""}
+        <div class="nf-folder-sub">
+          <span>${vaults.length} ${vaults.length === 1 ? "folder" : "folders"}</span>
+          <span class="mono">${allAccounts.filter((a) => a.status === "issue").length} issues</span>
         </div>
       </div>`;
-        }
-      )
+
+    const folderCards = vaults
+      .map((v) => {
+        const col = v.color || "#10b981";
+        const pm = v.proxy_mode || "smart";
+        const pmLabel =
+          pm === "direct"
+            ? "Direct"
+            : pm === "premium"
+            ? "Premium"
+            : pm === "custom"
+            ? v.proxy_group || "My Proxies"
+            : pm === "countries" && (v.proxy_countries || []).length > 0
+            ? (v.proxy_countries || []).join(", ")
+            : "Smart Proxy";
+        return `
+      <div class="nf-folder-card ${selectedVaultId === v.id ? "active" : ""}" onclick="selectVaultTab(${v.id})">
+        <div class="nf-vault-top">
+          <div class="nf-vault-title" style="min-width:0;">
+            <span class="nf-folder-icon" style="background:${escHtml(col)}1c;">${folderIconSvg(col, 16)}</span>
+            <span class="nf-folder-name">${escHtml(v.name)}</span>
+          </div>
+          <strong class="mono text-emerald" style="font-size:12px;flex-shrink:0;">${v.running_accounts}/${v.total_accounts}</strong>
+        </div>
+        <div class="nf-folder-sub">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(v.game_name)}</span>
+          ${v.issue_accounts > 0 ? `<span class="text-red mono">${v.issue_accounts} issue</span>` : `<span class="mono">${escHtml(pmLabel)}</span>`}
+        </div>
+        <div class="nf-folder-footer" onclick="event.stopPropagation()">
+          <button class="btn-xs btn-cyan" onclick="startVaultFleet(${v.id})">Start</button>
+          <div style="display:flex;gap:4px;">
+            <button class="btn-xs btn-ghost" onclick="openVaultModal(${v.id})">Edit</button>
+            ${vaults.length > 1 ? `<button class="btn-xs btn-danger-ghost" onclick="deleteVaultById(${v.id})">Delete</button>` : ""}
+          </div>
+        </div>
+      </div>`;
+      })
       .join("");
 
-    vGrid.innerHTML = allCard + vaultCards;
+    vGrid.innerHTML = allCard + folderCards;
   }
 
-  // 2. Sync Import Target Vault dropdown
+  // 2. Sync Import Target Folder dropdown (inside modal)
   const impSel = document.getElementById("importVaultSelect");
   if (impSel) {
     const prev = impSel.value;
@@ -2010,26 +2083,43 @@ function renderVault() {
     }
   }
 
-  // 3. Filter Accounts Table by selectedVaultId
+  // 3. Filter Accounts Table by folder, status pill, and search
   const activeVault = selectedVaultId !== null ? vaults.find((v) => v.id === selectedVaultId) : null;
   const titleEl = document.getElementById("vaultListTitle");
   if (titleEl) {
-    titleEl.textContent = activeVault ? `Akun di Vault: ${activeVault.name}` : "Semua Akun Tersimpan";
-  }
-  const subEl = document.getElementById("vaultListSub");
-  if (subEl) {
-    subEl.textContent = activeVault
-      ? `Game: ${activeVault.game_name} · Enkripsi AES-256-GCM · Pilih dropdown untuk pindah Vault.`
-      : "Menampilkan seluruh Vault. Klik salah satu kartu Vault di atas untuk filter.";
+    titleEl.innerHTML = activeVault
+      ? `<span style="display:inline-flex;align-items:center;gap:8px;">${folderIconSvg(activeVault.color || "#10b981", 16)} ${escHtml(activeVault.name)}</span>`
+      : "All Accounts";
   }
 
-  const filtered = activeVault ? allAccounts.filter((a) => a.vault_id === activeVault.id) : allAccounts;
+  const q = (document.getElementById("accSearchInput")?.value || "").toLowerCase().trim();
+  const filtered = allAccounts.filter((a) => {
+    if (activeVault && a.vault_id !== activeVault.id) return false;
+    if (accStatusFilter === "running" && a.status !== "running") return false;
+    if (accStatusFilter === "valid" && !(a.status === "running" || a.activity === "Cookie Valid")) return false;
+    if (accStatusFilter === "issue" && a.status !== "issue") return false;
+    if (accStatusFilter === "spare" && !a.is_spare) return false;
+    if (q) {
+      const hay = `${a.label} ${a.group_name} ${a.activity || ""} ${a.proxy_country || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const cntEl = document.getElementById("vaultShownCount");
+  if (cntEl) cntEl.textContent = String(filtered.length);
+
   const tbody = document.getElementById("vaultTableBody");
   if (!tbody) return;
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">Vault ini masih kosong. Paste cookie di kiri untuk import akun.</td></tr>`;
+    const emptyMsg =
+      allAccounts.length === 0
+        ? `<strong>No accounts yet</strong><span>Import cookies into a folder to start farming.</span><button class="btn btn-cyan btn-sm" style="margin-top:4px;" onclick="openImportAccountsModal()">+ Import Accounts</button>`
+        : `<strong>No matching accounts</strong><span>Try another folder or clear the search filter.</span>`;
+    tbody.innerHTML = `<tr><td colspan="7"><div class="nf-empty-box">${emptyMsg}</div></td></tr>`;
     return;
   }
+
   tbody.innerHTML = filtered
     .map((a) => {
       let healthText = a.status;
@@ -2044,34 +2134,54 @@ function renderVault() {
       const moveOpts = vaults
         .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
         .join("");
+
       let proxyHtml = `<span class="nf-proxy-badge direct">Direct</span>`;
       if (a.vault_proxy_mode === "premium") {
-        proxyHtml = `<span class="nf-proxy-badge premium" title="Residential Sticky Gateway (per-account session)">Premium Sticky</span>`;
+        proxyHtml = `<span class="nf-proxy-badge premium">Premium</span>`;
       } else if (a.proxy_display) {
         const cc = a.proxy_country || (a.proxy_protocol || "PRX").toUpperCase();
         const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
         proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
       } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
-        proxyHtml = `<span class="nf-proxy-badge direct" title="Akan otomatis pilih proxy saat Start">Smart Auto</span>`;
+        proxyHtml = `<span class="nf-proxy-badge direct">Smart Auto</span>`;
       }
+
+      const actTxt = a.ram_mb > 0 ? `${a.ram_mb.toFixed(1)} MB · ${fmtUptime(a.uptime_sec)}` : a.activity || "Idle";
+      const isRun = a.status === "running" || a.status === "joining";
+
       return `
     <tr>
-      <td class="mono" style="font-weight:600;">${escHtml(a.label)}${a.is_demo ? '<span class="demo-tag">DEMO</span>' : ""}</td>
       <td>
-        <select class="input-sm" style="padding:3px 7px;font-size:11.5px;" onchange="moveAccountVault(${a.id}, this.value)">
+        <div class="ws-acc-cell">
+          <div class="ws-acc-ava">${escHtml(initialsOf(a.label))}</div>
+          <div>
+            <div class="mono" style="font-weight:600;color:var(--text);">${escHtml(a.label)}${a.is_spare ? '<span class="spare-tag">SPARE</span>' : ""}${a.is_demo ? '<span class="demo-tag">DEMO</span>' : ""}</div>
+            ${a.primary_metric && a.primary_metric !== "-" ? `<div class="muted-xs mono">${escHtml(a.primary_metric)}</div>` : ""}
+          </div>
+        </div>
+      </td>
+      <td>
+        <select class="nf-folder-select-inline" onchange="moveAccountVault(${a.id}, this.value)">
           ${moveOpts}
         </select>
       </td>
       <td>${proxyHtml}</td>
       <td><span class="status-badge ${escHtml(healthCls)}"${errTitle}>${escHtml(healthText)}</span></td>
-      <td class="mono" style="color:var(--emerald);">${escHtml(a.cookie_fp)}</td>
+      <td class="mono muted-xs">${escHtml(actTxt)}</td>
       <td>
         <button class="btn-xs btn-ghost" onclick="toggleSpare(${a.id}, ${!a.is_spare})">
-          ${a.is_spare ? "Spare Pool" : "Active Tab"}
+          ${a.is_spare ? "Spare" : "Active"}
         </button>
       </td>
       <td class="text-right">
-        <button class="btn-xs btn-danger-ghost" onclick="deleteAccount(${a.id})">Hapus</button>
+        <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
+        ${
+          isRun
+            ? `<button class="btn-xs btn-ghost" onclick="restartAccount(${a.id})">Restart</button>
+               <button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>`
+            : `<button class="btn-xs btn-cyan" onclick="restartAccount(${a.id})">Start</button>
+               <button class="btn-xs btn-danger-ghost" onclick="deleteAccount(${a.id})">Delete</button>`
+        }
       </td>
     </tr>`;
     })
@@ -2082,7 +2192,7 @@ async function checkAllCookies() {
   const btn = document.getElementById("btnCheckCookies");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Mengecek...";
+    btn.textContent = "Checking...";
   }
   try {
     const res = await api("/api/accounts/check", {
@@ -2090,7 +2200,7 @@ async function checkAllCookies() {
       body: JSON.stringify({ vault_id: selectedVaultId }),
     });
     showToast(
-      `Check selesai (${res.total}): ${res.valid} Valid · ${res.moderated} Moderated · ${res.expired} Expired · ${res.other_error} Error`,
+      `Checked ${res.total}: ${res.valid} valid · ${res.moderated} moderated · ${res.expired} expired`,
       res.valid === 0 && res.total > 0
     );
     await refreshOnce();
@@ -2108,12 +2218,12 @@ async function deleteIssueAccounts() {
   const pool = (state?.accounts || []).filter(
     (a) => a.status === "issue" && (selectedVaultId === null || a.vault_id === selectedVaultId)
   );
-  if (pool.length === 0) return showToast("Tidak ada akun bermasalah untuk dihapus.");
-  if (!confirm(`Hapus ${pool.length} akun bermasalah (Moderated/Expired/Issue)?`)) return;
+  if (pool.length === 0) return showToast("No issue accounts to remove.");
+  if (!confirm(`Remove ${pool.length} issue accounts?`)) return;
   try {
     const q = selectedVaultId !== null ? `?vault_id=${selectedVaultId}` : "";
     const res = await api(`/api/accounts/issues${q}`, { method: "DELETE" });
-    showToast(`Berhasil menghapus ${res.removed} akun bermasalah.`);
+    showToast(`Removed ${res.removed} accounts.`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
@@ -2124,16 +2234,18 @@ async function bulkImportAccounts() {
   const raw_lines = document.getElementById("bulkCookiesInput").value;
   const vault_id = Number(document.getElementById("importVaultSelect")?.value) || null;
   const vObj = (state?.vaults || []).find((v) => v.id === vault_id);
-  const group_name = vObj ? vObj.name : "Main Vault";
+  const group_name = vObj ? vObj.name : "Main";
   const is_spare = document.getElementById("importIsSpare").checked;
-  if (!raw_lines.trim()) return showToast("Tempel minimal 1 cookie dulu.", true);
+  if (!raw_lines.trim()) return showToast("Paste at least one cookie first.", true);
   try {
     const res = await api("/api/accounts/bulk", {
       method: "POST",
       body: JSON.stringify({ raw_lines, group_name, vault_id, is_spare }),
     });
     document.getElementById("bulkCookiesInput").value = "";
-    showToast(`${res.added} akun terenkripsi & tersimpan di Vault '${group_name}'!`);
+    updateImportLineCount();
+    closeImportAccountsModal();
+    showToast(`Imported ${res.added} accounts into '${group_name}'.`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
@@ -2152,60 +2264,143 @@ async function toggleSpare(id, is_spare) {
 async function deleteAccount(id) {
   try {
     await api(`/api/accounts/${id}`, { method: "DELETE" });
-    showToast("Akun dihapus.");
+    showToast("Account deleted.");
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
-// ---------- Scripts (Luau) ----------
+// ---------- Scripts IDE (Owner Only) ----------
 
 function renderScriptsList() {
-  if (!state) return;
-  const list = document.getElementById("scriptsList");
-  list.innerHTML = state.scripts
-    .map(
-      (s) => `
-    <div class="list-item ${selectedScriptId === s.id ? "active" : ""}" onclick="selectScript(${s.id})">
-      <div class="list-item-title">${escHtml(s.name)}</div>
-      <div class="list-item-sub">${escHtml(s.description || "Tanpa deskripsi")}</div>
-    </div>`
-    )
-    .join("");
+  if (!state || !isOwner) return;
+  const listEl = document.getElementById("scriptsList");
+  const scripts = state.scripts || [];
+  const cntEl = document.getElementById("scriptsCountPill");
+  if (cntEl) cntEl.textContent = String(scripts.length);
+  if (!listEl) return;
 
-  if (selectedScriptId === null && state.scripts.length > 0) {
-    selectScript(state.scripts[0].id);
+  const q = (document.getElementById("scriptSearchInput")?.value || "").toLowerCase().trim();
+  const profiles = state.profiles || [];
+  const filtered = scripts.filter(
+    (s) => !q || `${s.name} ${s.description || ""}`.toLowerCase().includes(q)
+  );
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="muted-xs" style="padding:14px 10px;text-align:center;">No scripts found.</div>`;
+  } else {
+    listEl.innerHTML = filtered
+      .map((s) => {
+        const lineCnt = (s.code || "").split("\n").length;
+        const usedBy = profiles.filter((p) => p.script_id === s.id).length;
+        return `
+      <button type="button" class="nf-ide-item ${selectedScriptId === s.id ? "active" : ""}" onclick="selectScript(${s.id})">
+        <div class="nf-ide-item-row">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${selectedScriptId === s.id ? "#34d399" : "#64748b"}" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(s.name)}</span>
+        </div>
+        <div class="nf-ide-item-meta mono">
+          <span>${lineCnt} lines</span>
+          <span>${usedBy > 0 ? `${usedBy} ${usedBy === 1 ? "profile" : "profiles"}` : "unused"}</span>
+        </div>
+      </button>`;
+      })
+      .join("");
+  }
+
+  if (selectedScriptId === null && scripts.length > 0) {
+    selectScript(scripts[0].id);
   }
 }
 
+function syncScriptEditorMeta() {
+  const ta = document.getElementById("scriptCode");
+  const gutter = document.getElementById("scriptLineGutter");
+  if (!ta || !gutter) return;
+  const code = ta.value || "";
+  const lines = code.split("\n").length;
+  let nums = "";
+  for (let i = 1; i <= lines; i++) {
+    nums += i === lines ? String(i) : `${i}\n`;
+  }
+  gutter.textContent = nums;
+  syncScriptGutterScroll();
+  syncScriptCursorMeta();
+}
+
+function syncScriptGutterScroll() {
+  const ta = document.getElementById("scriptCode");
+  const gutter = document.getElementById("scriptLineGutter");
+  if (ta && gutter) gutter.scrollTop = ta.scrollTop;
+}
+
+function syncScriptCursorMeta() {
+  const ta = document.getElementById("scriptCode");
+  const st = document.getElementById("scriptEditorStatus");
+  if (!ta || !st) return;
+  const code = ta.value || "";
+  const pos = ta.selectionStart || 0;
+  const before = code.slice(0, pos);
+  const ln = before.split("\n").length;
+  const col = pos - before.lastIndexOf("\n");
+  const totalLines = code.split("\n").length;
+  const kb = (new Blob([code]).size / 1024).toFixed(1);
+  st.textContent = `Ln ${ln}, Col ${col} · ${totalLines} lines · ${kb} KB · Ctrl+S to save`;
+}
+
+function handleScriptEditorKeydown(ev) {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+    ev.preventDefault();
+    saveCurrentScript();
+    return;
+  }
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    const ta = ev.target;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = start + 2;
+    syncScriptEditorMeta();
+  }
+}
+
+function copyCurrentScriptCode() {
+  const code = document.getElementById("scriptCode")?.value || "";
+  navigator.clipboard.writeText(code);
+  showToast("Script copied.");
+}
+
 function selectScript(id) {
-  const s = state.scripts.find((x) => x.id === id);
+  const s = (state?.scripts || []).find((x) => x.id === id);
   if (!s) return;
   selectedScriptId = s.id;
-  document.getElementById("scriptEditorTitle").textContent = `Edit: ${s.name}`;
   document.getElementById("scriptName").value = s.name;
   document.getElementById("scriptDesc").value = s.description || "";
   document.getElementById("scriptCode").value = s.code;
   document.getElementById("btnDeleteScript").classList.remove("hidden");
+  syncScriptEditorMeta();
   renderScriptsList();
 }
 
 function newScriptForm() {
   selectedScriptId = 0;
-  document.getElementById("scriptEditorTitle").textContent = "Skrip Luau Baru";
   document.getElementById("scriptName").value = "";
   document.getElementById("scriptDesc").value = "";
   document.getElementById("scriptCode").value =
-    '-- Skrip Luau baru\nwhile true do\n    task.wait(10)\nend\n';
+    "-- New Luau script\nwhile true do\n  task.wait(10)\nend\n";
   document.getElementById("btnDeleteScript").classList.add("hidden");
+  syncScriptEditorMeta();
   renderScriptsList();
+  document.getElementById("scriptName")?.focus();
 }
 
 function insertTrackStatsHelper() {
-  const snippet = `\nlocal HttpService = game:GetService("HttpService")\nlocal function reportStats(primary, secondary, activity)\n    print("[TRACKSTATS] " .. HttpService:JSONEncode({\n        primary = tostring(primary),\n        secondary = tostring(secondary),\n        activity = tostring(activity),\n    }))\nend\n`;
+  const snippet = `local HttpService = game:GetService("HttpService")\nlocal function reportStats(primary, secondary, activity)\n  print("[TRACKSTATS] " .. HttpService:JSONEncode({\n    primary = tostring(primary),\n    secondary = tostring(secondary),\n    activity = tostring(activity),\n  }))\nend\n\n`;
   const ta = document.getElementById("scriptCode");
-  ta.value = snippet + "\n" + ta.value;
+  ta.value = snippet + ta.value;
+  syncScriptEditorMeta();
 }
 
 async function saveCurrentScript() {
@@ -2214,15 +2409,15 @@ async function saveCurrentScript() {
     description: document.getElementById("scriptDesc").value.trim(),
     code: document.getElementById("scriptCode").value,
   };
-  if (!payload.name || !payload.code.trim()) return showToast("Nama dan kode skrip wajib diisi.", true);
+  if (!payload.name || !payload.code.trim()) return showToast("Script name and code are required.", true);
   try {
     if (selectedScriptId && selectedScriptId > 0) {
       await api(`/api/scripts/${selectedScriptId}`, { method: "PUT", body: JSON.stringify(payload) });
-      showToast("Skrip diperbarui.");
+      showToast(`Saved '${payload.name}'.`);
     } else {
       const res = await api("/api/scripts", { method: "POST", body: JSON.stringify(payload) });
       selectedScriptId = res.id;
-      showToast("Skrip baru disimpan.");
+      showToast(`Created '${payload.name}'.`);
     }
     await refreshOnce();
     renderScriptsList();
@@ -2233,10 +2428,12 @@ async function saveCurrentScript() {
 
 async function deleteCurrentScript() {
   if (!selectedScriptId) return;
+  const s = (state?.scripts || []).find((x) => x.id === selectedScriptId);
+  if (!confirm(`Delete script '${s?.name || selectedScriptId}'?`)) return;
   try {
     await api(`/api/scripts/${selectedScriptId}`, { method: "DELETE" });
     selectedScriptId = null;
-    showToast("Skrip dihapus.");
+    showToast("Script deleted.");
     await refreshOnce();
     renderScriptsList();
   } catch (err) {
@@ -2940,7 +3137,7 @@ function renderProxies() {
   const tbody = document.getElementById("proxyTableBody");
   if (!tbody) return;
   if (customList.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Belum ada My Proxies. Vault dengan mode <strong>Smart Proxy</strong> tetap jalan otomatis tanpa ini.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">No custom proxies yet. Folders on Smart Proxy work automatically.</td></tr>`;
     return;
   }
   tbody.innerHTML = customList

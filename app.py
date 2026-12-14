@@ -837,8 +837,25 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         "accounts": accounts,
         "games": games_list,
         "vaults": vaults_list,
-        "scripts": db.list_scripts(),
-        "profiles": db.list_profiles(),
+        "scripts": db.list_scripts() if is_owner else [],
+        "profiles": (
+            db.list_profiles()
+            if is_owner
+            else [
+                {
+                    "id": p["id"],
+                    "name": p["name"],
+                    "place_id": p["place_id"],
+                    "afk": p["afk"],
+                    "afk_fps": p["afk_fps"],
+                    "no_physics": p["no_physics"],
+                    "no_game_scripts": p["no_game_scripts"],
+                    "lua_memory_mib": p["lua_memory_mib"],
+                    "stagger_seconds": p["stagger_seconds"],
+                }
+                for p in db.list_profiles()
+            ]
+        ),
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
         "game_settings": db.get_game_settings(user_id=uid),

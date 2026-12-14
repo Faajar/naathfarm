@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214l" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214n" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -17,29 +17,29 @@
         <div class="ws-sb-logo" style="width:40px;height:40px;font-size:15px;">NF</div>
         <div>
           <div style="font-size:20px;font-weight:800;letter-spacing:-0.02em;">NaathFarm</div>
-          <div class="muted-xs" id="authBrandSub">Automated Roblox Fleet Control</div>
+          <div class="muted-xs" id="authBrandSub">Sign in to continue</div>
         </div>
       </div>
 
       <!-- Mode A: First-Time Owner Setup -->
       <div id="authSetupBox" class="form-stack hidden">
         <div class="nf-sticky-banner" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);">
-          <strong>Setup Pertama Kali:</strong> Buat akun <strong>Owner</strong> kamu (Username &amp; Password). Semua Vault, akun, dan proxy yang sudah ada akan otomatis tersambung ke akun Owner ini.
+          <strong>First-time setup:</strong> Create your Owner account. Existing folders, accounts, and proxies will be linked automatically.
         </div>
         <div class="field">
-          <label>Username Owner</label>
-          <input type="text" id="setupUsername" placeholder="misal: naath" autocomplete="username" />
+          <label>Owner Username</label>
+          <input type="text" id="setupUsername" placeholder="e.g. naath" autocomplete="username" />
         </div>
         <div class="field">
-          <label>Password (min. 6 karakter)</label>
+          <label>Password (min. 6 characters)</label>
           <input type="password" id="setupPassword" placeholder="••••••••" autocomplete="new-password" />
         </div>
         <div class="field">
-          <label>Konfirmasi Password</label>
+          <label>Confirm Password</label>
           <input type="password" id="setupPassword2" placeholder="••••••••" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitOwnerSetup()" />
         </div>
         <div id="authSetupError" class="error-banner hidden"></div>
-        <button class="btn btn-cyan" style="width:100%;justify-content:center;padding:11px;" onclick="submitOwnerSetup()">Buat Akun Owner &amp; Masuk</button>
+        <button class="btn btn-cyan" style="width:100%;justify-content:center;padding:11px;" onclick="submitOwnerSetup()">Create Owner Account</button>
       </div>
 
       <!-- Mode B: Normal Sign In / Create Account -->
@@ -51,7 +51,7 @@
 
         <div class="field">
           <label>Username</label>
-          <input type="text" id="authUsername" placeholder="Username kamu" autocomplete="username" />
+          <input type="text" id="authUsername" placeholder="Enter username" autocomplete="username" />
         </div>
         <div class="field">
           <label>Password</label>
@@ -87,10 +87,10 @@
         </button>
 
         <div class="ws-sb-sec">
-          <span>Vaults</span>
+          <span>Folders</span>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="mono" id="sbFolderCount">0</span>
-            <button class="nf-sb-add" onclick="openVaultModal()" title="Create New Vault">+</button>
+            <button class="nf-sb-add" onclick="openVaultModal()" title="New Folder">+</button>
           </div>
         </div>
         <div id="sbFoldersList" class="ws-sb-folders"></div>
@@ -120,14 +120,16 @@
           <span class="ws-sb-pill" id="navProxyCount">0</span>
         </button>
 
-        <button class="nav-tab ws-sb-item" data-view="scripts">
+        <button class="nav-tab ws-sb-item nf-owner-nav hidden" data-view="scripts">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span>Scripts</span>
+          <span class="nf-owner-tag">OWNER</span>
         </button>
 
-        <button class="nav-tab ws-sb-item" data-view="profiles">
+        <button class="nav-tab ws-sb-item nf-owner-nav hidden" data-view="profiles">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
           <span>Profiles</span>
+          <span class="nf-owner-tag">OWNER</span>
         </button>
 
         <button class="nav-tab ws-sb-item nf-owner-nav hidden" id="navAdminGames" data-view="admin-games">
@@ -216,17 +218,17 @@
             <select id="launchProfileSelect"></select>
           </div>
           <div class="field-inline">
-            <label>Folder / Group</label>
+            <label>Folder</label>
             <select id="launchGroupSelect">
-              <option value="ALL">Semua Folder</option>
+              <option value="ALL">All Folders</option>
             </select>
           </div>
           <div class="field-inline">
-            <label>Worker Mode</label>
+            <label>Runner</label>
             <select id="launchTargetSelect">
-              <option value="local" selected>Local Farm (In-Game · ~45 MB/tab)</option>
-              <option value="remote">Remote Cloud Node</option>
-              <option value="naath-engine">Quick Auth Probe</option>
+              <option value="local" selected>Local Farm</option>
+              <option value="remote">VPS Cluster</option>
+              <option value="naath-engine">Quick Probe</option>
             </select>
           </div>
           <div class="profile-pills" id="activeProfilePills"></div>
@@ -246,24 +248,24 @@
       <!-- KPI Cards -->
       <div class="kpi-grid">
         <div class="card kpi-card">
-          <div class="kpi-label">Running Tabs</div>
+          <div class="kpi-label">Running</div>
           <div class="kpi-value text-cyan mono" id="kpiRunning">0</div>
-          <div class="kpi-sub mono" id="kpiTotalSub">dari 0 total akun</div>
+          <div class="kpi-sub mono" id="kpiTotalSub">of 0 accounts</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">Waiting / Joining</div>
+          <div class="kpi-label">Joining</div>
           <div class="kpi-value mono" id="kpiWaiting">0</div>
-          <div class="kpi-sub">antrean stagger &amp; handshake</div>
+          <div class="kpi-sub">in queue &amp; handshake</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">Issues (Auto-Swap)</div>
+          <div class="kpi-label">Issues</div>
           <div class="kpi-value text-red mono" id="kpiIssues">0</div>
-          <div class="kpi-sub mono" id="kpiSparesSub">0 spare siap tukar</div>
+          <div class="kpi-sub mono" id="kpiSparesSub">0 spares ready</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">Fleet RAM &amp; Host CPU</div>
+          <div class="kpi-label">Memory &amp; CPU</div>
           <div class="kpi-value mono" id="kpiRam">0 MB</div>
-          <div class="kpi-sub mono" id="kpiCpuSub">Avg 0 MB/tab · Host CPU 0%</div>
+          <div class="kpi-sub mono" id="kpiCpuSub">Avg 0 MB/tab · CPU 0%</div>
         </div>
       </div>
 
@@ -272,44 +274,44 @@
         <div class="card matrix-card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Tab Status Matrix</h2>
-              <p class="card-subtitle">Klik kotak untuk inspeksi konsol Luau, RAM, dan restart/stop per tab.</p>
+              <h2 class="card-title">Tab Matrix</h2>
+              <p class="card-subtitle">Click any tile to inspect logs, memory, or restart that tab.</p>
             </div>
             <div class="matrix-legend">
               <span><i class="dot dot-running"></i> Running</span>
-              <span><i class="dot dot-waiting"></i> Waiting/Joining</span>
+              <span><i class="dot dot-waiting"></i> Joining</span>
               <span><i class="dot dot-issue"></i> Issue</span>
-              <span><i class="dot dot-idle"></i> Idle/Spare</span>
+              <span><i class="dot dot-idle"></i> Idle</span>
             </div>
           </div>
           <div id="dotMatrix" class="dot-matrix"></div>
           <div id="matrixEmpty" class="empty-state hidden">
-            Belum ada akun di vault. Tambah akun di tab <strong>Accounts Vault</strong> atau klik <strong>Demo 60 Tabs</strong> di kanan atas untuk simulasi instan.
+            No accounts yet. Open <strong>Accounts</strong> to import cookies into a folder.
           </div>
         </div>
 
         <div class="card events-card">
           <div class="card-header">
-            <h2 class="card-title">Live Activity Feed</h2>
-            <span class="mono muted-xs">auto-update 1s</span>
+            <h2 class="card-title">Activity</h2>
+            <span class="mono muted-xs">live</span>
           </div>
           <div id="eventFeed" class="event-feed"></div>
         </div>
       </div>
 
-      <!-- TrackStats Table -->
+      <!-- Live Accounts Table -->
       <div class="card table-card">
         <div class="card-header table-header">
           <div>
-            <h2 class="card-title">Live Accounts <span class="text-cyan">(TrackStats)</span></h2>
-            <p class="card-subtitle">Metrik in-game otomatis masuk saat skrip Luau mencetak <code>[TRACKSTATS] {"primary":...}</code></p>
+            <h2 class="card-title">Live Accounts</h2>
+            <p class="card-subtitle">Real-time status, stats, and resource usage per account.</p>
           </div>
           <div class="table-filters">
-            <input type="text" id="tableSearch" class="input-sm" placeholder="Cari akun / aktivitas..." oninput="renderOverview()" />
+            <input type="text" id="tableSearch" class="input-sm" placeholder="Search accounts..." oninput="renderOverview()" />
             <div class="filter-pills" id="statusFilterPills">
               <button class="pill active" data-filter="all">All</button>
               <button class="pill" data-filter="running">Running</button>
-              <button class="pill" data-filter="waiting">Waiting</button>
+              <button class="pill" data-filter="waiting">Joining</button>
               <button class="pill" data-filter="issue">Issues</button>
               <button class="pill" data-filter="spare">Spares</button>
             </div>
@@ -320,9 +322,9 @@
             <thead>
               <tr>
                 <th>Account</th>
-                <th>Group</th>
-                <th>Primary Stat</th>
-                <th>Secondary Stat</th>
+                <th>Folder</th>
+                <th>Primary</th>
+                <th>Secondary</th>
                 <th>Activity</th>
                 <th>RAM</th>
                 <th>Uptime</th>
@@ -395,12 +397,12 @@
         <div class="ws-ts-header">
           <div>
             <h1 class="ws-ts-title">Track stats</h1>
-            <p class="ws-ts-sub">Live inventory snapshots, currencies, and farm progress across your games &amp; vaults.</p>
+            <p class="ws-ts-sub">Live inventory, currencies, and progress across your folders.</p>
             <div class="ws-game-pills" id="tsGameSwitcher"></div>
           </div>
           <div class="ws-ts-controls">
             <select id="tsFolderFilter" class="input-sm" onchange="renderTrackStatsView()">
-              <option value="ALL">All Vaults</option>
+              <option value="ALL">All Folders</option>
             </select>
             <div class="ws-gains-wrap">
               <span class="muted-xs">Gains</span>
@@ -515,11 +517,11 @@
       <div class="card hidden" id="universalGamePanel" style="margin-bottom:20px;">
         <div class="card-header">
           <div>
-            <h2 class="card-title" id="uniGameTitle">Universal Game Overview</h2>
-            <p class="card-subtitle" id="uniGameSub">Menampilkan semua TrackStats &amp; item custom dari skrip Luau game ini.</p>
+            <h2 class="card-title" id="uniGameTitle">Game Overview</h2>
+            <p class="card-subtitle" id="uniGameSub">Live stats and items reported by accounts in this game.</p>
           </div>
           <div class="btn-group">
-            <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ Buat Vault untuk Game Ini</button>
+            <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ New Folder</button>
           </div>
         </div>
         <div id="uniItemsGrid" class="nf-uni-grid"></div>
@@ -602,14 +604,14 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Game Settings <span class="text-cyan">(Anime Pixel Legends)</span></h2>
-            <p class="card-subtitle">Semua toggle di sini otomatis disuntikkan ke skrip Luau sebagai tabel global <code>NAATH_SETTINGS</code> saat Start / Restart.</p>
+            <h2 class="card-title">Game Settings <span class="text-cyan">· Anime Pixel Legends</span></h2>
+            <p class="card-subtitle">Changes apply to your accounts on the next start or restart.</p>
           </div>
           <div class="btn-group">
             <input type="text" id="gsFilterInput" class="input-sm" placeholder="Filter settings..." oninput="renderGameSettings()" />
-            <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()">Export JSON</button>
-            <button class="btn btn-ghost btn-sm" onclick="importGameSettings()">Import JSON</button>
-            <button class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Simpan Settings</button>
+            <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()">Export</button>
+            <button class="btn btn-ghost btn-sm" onclick="importGameSettings()">Import</button>
+            <button class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Save</button>
           </div>
         </div>
 
@@ -625,77 +627,57 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW: MULTI-VAULT ACCOUNTS ==================== -->
+    <!-- ==================== VIEW: FOLDERS & ACCOUNTS ==================== -->
     <section id="view-accounts" class="view">
       <div class="ws-ts-header" style="margin-bottom:14px;">
         <div>
-          <h1 class="ws-ts-title">Accounts Vaults</h1>
-          <p class="ws-ts-sub">Kelola banyak Vault terenkripsi <strong>AES-256-GCM</strong> terpisah per game, kategori, atau batch akun.</p>
+          <h1 class="ws-ts-title">Accounts</h1>
+          <p class="ws-ts-sub">Group accounts by folder, check cookies, and manage proxy routing.</p>
         </div>
         <div class="btn-group">
-          <button class="btn btn-cyan btn-sm" onclick="openVaultModal()">+ New Vault</button>
+          <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ New Folder</button>
+          <button class="btn btn-cyan btn-sm" onclick="openImportAccountsModal()">+ Import Accounts</button>
         </div>
       </div>
 
-      <!-- Vault Selector Cards Strip -->
+      <!-- Folder Cards Strip -->
       <div id="vaultsGrid" class="nf-vaults-grid"></div>
 
-      <div class="two-col">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">Import Akun ke Vault</h2>
-              <p class="card-subtitle">Cookie langsung dienkripsi <strong>AES-256-GCM</strong> di disk dan tidak pernah ditampilkan kembali.</p>
-            </div>
+      <!-- Full-Width Accounts Table Card -->
+      <div class="card table-card" style="padding:0;overflow:hidden;">
+        <div class="nf-acc-toolbar">
+          <div class="nf-acc-toolbar-left">
+            <h2 class="card-title" id="vaultListTitle" style="margin:0;">All Accounts</h2>
+            <span class="ws-sb-pill" id="vaultShownCount" style="margin-left:0;">0</span>
           </div>
-          <div class="form-stack">
-            <div class="field">
-              <label>Target Vault</label>
-              <select id="importVaultSelect"></select>
+          <div class="nf-acc-toolbar-right">
+            <input type="text" id="accSearchInput" class="input-sm" style="width:180px;" placeholder="Search username..." oninput="renderVault()" />
+            <div class="filter-pills" id="accStatusFilterPills">
+              <button class="pill active" data-accfilter="all" onclick="setAccFilter('all')">All</button>
+              <button class="pill" data-accfilter="running" onclick="setAccFilter('running')">Running</button>
+              <button class="pill" data-accfilter="valid" onclick="setAccFilter('valid')">Valid</button>
+              <button class="pill" data-accfilter="issue" onclick="setAccFilter('issue')">Issues</button>
+              <button class="pill" data-accfilter="spare" onclick="setAccFilter('spare')">Spare</button>
             </div>
-            <div class="field checkbox-field">
-              <label class="checkbox-label">
-                <input type="checkbox" id="importIsSpare" />
-                <span>Masukkan sebagai <strong>Spare Pool</strong> (cadangan Auto-Swap)</span>
-              </label>
-            </div>
-            <div class="field">
-              <label>Bulk Paste Akun (format bebas — <code>usn:cookie</code>, <code>usn:pw:cookie</code>, atau <code>cookie</code> saja)</label>
-              <textarea id="bulkCookiesInput" rows="8" class="mono" placeholder="akun1:_|WARNING:-DO-NOT-SHARE-THIS...&#10;akun2:password123:_|WARNING:-DO-NOT-SHARE-THIS...&#10;_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
-            </div>
-            <div class="form-actions">
-              <button class="btn btn-cyan" onclick="bulkImportAccounts()">Enkripsi &amp; Simpan ke Vault</button>
-            </div>
+            <button class="btn btn-ghost btn-sm" id="btnCheckCookies" onclick="checkAllCookies()">Check Cookies</button>
+            <button class="btn btn-danger-ghost btn-sm" onclick="deleteIssueAccounts()">Remove Issues</button>
           </div>
         </div>
-
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title" id="vaultListTitle">Daftar Akun Tersimpan</h2>
-              <p class="card-subtitle" id="vaultListSub">Hanya menampilkan fingerprint SHA-256 (10 karakter) demi keamanan.</p>
-            </div>
-            <div class="btn-group">
-              <button class="btn btn-cyan btn-sm" id="btnCheckCookies" onclick="checkAllCookies()">Check Cookies</button>
-              <button class="btn btn-danger-ghost btn-sm" onclick="deleteIssueAccounts()">Hapus Bermasalah</button>
-            </div>
-          </div>
-          <div class="table-wrap compact-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Label</th>
-                  <th>Vault</th>
-                  <th>Proxy</th>
-                  <th>Status</th>
-                  <th>Fingerprint</th>
-                  <th>Role</th>
-                  <th class="text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody id="vaultTableBody"></tbody>
-            </table>
-          </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Folder</th>
+                <th>Proxy</th>
+                <th>Status</th>
+                <th>Activity</th>
+                <th>Role</th>
+                <th class="text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="vaultTableBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -723,11 +705,11 @@
         <div class="ws-ts-header" style="margin-bottom:16px;">
           <div>
             <h1 class="ws-ts-title">Smart Proxy</h1>
-            <p class="ws-ts-sub">Pool bawaan <strong>Smart Proxy</strong> — otomatis pilih proxy sticky paling sehat &amp; rendah ping untuk tiap akun dengan failover otomatis.</p>
+            <p class="ws-ts-sub">Automatic sticky proxy pool with health checks and failover per account.</p>
           </div>
           <div class="btn-group">
             <button class="btn btn-ghost btn-sm" id="btnSpreadSmart" onclick="spreadAccountsProxies()">Spread Evenly</button>
-            <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Smart Pool</button>
+            <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Pool</button>
           </div>
         </div>
 
@@ -758,8 +740,8 @@
         <div class="card" style="margin-bottom:18px;">
           <div class="card-header">
             <div>
-              <h2 class="card-title">Country Availability &amp; Load</h2>
-              <p class="card-subtitle">Status real-time per negara — pilih mode <strong>Smart Proxy</strong> (otomatis) atau <strong>Chosen Countries</strong> di pengaturan tiap Vault.</p>
+              <h2 class="card-title">Country Availability</h2>
+              <p class="card-subtitle">Live load per region. Choose Smart Proxy or specific countries in any folder's settings.</p>
             </div>
             <span class="mono muted-xs" id="spBridgePill">Bridge: active</span>
           </div>
@@ -929,7 +911,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">When traffic runs out</h2>
-              <p class="card-subtitle">Atur perilaku akun Premium Vault secara otomatis saat kuota GB mencapai batas.</p>
+              <p class="card-subtitle">Choose what happens to Premium folders when quota runs out.</p>
             </div>
           </div>
           <div class="nf-radio-grid">
@@ -1019,45 +1001,45 @@
         <div class="ws-ts-header" style="margin-bottom:14px;">
           <div>
             <h1 class="ws-ts-title">My Proxies</h1>
-            <p class="ws-ts-sub">Proxy milikmu sendiri untuk Vault yang diset ke mode <strong>My Proxies</strong>. Vault dengan mode <strong>Smart Proxy</strong> tidak perlu mengisi ini.</p>
+            <p class="ws-ts-sub">Custom proxies for folders set to <strong>My Proxies</strong>. Folders using Smart Proxy don't need this.</p>
           </div>
           <div class="btn-group">
             <button class="btn btn-ghost btn-sm" onclick="spreadAccountsProxies()">Spread Evenly</button>
-            <button class="btn btn-cyan btn-sm" id="btnTestCustomProxies" onclick="testProxiesNow('custom')">Test My Proxies</button>
+            <button class="btn btn-cyan btn-sm" id="btnTestCustomProxies" onclick="testProxiesNow('custom')">Test Proxies</button>
           </div>
         </div>
 
         <div class="nf-sticky-banner" style="margin-bottom:16px;">
-          <strong>Gunakan Sticky Proxy (IP tetap minimal 30 menit).</strong> Rotating proxy (ganti IP tiap koneksi) bikin akun disconnect &amp; rejoin terus. Mendukung <code>socks5h://token:x@host:port</code>, <code>https://token.host:port</code> (URnetwork), <code>http://user:pass@ip:port</code>, dan <code>ip:port:user:pass</code>.
+          <strong>Use sticky proxies (30m+ IP lifetime).</strong> Rotating per-request proxies cause disconnects. Supports <code>socks5h://</code>, <code>https://</code>, <code>http://user:pass@ip:port</code>, and <code>ip:port:user:pass</code>.
         </div>
 
         <div class="two-col">
           <div class="card">
             <div class="card-header">
               <div>
-                <h2 class="card-title">Tambah My Proxies (AES-256-GCM)</h2>
-                <p class="card-subtitle">Kredensial langsung dienkripsi dan tidak pernah ditampilkan ulang.</p>
+                <h2 class="card-title">Add Proxies</h2>
+                <p class="card-subtitle">Credentials are stored encrypted and never shown again.</p>
               </div>
-              <span class="mono muted-xs" id="proxyValidCount">0 baris</span>
+              <span class="mono muted-xs" id="proxyValidCount">0 lines</span>
             </div>
             <div class="form-stack">
               <div class="form-row-2">
                 <div class="field">
-                  <label>Group Proxy</label>
-                  <input type="text" id="importProxyGroup" value="Default" placeholder="misal: UR-SG / Residential-ID" />
+                  <label>Group</label>
+                  <input type="text" id="importProxyGroup" value="Default" placeholder="e.g. SG-Pool" />
                 </div>
                 <div class="field">
-                  <label>Kode Negara (opsional)</label>
+                  <label>Country (optional)</label>
                   <input type="text" id="importProxyCountry" placeholder="SG / US / ID" maxlength="4" class="mono" />
                 </div>
               </div>
               <div class="field">
-                <label>Paste Proxy (1 per baris)</label>
-                <textarea id="bulkProxiesInput" rows="7" class="mono" oninput="updateProxyLineCount()" placeholder="socks5h://<token>:x@<host>:1080&#10;https://<token>.<host>:443&#10;123.45.67.89:8080:myuser:mypass"></textarea>
+                <label>Proxies (one per line)</label>
+                <textarea id="bulkProxiesInput" rows="7" class="mono" oninput="updateProxyLineCount()" placeholder="socks5h://token:x@host:1080&#10;https://token.host:443&#10;123.45.67.89:8080:user:pass"></textarea>
               </div>
               <div class="form-actions">
-                <button class="btn btn-cyan" onclick="bulkImportProxies('custom')">Enkripsi &amp; Simpan Proxy</button>
-                <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies('custom')" style="margin-left:8px;">Hapus Semua</button>
+                <button class="btn btn-cyan" onclick="bulkImportProxies('custom')">Save Proxies</button>
+                <button class="btn btn-danger-ghost btn-sm" onclick="clearAllProxies('custom')" style="margin-left:8px;">Clear All</button>
               </div>
             </div>
           </div>
@@ -1065,8 +1047,8 @@
           <div class="card">
             <div class="card-header">
               <div>
-                <h2 class="card-title">Daftar My Proxies</h2>
-                <p class="card-subtitle">Klik <strong>Test</strong> untuk cek ping real-time, Exit IP, &amp; deteksi negara otomatis.</p>
+                <h2 class="card-title">Saved Proxies</h2>
+                <p class="card-subtitle">Run Test to check ping, exit IP, and region.</p>
               </div>
             </div>
             <div class="table-wrap compact-scroll">
@@ -1075,10 +1057,10 @@
                   <tr>
                     <th>Endpoint</th>
                     <th>Group</th>
-                    <th>Country / Ping</th>
-                    <th>Health</th>
-                    <th>Acc</th>
-                    <th class="text-right">Aksi</th>
+                    <th>Region / Ping</th>
+                    <th>Status</th>
+                    <th>Accounts</th>
+                    <th class="text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="proxyTableBody"></tbody>
@@ -1089,44 +1071,65 @@
       </div>
     </section>
 
-    <!-- ==================== VIEW: SCRIPTS (LUAU) ==================== -->
+    <!-- ==================== VIEW: SCRIPTS (LUAU · OWNER ONLY) ==================== -->
     <section id="view-scripts" class="view">
-      <div class="scripts-layout">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Skrip Luau</h2>
-            <button class="btn-xs btn-cyan" onclick="newScriptForm()">+ Baru</button>
+      <div class="ws-ts-header" style="margin-bottom:14px;">
+        <div>
+          <h1 class="ws-ts-title">Scripts <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER</span></h1>
+          <p class="ws-ts-sub">Server-side Luau scripts. Regular users cannot view or fetch script source code.</p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-cyan btn-sm" onclick="newScriptForm()">+ New Script</button>
+        </div>
+      </div>
+
+      <div class="nf-ide-shell">
+        <div class="nf-ide-sidebar">
+          <div class="nf-ide-sb-head">
+            <div class="nf-ide-sb-top">
+              <span>Explorer</span>
+              <span class="mono" id="scriptsCountPill">0</span>
+            </div>
+            <input type="text" id="scriptSearchInput" class="input-sm" style="width:100%;" placeholder="Filter scripts..." oninput="renderScriptsList()" />
           </div>
-          <div id="scriptsList" class="item-list"></div>
+          <div id="scriptsList" class="nf-ide-list"></div>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title" id="scriptEditorTitle">Editor Skrip Luau</h2>
-              <p class="card-subtitle">Dijalankan langsung oleh NaathFarm Runtime dengan batas memori sesuai profile.</p>
+        <div class="nf-ide-main">
+          <div class="nf-ide-toolbar">
+            <div class="nf-ide-meta-inputs">
+              <input type="text" id="scriptName" class="nf-ide-name-input" placeholder="Script name" />
+              <input type="text" id="scriptDesc" class="nf-ide-desc-input" placeholder="Add a short note..." />
             </div>
             <div class="btn-group">
-              <button class="btn btn-ghost btn-sm" onclick="insertTrackStatsHelper()">+ Snippet TrackStats</button>
-              <button class="btn btn-danger-ghost btn-sm hidden" id="btnDeleteScript" onclick="deleteCurrentScript()">Hapus</button>
-              <button class="btn btn-cyan btn-sm" onclick="saveCurrentScript()">Simpan Skrip</button>
+              <button class="btn btn-ghost btn-sm" onclick="insertTrackStatsHelper()" title="Insert TrackStats helper">+ TrackStats</button>
+              <button class="btn btn-ghost btn-sm" onclick="copyCurrentScriptCode()">Copy</button>
+              <button class="btn btn-danger-ghost btn-sm hidden" id="btnDeleteScript" onclick="deleteCurrentScript()">Delete</button>
+              <button class="btn btn-cyan btn-sm" onclick="saveCurrentScript()">Save</button>
             </div>
           </div>
-          <div class="form-stack">
-            <div class="form-row-2">
-              <div class="field">
-                <label>Nama Skrip</label>
-                <input type="text" id="scriptName" placeholder="misal: AutoFarm Event" />
-              </div>
-              <div class="field">
-                <label>Deskripsi Singkat</label>
-                <input type="text" id="scriptDesc" placeholder="Keterangan fungsi skrip..." />
-              </div>
-            </div>
-            <div class="field">
-              <label>Kode Luau</label>
-              <textarea id="scriptCode" rows="16" class="code-editor mono" spellcheck="false"></textarea>
-            </div>
+
+          <div class="nf-ide-editor-wrap">
+            <pre id="scriptLineGutter" class="nf-ide-gutter" aria-hidden="true">1</pre>
+            <textarea
+              id="scriptCode"
+              class="nf-ide-textarea"
+              spellcheck="false"
+              placeholder="-- Write Luau script here..."
+              oninput="syncScriptEditorMeta()"
+              onscroll="syncScriptGutterScroll()"
+              onkeyup="syncScriptCursorMeta()"
+              onclick="syncScriptCursorMeta()"
+              onkeydown="handleScriptEditorKeydown(event)"
+            ></textarea>
+          </div>
+
+          <div class="nf-ide-statusbar">
+            <span class="nf-ide-lock">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Server-side only · Hidden from members
+            </span>
+            <span id="scriptEditorStatus">Luau · 1 line · Ctrl+S to save</span>
           </div>
         </div>
       </div>
@@ -1246,8 +1249,8 @@
     <section id="view-admin-games" class="view">
       <div class="ws-ts-header" style="margin-bottom:16px;">
         <div>
-          <h1 class="ws-ts-title">Game Catalog <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER ONLY</span></h1>
-          <p class="ws-ts-sub">Hanya Owner yang bisa menambah, mengedit, menyembunyikan, atau menghapus game. User lain hanya bisa memilih game yang kamu aktifkan di sini.</p>
+          <h1 class="ws-ts-title">Game Catalog <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER</span></h1>
+          <p class="ws-ts-sub">Control which games appear in Track Stats and folder settings.</p>
         </div>
         <div class="btn-group">
           <button class="btn btn-cyan btn-sm" onclick="openGameModal()">+ Add Game</button>
@@ -1257,8 +1260,8 @@
       <div class="card table-card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Daftar Game Tersedia di NaathFarm</h2>
-            <p class="card-subtitle">Status <strong>Published</strong> tampil ke semua user di TrackStats &amp; pilihan Vault. Status <strong>Hidden</strong> disembunyikan dari user.</p>
+            <h2 class="card-title">Games</h2>
+            <p class="card-subtitle">Published games are available to all users; hidden games stay private.</p>
           </div>
           <span class="mono muted-xs" id="adminGamesCount">0 games</span>
         </div>
@@ -1268,10 +1271,10 @@
               <tr>
                 <th>Game</th>
                 <th>Place ID</th>
-                <th>TrackStats Mode</th>
-                <th>Vaults / Akun</th>
-                <th>Visibilitas User</th>
-                <th class="text-right">Aksi Owner</th>
+                <th>Mode</th>
+                <th>Folders / Accounts</th>
+                <th>Visibility</th>
+                <th class="text-right">Actions</th>
               </tr>
             </thead>
             <tbody id="adminGamesBody"></tbody>
@@ -1284,8 +1287,8 @@
     <section id="view-admin-users" class="view">
       <div class="ws-ts-header" style="margin-bottom:16px;">
         <div>
-          <h1 class="ws-ts-title">Users &amp; Quotas <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER ONLY</span></h1>
-          <p class="ws-ts-sub">Kelola kuota tab &amp; masa sewa mingguan customer (siap dihubungkan ke Payment Gateway Rupiah nanti).</p>
+          <h1 class="ws-ts-title">Users <span class="nf-owner-tag" style="vertical-align:middle;font-size:11px;padding:3px 8px;">OWNER</span></h1>
+          <p class="ws-ts-sub">Manage member tab limits and active duration.</p>
         </div>
       </div>
 
@@ -1293,8 +1296,8 @@
       <div class="card table-card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">Daftar Customer &amp; Kuota Tab</h2>
-            <p class="card-subtitle">Setiap customer punya Vault, Accounts, My Proxies, dan TrackStats terisolasi 100%.</p>
+            <h2 class="card-title">Members</h2>
+            <p class="card-subtitle">Each user has isolated folders, accounts, proxies, and stats.</p>
           </div>
           <span class="mono muted-xs" id="adminUsersCount">0 users</span>
         </div>
@@ -1304,11 +1307,11 @@
               <tr>
                 <th>Username</th>
                 <th>Role</th>
-                <th>Tabs (Active / Max)</th>
-                <th>Vaults / Akun</th>
-                <th>Masa Aktif</th>
+                <th>Tabs</th>
+                <th>Folders / Accounts</th>
+                <th>Expires</th>
                 <th>Status</th>
-                <th class="text-right">Aksi Owner</th>
+                <th class="text-right">Actions</th>
               </tr>
             </thead>
             <tbody id="adminUsersBody"></tbody>
@@ -1320,8 +1323,8 @@
 
       <footer class="footer">
         <div class="footer-inner">
-          <span>NaathFarm · Automated Fleet Control</span>
-          <span class="mono muted-xs">AES-256-GCM Encrypted Vault</span>
+          <span>NaathFarm</span>
+          <span class="mono muted-xs">v1.0</span>
         </div>
       </footer>
     </div><!-- /app-main -->
@@ -1394,77 +1397,108 @@
     </div>
   </div>
 
-  <!-- Create / Edit Vault Modal -->
-  <div id="vaultModal" class="modal-backdrop hidden" onclick="if(event.target.id==='vaultModal') closeVaultModal()">
+  <!-- Import Accounts Modal -->
+  <div id="importAccountsModal" class="modal-backdrop hidden" onclick="if(event.target.id==='importAccountsModal') closeImportAccountsModal()">
     <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3 id="vaultModalTitle">Buat Vault Baru</h3>
-          <div class="muted-xs">Pisahkan stok akun berdasarkan game, batch farm, atau akun cadangan.</div>
+          <h3>Import Accounts</h3>
+          <div class="muted-xs">Paste one account per line. Cookies are stored encrypted.</div>
         </div>
-        <button class="btn-icon" onclick="closeVaultModal()">✕</button>
+        <button class="btn-icon" onclick="closeImportAccountsModal()">✕</button>
       </div>
       <div class="form-stack" style="padding:18px 20px;">
-        <input type="hidden" id="vaultEditId" />
         <div class="field">
-          <label>Nama Vault</label>
-          <input type="text" id="vaultNameInput" placeholder="misal: Blox Fruits Batch 1 / APL Main" />
-        </div>
-        <div class="form-row-2">
-          <div class="field">
-            <label>Game Tertaut</label>
-            <select id="vaultGameSelect"></select>
-          </div>
-          <div class="field">
-            <label>Warna Penanda</label>
-            <select id="vaultColorSelect">
-              <option value="#10b981">Emerald (#10b981)</option>
-              <option value="#06b6d4">Cyan (#06b6d4)</option>
-              <option value="#a855f7">Violet (#a855f7)</option>
-              <option value="#f59e0b">Amber (#f59e0b)</option>
-              <option value="#f43f5e">Rose (#f43f5e)</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row-2">
-          <div class="field">
-            <label>Mode Proxy Vault</label>
-            <select id="vaultProxyModeSelect" onchange="toggleVaultProxyFields()">
-              <option value="smart">Smart Proxy — Auto (Recommended)</option>
-              <option value="countries">Smart Proxy — Chosen Countries</option>
-              <option value="premium">Premium Proxy — Residential Sticky (Per-GB)</option>
-              <option value="custom">My Proxies — Custom Group</option>
-              <option value="direct">Direct — Tanpa Proxy</option>
-            </select>
-          </div>
-          <div class="field hidden" id="vaultProxyGroupWrap">
-            <label>Nama Group My Proxies</label>
-            <input type="text" id="vaultProxyGroupInput" value="Default" placeholder="Default" />
-          </div>
-        </div>
-        <div class="field hidden" id="vaultProxyCountriesWrap">
-          <label>Pilih Negara (klik untuk pilih/batal)</label>
-          <div id="vaultCountryPicker" class="nf-country-picker"></div>
+          <label>Folder</label>
+          <select id="importVaultSelect"></select>
         </div>
         <div class="field">
-          <label>Catatan (Opsional)</label>
-          <input type="text" id="vaultNotesInput" placeholder="misal: 50 akun farm gem + proxy residential" />
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label>Accounts (<code>user:cookie</code>, <code>user:pass:cookie</code>, or <code>cookie</code>)</label>
+            <span class="mono muted-xs" id="importLineCount">0 lines</span>
+          </div>
+          <textarea id="bulkCookiesInput" rows="9" class="mono" oninput="updateImportLineCount()" placeholder="user1:_|WARNING:-DO-NOT-SHARE-THIS...&#10;user2:pass123:_|WARNING:-DO-NOT-SHARE-THIS...&#10;_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
+        </div>
+        <div class="field checkbox-field">
+          <label class="checkbox-label">
+            <input type="checkbox" id="importIsSpare" />
+            <span>Add to <strong>Spare Pool</strong> (backup for auto-swap)</span>
+          </label>
         </div>
         <div class="form-actions" style="justify-content:flex-end;">
-          <button class="btn btn-ghost btn-sm" onclick="closeVaultModal()">Batal</button>
-          <button class="btn btn-cyan btn-sm" onclick="saveVaultForm()">Simpan Vault</button>
+          <button class="btn btn-ghost btn-sm" onclick="closeImportAccountsModal()">Cancel</button>
+          <button class="btn btn-cyan btn-sm" onclick="bulkImportAccounts()">Import Accounts</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Account / Redeem Key / Logout Modal -->
+  <!-- Create / Edit Folder Modal -->
+  <div id="vaultModal" class="modal-backdrop hidden" onclick="if(event.target.id==='vaultModal') closeVaultModal()">
+    <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="vaultModalTitle">New Folder</h3>
+          <div class="muted-xs">Group accounts by game, batch, or proxy setup.</div>
+        </div>
+        <button class="btn-icon" onclick="closeVaultModal()">✕</button>
+      </div>
+      <div class="form-stack" style="padding:18px 20px;">
+        <input type="hidden" id="vaultEditId" />
+        <input type="hidden" id="vaultColorSelect" value="#10b981" />
+        <div class="field">
+          <label>Folder Name</label>
+          <input type="text" id="vaultNameInput" placeholder="e.g. Main / Batch 1 / Event Farm" />
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Game</label>
+            <select id="vaultGameSelect"></select>
+          </div>
+          <div class="field">
+            <label>Color</label>
+            <div id="vaultColorSwatches" class="nf-swatch-row"></div>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="field">
+            <label>Proxy Mode</label>
+            <select id="vaultProxyModeSelect" onchange="toggleVaultProxyFields()">
+              <option value="smart">Smart Proxy — Auto</option>
+              <option value="countries">Smart Proxy — Chosen Countries</option>
+              <option value="premium">Premium Proxy — Residential</option>
+              <option value="custom">My Proxies — Custom Group</option>
+              <option value="direct">Direct — No Proxy</option>
+            </select>
+          </div>
+          <div class="field hidden" id="vaultProxyGroupWrap">
+            <label>Proxy Group</label>
+            <input type="text" id="vaultProxyGroupInput" value="Default" placeholder="Default" />
+          </div>
+        </div>
+        <div class="field hidden" id="vaultProxyCountriesWrap">
+          <label>Countries</label>
+          <div id="vaultCountryPicker" class="nf-country-picker"></div>
+        </div>
+        <div class="field">
+          <label>Note (optional)</label>
+          <input type="text" id="vaultNotesInput" placeholder="Optional note for this folder" />
+        </div>
+        <div class="form-actions" style="justify-content:flex-end;">
+          <button class="btn btn-ghost btn-sm" onclick="closeVaultModal()">Cancel</button>
+          <button class="btn btn-cyan btn-sm" onclick="saveVaultForm()">Save Folder</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Account / Logout Modal -->
   <div id="ownerAuthModal" class="modal-backdrop hidden" onclick="if(event.target.id==='ownerAuthModal') closeOwnerAuthModal()">
     <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3 id="ownerAuthTitle">Akun Saya</h3>
-          <div class="muted-xs" id="ownerAuthSub">Informasi paket tab, redeem License Key, atau logout.</div>
+          <h3 id="ownerAuthTitle">Account</h3>
+          <div class="muted-xs" id="ownerAuthSub">Plan status and session controls</div>
         </div>
         <button class="btn-icon" onclick="closeOwnerAuthModal()">✕</button>
       </div>
@@ -1472,7 +1506,7 @@
         <div class="nf-sticky-banner" id="acctModalSummary" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.06);"></div>
         <div class="form-actions" style="justify-content:space-between;margin-top:6px;">
           <button class="btn btn-danger-ghost btn-sm" onclick="logoutCurrentUser()">Sign Out</button>
-          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Tutup</button>
+          <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Close</button>
         </div>
       </div>
     </div>
@@ -1483,55 +1517,50 @@
     <div class="modal-drawer nf-mini-modal" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3 id="gameModalTitle">Tambah Game Baru</h3>
-          <div class="muted-xs">Game yang kamu tambahkan akan otomatis muncul di pilihan TrackStats &amp; Vault semua user.</div>
+          <h3 id="gameModalTitle">Add Game</h3>
+          <div class="muted-xs">Published games appear in Track Stats and folder settings.</div>
         </div>
         <button class="btn-icon" onclick="closeGameModal()">✕</button>
       </div>
       <div class="form-stack" style="padding:18px 20px;">
         <input type="hidden" id="gameEditId" />
+        <input type="hidden" id="gameAccentSelect" value="#10b981" />
         <div class="field">
-          <label>Nama Game</label>
-          <input type="text" id="gameNameInput" placeholder="misal: Blox Fruits / Fisch / Pet Simulator 99" />
+          <label>Game Name</label>
+          <input type="text" id="gameNameInput" placeholder="e.g. Blox Fruits / Fisch" />
         </div>
         <div class="form-row-2">
           <div class="field">
             <label>Place ID</label>
-            <input type="number" id="gamePlaceInput" placeholder="misal: 2753915549" />
+            <input type="number" id="gamePlaceInput" placeholder="e.g. 2753915549" />
           </div>
           <div class="field">
-            <label>Mode TrackStats</label>
+            <label>Layout Mode</label>
             <select id="gameModeSelect">
-              <option value="universal">Universal (Custom Script / Items)</option>
-              <option value="animepixel">Anime Pixel Legends (Heroes/Bag/Pets)</option>
+              <option value="universal">Universal</option>
+              <option value="animepixel">Anime Pixel Legends</option>
             </select>
           </div>
         </div>
         <div class="form-row-2">
           <div class="field">
-            <label>Warna Aksen</label>
-            <select id="gameAccentSelect">
-              <option value="#10b981">Emerald</option>
-              <option value="#06b6d4">Cyan</option>
-              <option value="#f59e0b">Amber</option>
-              <option value="#a855f7">Violet</option>
-              <option value="#f43f5e">Rose</option>
-            </select>
+            <label>Color</label>
+            <div id="gameAccentSwatches" class="nf-swatch-row"></div>
           </div>
           <div class="field checkbox-field" id="gameAutoProfileWrap">
             <label class="checkbox-label">
               <input type="checkbox" id="gameAutoProfile" checked />
-              <span>Auto-buat Launch Profile</span>
+              <span>Create launch profile</span>
             </label>
           </div>
         </div>
         <div class="field">
-          <label>Catatan (Opsional)</label>
-          <input type="text" id="gameNotesInput" placeholder="misal: Auto-farm + Live TrackStats" />
+          <label>Note (optional)</label>
+          <input type="text" id="gameNotesInput" placeholder="Short note" />
         </div>
         <div class="form-actions" style="justify-content:flex-end;">
-          <button class="btn btn-ghost btn-sm" onclick="closeGameModal()">Batal</button>
-          <button class="btn btn-cyan btn-sm" id="btnSaveGame" onclick="saveGameForm()">Tambah Game</button>
+          <button class="btn btn-ghost btn-sm" onclick="closeGameModal()">Cancel</button>
+          <button class="btn btn-cyan btn-sm" id="btnSaveGame" onclick="saveGameForm()">Add Game</button>
         </div>
       </div>
     </div>
@@ -1540,6 +1569,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214m"></script>
+  <script src="/static/app.js?v=20261214n"></script>
 </body>
 </html>
