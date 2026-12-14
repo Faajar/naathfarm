@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import time
 from typing import Any
 import psutil
@@ -57,6 +58,41 @@ class ManagedWorker:
     def append_log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
         self.logs.append(f"[{ts}] {line}")
+
+
+_PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
+
+
+def resolve_roblox_username_from_cookie(cookie: str, proxy_url: str | None = None) -> tuple[str | None, int | None]:
+    """Resolve the real Roblox username & UserId from a .ROBLOSECURITY cookie."""
+    import urllib.request
+
+    c = (cookie or "").strip()
+    if len(c) < 8:
+        return None, None
+    cookie_hdr = c if c.startswith(".ROBLOSECURITY=") else f".ROBLOSECURITY={c}"
+    req = urllib.request.Request(
+        "https://users.roblox.com/v1/users/authenticated",
+        headers={
+            "User-Agent": "Roblox/WinInet",
+            "Cookie": cookie_hdr,
+            "Accept": "application/json",
+        },
+    )
+    handlers = []
+    if proxy_url and proxy_url.startswith(("http://", "https://")):
+        handlers.append(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        with opener.open(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        uname = str(body.get("name") or "").strip()
+        uid = int(body.get("id") or 0)
+        if uname:
+            return uname[:64], (uid if uid > 0 else None)
+    except Exception:
+        pass
+    return None, None
 
 
 class FleetManager:
@@ -798,6 +834,11 @@ class FleetManager:
             if kind == "valid":
                 db.set_account_status(aid, "idle", "")
                 db.update_telemetry(aid, primary_metric=primary, activity=activity)
+                # Auto-rename placeholder acc_001 labels to the real Roblox username
+                if _PLACEHOLDER_LABEL_RE.match(str(acc.get("label") or "").strip()):
+                    m_u = re.match(r"^@([A-Za-z0-9_]+)", primary or "")
+                    if m_u:
+                        db.update_account_meta(aid, label=m_u.group(1)[:64])
             else:
                 db.set_account_status(aid, "issue", err)
                 db.update_telemetry(aid, activity=activity, ram_mb=0.0, cpu_pct=0.0)

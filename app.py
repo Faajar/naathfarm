@@ -38,7 +38,7 @@ from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_prox
 import urnetwork
 from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server
 from vault import CookieVault
-from worker import FleetManager
+from worker import FleetManager, resolve_roblox_username_from_cookie
 
 ensure_dirs()
 db.init_db()
@@ -904,10 +904,17 @@ async def create_account(payload: AccountCreate, request: Request):
     user = _require_user(request)
     if payload.vault_id is not None:
         _check_vault_access(user, db.get_vault(payload.vault_id))
+    label = payload.label.strip()
+    resolved_uid = None
+    if not label or re.match(r"^acc_\d+$", label, re.IGNORECASE):
+        uname, r_uid = await asyncio.to_thread(resolve_roblox_username_from_cookie, payload.cookie)
+        if uname:
+            label = uname
+            resolved_uid = r_uid
     enc = vault.encrypt(payload.cookie)
     fp = vault.fingerprint(payload.cookie)
     aid = db.add_account(
-        label=payload.label.strip(),
+        label=label or f"user_{fp[:6]}",
         group_name=payload.group_name.strip() or "Default",
         encrypted_cookie=enc,
         cookie_fp=fp,
@@ -915,12 +922,15 @@ async def create_account(payload: AccountCreate, request: Request):
         vault_id=payload.vault_id,
         user_id=user["id"] if user["id"] > 0 else None,
     )
-    fleet.push_event("info", f"Akun '{payload.label}' ditambahkan (AES-256-GCM terenkripsi).", aid)
-    return {"id": aid, "cookie_fp": fp}
+    if resolved_uid:
+        db.update_telemetry(aid, primary_metric=f"@{label} (UID {resolved_uid})", activity="Cookie Valid")
+    fleet.push_event("info", f"Account '{label}' added.", aid)
+    return {"id": aid, "label": label, "cookie_fp": fp}
 
 
-def parse_account_line(raw_line: str, auto_index: int) -> tuple[str, str] | None:
-    """Parse flexible formats: `cookie`, `usn:cookie`, `usn:pw:cookie`, or `usn|pw|cookie`."""
+def parse_account_line(raw_line: str) -> tuple[str | None, str] | None:
+    """Parse flexible formats: `cookie`, `usn:cookie`, `usn:pw:cookie`, or `usn|pw|cookie`.
+    Returns `(explicit_label_or_None, cookie)` so cookie-only lines resolve the real Roblox username."""
     line = raw_line.strip()
     if not line or line.startswith("#"):
         return None
@@ -932,21 +942,17 @@ def parse_account_line(raw_line: str, auto_index: int) -> tuple[str, str] | None
         cookie = line[idx:].strip()
         prefix = line[:idx].rstrip(":|;,\t ")
         if not prefix:
-            label = f"acc_{auto_index:03d}"
-        else:
-            # First segment before :, |, or ; is the username (password is discarded!)
-            sep = ":" if ":" in prefix else ("|" if "|" in prefix else (";" if ";" in prefix else None))
-            label = prefix.split(sep, 1)[0].strip() if sep else prefix.strip()
-            if not label:
-                label = f"acc_{auto_index:03d}"
-        return label[:64], cookie
+            return None, cookie
+        sep = ":" if ":" in prefix else ("|" if "|" in prefix else (";" if ";" in prefix else None))
+        label = prefix.split(sep, 1)[0].strip() if sep else prefix.strip()
+        return (label[:64] if label else None), cookie
 
     # 2. Cookie without `_|WARNING:` marker: support `cookie`, `usn:cookie`, `usn:pw:cookie`
     sep = ":" if ":" in line else ("|" if "|" in line else (";" if ";" in line else None))
     if sep:
         parts = [p.strip() for p in line.split(sep) if p.strip()]
         if len(parts) == 1:
-            return f"acc_{auto_index:03d}", parts[0]
+            return None, parts[0]
         if len(parts) == 2:
             return parts[0][:64], parts[1]
         # 3+ parts (e.g. usn:pw:cookie) -> first is username, last is cookie, middle password ignored
@@ -954,7 +960,7 @@ def parse_account_line(raw_line: str, auto_index: int) -> tuple[str, str] | None
 
     if len(line) < 8:
         return None
-    return f"acc_{auto_index:03d}", line
+    return None, line
 
 
 @app.post("/api/accounts/bulk")
@@ -963,19 +969,41 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
     uid = user["id"] if user["id"] > 0 else None
     if payload.vault_id is not None:
         _check_vault_access(user, db.get_vault(payload.vault_id))
-    added = 0
-    existing_count = len(db.list_accounts(user_id=uid))
+
+    parsed_rows: list[tuple[str | None, str]] = []
     for raw in payload.raw_lines.splitlines():
-        parsed = parse_account_line(raw, existing_count + added + 1)
+        parsed = parse_account_line(raw)
         if not parsed:
             continue
         label, cookie = parsed
         if len(cookie) < 5:
             continue
+        parsed_rows.append((label, cookie))
 
+    if not parsed_rows:
+        raise HTTPException(status_code=400, detail="No valid cookie lines found.")
+
+    # Resolve real Roblox usernames concurrently for cookie-only lines
+    sem = asyncio.Semaphore(16)
+
+    async def _resolve_row(label: str | None, cookie: str) -> tuple[str, str, int | None, bool]:
+        if label:
+            return label, cookie, None, False
+        async with sem:
+            uname, r_uid = await asyncio.to_thread(resolve_roblox_username_from_cookie, cookie)
+        if uname:
+            return uname, cookie, r_uid, True
+        fp = vault.fingerprint(cookie)
+        return f"user_{fp[:6]}", cookie, None, False
+
+    resolved = await asyncio.gather(*(_resolve_row(lbl, ck) for lbl, ck in parsed_rows))
+
+    added = 0
+    resolved_names = 0
+    for label, cookie, r_uid, was_valid in resolved:
         enc = vault.encrypt(cookie)
         fp = vault.fingerprint(cookie)
-        db.add_account(
+        aid = db.add_account(
             label=label,
             group_name=payload.group_name.strip() or "Default",
             encrypted_cookie=enc,
@@ -984,12 +1012,13 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
             vault_id=payload.vault_id,
             user_id=uid,
         )
+        if was_valid and r_uid:
+            resolved_names += 1
+            db.update_telemetry(aid, primary_metric=f"@{label} (UID {r_uid})", activity="Cookie Valid")
         added += 1
 
-    if added == 0:
-        raise HTTPException(status_code=400, detail="Tidak ada baris cookie valid yang ditemukan.")
-    fleet.push_event("success", f"Berhasil import {added} akun (terenkripsi AES-256-GCM).")
-    return {"added": added}
+    fleet.push_event("success", f"Imported {added} accounts ({resolved_names} Roblox usernames resolved).")
+    return {"added": added, "resolved_usernames": resolved_names}
 
 
 @app.patch("/api/accounts/{account_id}")

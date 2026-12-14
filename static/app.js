@@ -2440,6 +2440,12 @@ async function bulkImportAccounts() {
   const group_name = vObj ? vObj.name : "Main";
   const is_spare = document.getElementById("importIsSpare").checked;
   if (!raw_lines.trim()) return showToast("Paste at least one cookie first.", true);
+  const btn = document.querySelector("#importAccountsModal .btn-cyan");
+  const prevTxt = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Resolving usernames…";
+  }
   try {
     const res = await api("/api/accounts/bulk", {
       method: "POST",
@@ -2448,10 +2454,16 @@ async function bulkImportAccounts() {
     document.getElementById("bulkCookiesInput").value = "";
     updateImportLineCount();
     closeImportAccountsModal();
-    showToast(`Imported ${res.added} accounts into '${group_name}'.`);
+    const resInfo = res.resolved_usernames ? ` (${res.resolved_usernames} Roblox usernames resolved)` : "";
+    showToast(`Imported ${res.added} accounts into '${group_name}'${resInfo}.`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevTxt || "Import Accounts";
+    }
   }
 }
 
