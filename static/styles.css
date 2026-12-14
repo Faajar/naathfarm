@@ -1286,6 +1286,74 @@ input.ws-gw-search {
   box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.15);
 }
 
+/* Tier / Rarity Filter Strip inside Game Window */
+.ws-gw-tierbar {
+  padding: 0 22px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ws-tier-pills, .ws-tier-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.ws-tier-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #a78bfa;
+  margin-right: 3px;
+}
+.ws-tier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(15, 9, 32, 0.72);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  color: #8b7cb8;
+  transition: all 0.12s ease;
+}
+.ws-tier-chip:hover {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #e9d5ff;
+}
+.ws-tier-chip.active {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--tier-c, #facc15);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.25);
+}
+.ws-tier-preset {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  background: rgba(12, 7, 26, 0.75);
+  border: 1px solid rgba(167, 139, 250, 0.25);
+  color: #c4b5fd;
+  transition: all 0.12s ease;
+}
+.ws-tier-preset:hover {
+  border-color: #facc15;
+  color: #fef08a;
+}
+.ws-tier-preset.active {
+  background: linear-gradient(180deg, rgba(250, 204, 21, 0.24), rgba(234, 179, 8, 0.12));
+  border-color: #facc15;
+  color: #fef08a;
+}
+
 .ws-gw-body {
   padding: 6px 22px 20px;
 }

@@ -26,6 +26,106 @@ let proxySubTab = "smart"; // "smart" | "custom"
 let vaultSelectedCountries = new Set();
 let accStatusFilter = "all"; // "all" | "running" | "valid" | "issue" | "spare"
 
+const ALL_TIERS = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
+const DEFAULT_TIERS = ["Divine", "Secret", "Mythic", "Legendary"];
+const _htmlCache = {};
+
+function loadVisibleTiers() {
+  try {
+    const raw = localStorage.getItem("nf_visible_tiers");
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) {
+        return new Set(arr.filter((t) => ALL_TIERS.includes(t)));
+      }
+    }
+  } catch (_) {}
+  return new Set(DEFAULT_TIERS);
+}
+
+let visibleTiers = loadVisibleTiers();
+
+function saveVisibleTiers() {
+  try {
+    localStorage.setItem("nf_visible_tiers", JSON.stringify([...visibleTiers]));
+  } catch (_) {}
+}
+
+function isTierVisible(rarity) {
+  if (!rarity || rarity === "No rarity") return true;
+  if (!ALL_TIERS.includes(rarity)) return true;
+  return visibleTiers.has(rarity);
+}
+
+function toggleVisibleTier(tier) {
+  if (visibleTiers.has(tier)) {
+    if (visibleTiers.size === 1) return; // keep at least one tier active
+    visibleTiers.delete(tier);
+  } else {
+    visibleTiers.add(tier);
+  }
+  saveVisibleTiers();
+  renderTrackStatsView();
+}
+
+function applyTierPreset(preset) {
+  if (preset === "mythic") visibleTiers = new Set(["Divine", "Secret", "Mythic"]);
+  else if (preset === "legendary") visibleTiers = new Set(["Divine", "Secret", "Mythic", "Legendary"]);
+  else if (preset === "epic") visibleTiers = new Set(["Divine", "Secret", "Mythic", "Legendary", "Epic"]);
+  else visibleTiers = new Set(ALL_TIERS);
+  saveVisibleTiers();
+  renderTrackStatsView();
+}
+
+function renderGwTierBar() {
+  const chipsEl = document.getElementById("gwTierChips");
+  const presetsEl = document.getElementById("gwTierPresets");
+  const barEl = document.getElementById("gwTierBar");
+  if (barEl) barEl.classList.toggle("hidden", gwTab === "progress");
+  if (chipsEl) {
+    const chipsHtml =
+      `<span class="ws-tier-lbl">Tiers</span>` +
+      ALL_TIERS.map((t) => {
+        const active = visibleTiers.has(t);
+        const col = RARITY_COLOR[t] || "#94a3b8";
+        return `<button type="button" class="ws-tier-chip ${active ? "active" : ""}" style="--tier-c:${col};" onclick="toggleVisibleTier('${t}')"><i class="ws-rar-dot" style="background:${col};"></i>${t}</button>`;
+      }).join("");
+    patchHtmlKeepScroll(chipsEl, chipsHtml, "gwTierChips");
+  }
+  if (presetsEl) {
+    const sameSet = (arr) => arr.length === visibleTiers.size && arr.every((x) => visibleTiers.has(x));
+    const presets = [
+      ["mythic", "Mythic+", ["Divine", "Secret", "Mythic"]],
+      ["legendary", "Legendary+", ["Divine", "Secret", "Mythic", "Legendary"]],
+      ["epic", "Epic+", ["Divine", "Secret", "Mythic", "Legendary", "Epic"]],
+      ["all", "All", ALL_TIERS],
+    ];
+    const pHtml = presets
+      .map(
+        ([key, lbl, arr]) =>
+          `<button type="button" class="ws-tier-preset ${sameSet(arr) ? "active" : ""}" onclick="applyTierPreset('${key}')">${lbl}</button>`
+      )
+      .join("");
+    patchHtmlKeepScroll(presetsEl, pHtml, "gwTierPresets");
+  }
+}
+
+function patchHtmlKeepScroll(el, newHtml, cacheKey, innerScrollSelector = null) {
+  if (!el) return;
+  if (_htmlCache[cacheKey] === newHtml) return;
+  const prevWinY = window.scrollY;
+  const prevInnerTop = innerScrollSelector ? (el.querySelector(innerScrollSelector)?.scrollTop || 0) : 0;
+  _htmlCache[cacheKey] = newHtml;
+  el.innerHTML = newHtml;
+  if (innerScrollSelector && prevInnerTop > 0) {
+    const nextInner = el.querySelector(innerScrollSelector);
+    if (nextInner) nextInner.scrollTop = prevInnerTop;
+  }
+  if (window.scrollY !== prevWinY) {
+    window.scrollTo(window.scrollX, prevWinY);
+  }
+}
+
 const FOLDER_COLORS = [
   { value: "#10b981", label: "Emerald" },
   { value: "#06b6d4", label: "Cyan" },
@@ -949,10 +1049,13 @@ function setTsGainWindow(win) {
 function switchGwTab(tab) {
   gwTab = tab;
   gwSelectedItem = null;
+  delete _htmlCache["gwBody"];
   document.querySelectorAll(".ws-gw-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.gw === tab);
   });
   renderTrackStatsView();
+  const sc = document.querySelector("#gwBody .ws-gw-list-scroll");
+  if (sc) sc.scrollTop = 0;
 }
 
 function switchTsTableMode(mode) {
@@ -1133,7 +1236,9 @@ function connectWS() {
       const firstLoad = state === null;
       state = next;
       renderTopBar();
-      renderOverview();
+      if (firstLoad || document.getElementById("view-overview")?.classList.contains("active")) {
+        renderOverview();
+      }
       if (document.getElementById("view-trackstats")?.classList.contains("active")) {
         renderTrackStatsView();
       }
@@ -1245,7 +1350,7 @@ function renderTopBar() {
   setTxt("sbFolderCount", vaults.length);
   const fList = document.getElementById("sbFoldersList");
   if (fList) {
-    fList.innerHTML =
+    const fHtml =
       vaults.length > 0
         ? vaults
             .map(
@@ -1258,6 +1363,7 @@ function renderTopBar() {
             )
             .join("")
         : `<div class="muted-xs" style="padding:4px 11px;">No folders yet</div>`;
+    patchHtmlKeepScroll(fList, fHtml, "sbFoldersList");
   }
 
   // Performance sub-view metrics (hide host CPU/RAM from members)
@@ -1283,7 +1389,7 @@ function renderTopBar() {
   setTxt("perfGphSub", `${fmtCompact(ts.gems_per_hour || 0)} Gems/h`);
   const perfFeed = document.getElementById("perfEventFeed");
   if (perfFeed && resultsSubTab === "performance") {
-    perfFeed.innerHTML =
+    const pfHtml =
       (state.events || []).length === 0
         ? `<div class="muted-xs">No recent activity.</div>`
         : state.events
@@ -1296,6 +1402,7 @@ function renderTopBar() {
           </div>`
             )
             .join("");
+    patchHtmlKeepScroll(perfFeed, pfHtml, "perfEventFeed");
   }
 }
 
@@ -1319,7 +1426,7 @@ function renderTrackStatsView() {
   const activeGame = games.find((g) => g.id === selectedGameId) || games[0] || { id: 0, name: "Anime Pixel Legends", mode: "animepixel", place_id: 127888232241302 };
   const gameRail = document.getElementById("tsGameSwitcher");
   if (gameRail) {
-    gameRail.innerHTML = games
+    const railHtml = games
       .map(
         (g) => `
       <button class="ws-game-pill ${activeGame.id === g.id ? "active" : ""}" onclick="selectGameTrack(${g.id})">
@@ -1329,6 +1436,7 @@ function renderTrackStatsView() {
       </button>`
       )
       .join("");
+    patchHtmlKeepScroll(gameRail, railHtml, "tsGameSwitcher");
   }
 
   // Toggle APL RPG Game Window vs Universal Game Panel based on active game mode
@@ -1341,12 +1449,12 @@ function renderTrackStatsView() {
     setTxt("uniGameSub", `${gameAccs.length} accounts linked to this game.`);
     const uGrid = document.getElementById("uniItemsGrid");
     if (uGrid) {
-      if (gameAccs.length === 0) {
-        uGrid.innerHTML = `<div class="muted-xs" style="grid-column:1/-1;padding:12px 0;">No accounts in <strong>${escHtml(activeGame.name)}</strong> yet. Click <strong>+ New Folder</strong> to set one up.</div>`;
-      } else {
-        uGrid.innerHTML = gameAccs
-          .map(
-            (a) => `
+      const uHtml =
+        gameAccs.length === 0
+          ? `<div class="muted-xs" style="grid-column:1/-1;padding:12px 0;">No accounts in <strong>${escHtml(activeGame.name)}</strong> yet. Click <strong>+ New Folder</strong> to set one up.</div>`
+          : gameAccs
+              .map(
+                (a) => `
           <div class="nf-folder-card" onclick="openInvModal(${a.id})">
             <div class="nf-vault-top">
               <strong class="mono">${escHtml(a.label)}</strong>
@@ -1355,9 +1463,9 @@ function renderTrackStatsView() {
             <div class="mono text-cyan" style="font-size:13px;">${escHtml(a.primary_metric)}</div>
             <div class="muted-xs mono">${escHtml(a.secondary_metric)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</div>
           </div>`
-          )
-          .join("");
-      }
+              )
+              .join("");
+      patchHtmlKeepScroll(uGrid, uHtml, "uniItemsGrid");
     }
   }
 
@@ -1397,18 +1505,25 @@ function renderTrackStatsView() {
   setTxt("wsKpiMythic", fmtNum(ts.total_mythic_plus || 0));
   setGain("wsKpiMythicGain", gains.mythic, fmtNum);
 
-  // Game Windows Tab Badges
+  // Game Windows Tab Badges (filtered by visibleTiers)
   const heroes = ts.heroes || [];
   const gear = ts.gear || [];
   const pets = ts.pets || [];
   const currencies = ts.currencies || [];
   const allItems = ts.all_items || [];
 
-  setTxt("gwBadgeHeroes", heroes.length);
-  setTxt("gwBadgeBag", gear.length + currencies.length);
-  setTxt("gwBadgePets", pets.length);
+  const visibleHeroes = heroes.filter((x) => isTierVisible(x.rarity));
+  const visibleGear = gear.filter((x) => isTierVisible(x.rarity));
+  const visiblePets = pets.filter((x) => isTierVisible(x.rarity));
+  const visibleAllItems = allItems.filter((x) => isTierVisible(x.rarity));
+
+  setTxt("gwBadgeHeroes", visibleHeroes.length);
+  setTxt("gwBadgeBag", visibleGear.length + currencies.length);
+  setTxt("gwBadgePets", visiblePets.length);
   setTxt("tsTabAccCount", accounts.length);
-  setTxt("tsTabItemCount", allItems.length);
+  setTxt("tsTabItemCount", visibleAllItems.length);
+
+  renderGwTierBar();
 
   const gwTitles = { heroes: "Heroes", bag: "Bag", pets: "Pets", progress: "Progress" };
   setTxt("gwTitlePill", gwTitles[gwTab] || "Heroes");
@@ -1418,19 +1533,25 @@ function renderTrackStatsView() {
   const gwQ = (document.getElementById("gwSearchInput")?.value || "").toLowerCase().trim();
   const gwBody = document.getElementById("gwBody");
   if (gwBody) {
+    let nextGwHtml = "";
     if (gwTab === "heroes" || gwTab === "pets") {
-      const list = (gwTab === "heroes" ? heroes : pets).filter(
+      const rawPool = gwTab === "heroes" ? heroes : pets;
+      const tierPool = gwTab === "heroes" ? visibleHeroes : visiblePets;
+      const hiddenCount = Math.max(0, rawPool.length - tierPool.length);
+      const list = tierPool.filter(
         (x) => !gwQ || x.name.toLowerCase().includes(gwQ) || x.rarity.toLowerCase().includes(gwQ)
       );
       const totalHeld = list.reduce((acc, x) => acc + (x.total || 0), 0);
-      setTxt("gwFooterLeft", `${list.length} different ${gwTab} · ${fmtNum(totalHeld)} held`);
+      setTxt(
+        "gwFooterLeft",
+        `${list.length} ${gwTab} · ${fmtNum(totalHeld)} held${hiddenCount > 0 ? ` · ${hiddenCount} lower-tier hidden` : ""}`
+      );
 
       const byRar = {};
       for (const item of list) {
         (byRar[item.rarity] = byRar[item.rarity] || []).push(item);
       }
-      const rarOrder = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
-      const groupsHtml = rarOrder
+      const groupsHtml = ALL_TIERS
         .filter((r) => byRar[r] && byRar[r].length > 0)
         .map((r) => {
           const arr = byRar[r];
@@ -1474,17 +1595,17 @@ function renderTrackStatsView() {
               <div class="ws-insp-stat"><span>Accounts</span><strong class="mono">${gwSelectedItem.accounts}</strong></div>
             </div>
             <div class="btn-group">
-              <button class="btn btn-cyan btn-sm" style="flex:1;" onclick="filterAccountsBySelectedItem()">See the accounts →</button>
+              <button class="btn btn-cyan btn-sm" style="flex:1;" onclick="filterAccountsBySelectedItem()">See accounts →</button>
               <button class="btn btn-ghost btn-sm" onclick="clearTsFilters()">Clear</button>
             </div>
           </div>`
         : `
           <div class="ws-gw-box" style="text-align:center;padding:22px 16px;">
-            <div class="ws-gw-box-title">Select a ${gwTab === "heroes" ? "hero" : "pet"}!</div>
-            <div class="ws-gw-box-sub" style="margin-bottom:0;">Click one to list the accounts holding it</div>
+            <div class="ws-gw-box-title">Select a ${gwTab === "heroes" ? "hero" : "pet"}</div>
+            <div class="ws-gw-box-sub" style="margin-bottom:0;">Click one to list accounts holding it</div>
           </div>`;
 
-      const rarDist = ts.rarity_dist || [];
+      const rarDist = (ts.rarity_dist || []).filter((rd) => isTierVisible(rd.rarity));
       const rarBarsHtml = `
         <div class="ws-gw-box">
           <div class="ws-gw-box-title">Rarity</div>
@@ -1504,15 +1625,24 @@ function renderTrackStatsView() {
             .join("")}
         </div>`;
 
-      gwBody.innerHTML = `
+      const emptyMsg =
+        hiddenCount > 0
+          ? `No ${gwTab} match the selected tiers (${hiddenCount} lower-tier hidden). Click <strong>All</strong> above to view them.`
+          : `No ${gwTab} data yet.`;
+
+      nextGwHtml = `
         <div class="ws-gw-split">
-          <div class="ws-gw-list-scroll">${groupsHtml || `<div class="muted-xs" style="padding:20px;">Belum ada data ${gwTab} dari snapshot.</div>`}</div>
+          <div class="ws-gw-list-scroll">${groupsHtml || `<div class="muted-xs" style="padding:20px;">${emptyMsg}</div>`}</div>
           <div class="ws-gw-side">${inspHtml}${rarBarsHtml}</div>
         </div>`;
     } else if (gwTab === "bag") {
-      const fGear = gear.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
+      const fGear = visibleGear.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
       const fCurr = currencies.filter((x) => !gwQ || x.name.toLowerCase().includes(gwQ));
-      setTxt("gwFooterLeft", `${fGear.length} gear types · ${fCurr.length} currencies & resources`);
+      const hiddenGear = Math.max(0, gear.length - visibleGear.length);
+      setTxt(
+        "gwFooterLeft",
+        `${fGear.length} gear · ${fCurr.length} resources${hiddenGear > 0 ? ` · ${hiddenGear} lower-tier hidden` : ""}`
+      );
 
       const currCards = fCurr
         .map(
@@ -1539,20 +1669,20 @@ function renderTrackStatsView() {
         })
         .join("");
 
-      gwBody.innerHTML = `
+      nextGwHtml = `
         <div class="ws-gw-list-scroll">
           <div class="ws-rarity-group">
             <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Rare">Currencies &amp; Resources</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fCurr.length}</span></div>
-            <div class="ws-sprite-grid">${currCards || `<div class="muted-xs">Belum ada resource.</div>`}</div>
+            <div class="ws-sprite-grid">${currCards || `<div class="muted-xs">No resources yet.</div>`}</div>
           </div>
           <div class="ws-rarity-group">
             <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Legendary">Gear</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fGear.length}</span></div>
-            <div class="ws-sprite-grid">${gearCards || `<div class="muted-xs">Belum ada gear.</div>`}</div>
+            <div class="ws-sprite-grid">${gearCards || `<div class="muted-xs">No gear matches the selected tiers.</div>`}</div>
           </div>
         </div>`;
     } else if (gwTab === "progress") {
       setTxt("gwFooterLeft", `${accounts.length} tracked accounts · Avg Lv.${ts.avg_level || 0}`);
-      gwBody.innerHTML = `
+      nextGwHtml = `
         <div class="ws-prog-grid">
           <div class="ws-prog-card">
             <div class="ws-prog-label">Level</div>
@@ -1576,6 +1706,7 @@ function renderTrackStatsView() {
           </div>
         </div>`;
     }
+    patchHtmlKeepScroll(gwBody, nextGwHtml, "gwBody", ".ws-gw-list-scroll");
   }
 
   // Active Filter Chip
@@ -1625,40 +1756,40 @@ function renderTrackStatsView() {
       return (eb.gems || 0) - (ea.gems || 0);
     });
 
-    if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
-    } else {
-      tbody.innerHTML = list
-        .map((a) => {
-          const ex = a.extra || {};
-          const accHeroes = ex.heroes || [];
-          const accGear = ex.gear || [];
-          const accPets = ex.pets || [];
-          const itMap = ex.items || {};
-          const holdAll = [
-            ...accHeroes.map((h) => ({ name: h.name, rarity: h.rarity, count: h.count })),
-            ...accGear.map((g) => ({ name: g.name, rarity: g.rarity, count: g.count })),
-            ...accPets.map((p) => ({ name: p.name, rarity: p.rarity, count: p.count })),
-            ...Object.entries(itMap)
-              .filter(([, v]) => Number(v) > 0)
-              .map(([k, v]) => ({ name: k, rarity: "No rarity", count: v })),
-          ];
-          const top3 = holdAll.slice(0, 3);
-          const extraCnt = Math.max(0, holdAll.length - top3.length);
-          const holdsHtml =
-            holdAll.length > 0
-              ? `<div class="ws-hold-pills">
-                  ${top3
-                    .map(
-                      (h) =>
-                        `<span class="ws-hold-pill">${rarDot(h.rarity)}${escHtml(h.name)}${h.count > 1 ? ` <strong class="mono">× ${fmtCompact(h.count)}</strong>` : ""}</span>`
-                    )
-                    .join("")}
-                  ${extraCnt > 0 ? `<button class="ws-more-link" onclick="openInvModal(${a.id})">+${extraCnt} more</button>` : ""}
-                </div>`
-              : `<span class="muted-xs">-</span>`;
-          const dotClass = a.status === "running" ? "dot-running" : a.status === "issue" ? "dot-issue" : "dot-idle";
-          return `
+    const accRowsHtml =
+      list.length === 0
+        ? `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No accounts match the current filter.</td></tr>`
+        : list
+            .map((a) => {
+              const ex = a.extra || {};
+              const accHeroes = (ex.heroes || []).filter((h) => isTierVisible(h.rarity));
+              const accGear = (ex.gear || []).filter((g) => isTierVisible(g.rarity));
+              const accPets = (ex.pets || []).filter((p) => isTierVisible(p.rarity));
+              const itMap = ex.items || {};
+              const holdAll = [
+                ...accHeroes.map((h) => ({ name: h.name, rarity: h.rarity, count: h.count })),
+                ...accGear.map((g) => ({ name: g.name, rarity: g.rarity, count: g.count })),
+                ...accPets.map((p) => ({ name: p.name, rarity: p.rarity, count: p.count })),
+                ...Object.entries(itMap)
+                  .filter(([, v]) => Number(v) > 0)
+                  .map(([k, v]) => ({ name: k, rarity: "No rarity", count: v })),
+              ];
+              const top3 = holdAll.slice(0, 3);
+              const extraCnt = Math.max(0, holdAll.length - top3.length);
+              const holdsHtml =
+                holdAll.length > 0
+                  ? `<div class="ws-hold-pills">
+                      ${top3
+                        .map(
+                          (h) =>
+                            `<span class="ws-hold-pill">${rarDot(h.rarity)}${escHtml(h.name)}${h.count > 1 ? ` <strong class="mono">× ${fmtCompact(h.count)}</strong>` : ""}</span>`
+                        )
+                        .join("")}
+                      ${extraCnt > 0 ? `<button class="ws-more-link" onclick="openInvModal(${a.id})">+${extraCnt} more</button>` : ""}
+                    </div>`
+                  : `<span class="muted-xs">-</span>`;
+              const dotClass = a.status === "running" ? "dot-running" : a.status === "issue" ? "dot-issue" : "dot-idle";
+              return `
           <tr>
             <td>
               <div class="ws-acc-cell">
@@ -1683,23 +1814,23 @@ function renderTrackStatsView() {
               <button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>
             </td>
           </tr>`;
-        })
-        .join("");
-    }
+            })
+            .join("");
+    patchHtmlKeepScroll(tbody, accRowsHtml, "tsDetailBody");
   }
 
-  // Items Table
+  // Items Table (filtered by visibleTiers)
   const itBody = document.getElementById("tsItemsTableBody");
   if (itBody && tsTableMode === "items") {
-    const filteredItems = allItems.filter(
+    const filteredItems = visibleAllItems.filter(
       (it) => !q || it.name.toLowerCase().includes(q) || it.kind.toLowerCase().includes(q) || it.rarity.toLowerCase().includes(q)
     );
-    if (filteredItems.length === 0) {
-      itBody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada item.</td></tr>`;
-    } else {
-      itBody.innerHTML = filteredItems
-        .map(
-          (it) => `
+    const itemsHtml =
+      filteredItems.length === 0
+        ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px;">No items match the selected tiers.</td></tr>`
+        : filteredItems
+            .map(
+              (it) => `
         <tr style="cursor:pointer;" onclick="selectGwItem('${escHtml(it.id)}'); filterAccountsBySelectedItem();">
           <td><div style="font-weight:600;">${escHtml(it.name)}</div><div class="muted-xs mono">${escHtml(it.id)}</div></td>
           <td><span class="ws-rarity-tag ${rarClass(it.rarity)}">${escHtml(it.rarity)}</span></td>
@@ -1707,9 +1838,9 @@ function renderTrackStatsView() {
           <td class="mono" style="font-weight:600;">${fmtNum(it.total)}</td>
           <td class="mono">${it.accounts}</td>
         </tr>`
-        )
-        .join("");
-    }
+            )
+            .join("");
+    patchHtmlKeepScroll(itBody, itemsHtml, "tsItemsTableBody");
   }
 }
 
