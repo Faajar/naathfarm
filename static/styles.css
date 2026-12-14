@@ -3223,9 +3223,15 @@ input[type="password"]:focus {
   min-width: 195px;
   max-width: 270px;
   font-weight: 600;
-  border-color: rgba(16, 185, 129, 0.42);
-  background: rgba(16, 185, 129, 0.08);
-  color: var(--text);
+  color-scheme: dark;
+  border: 1px solid rgba(16, 185, 129, 0.48);
+  background-color: #0e1920;
+  color: #e6f4f1;
+}
+.gs-folder-select option,
+select option {
+  background-color: #0f1724;
+  color: #e2e8f0;
 }
 .gs-folder-select:focus {
   border-color: var(--cyan);
