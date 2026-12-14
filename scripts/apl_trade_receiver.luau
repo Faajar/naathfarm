@@ -101,25 +101,23 @@ local function handleTradeEvent(a1, a2)
 
     elseif op == "open" or op == "update" then
         inTrade = true
-        local themReady = (data.themReady == true)
-        local theirOffer = data.theirs or data.them
-        local hasItems = false
-        if type(theirOffer) == "table" then
-            for _, v in pairs(theirOffer) do
-                if type(v) == "table" and next(v) ~= nil then hasItems = true; break end
-                if type(v) == "number" and v > 0 then hasItems = true; break end
-            end
+        local themTbl = type(data.them) == "table" and data.them or nil
+        local youTbl = type(data.you) == "table" and data.you or nil
+        local themReady = (data.themReady == true) or (themTbl ~= nil and themTbl.ready == true)
+        local youReady = (data.youReady == true) or (youTbl ~= nil and youTbl.ready == true)
+        if not youReady then
+            readySent = false
         end
         if themReady and not readySent then
             readySent = true
             task.spawn(function()
-                task.wait(0.4)
-                local ok = safeInvoke("Trade", "ready")
+                task.wait(0.35)
+                local ok, res = safeInvoke("Trade", "ready", true)
+                if not ok or (type(res) == "table" and res.ok == false) then
+                    ok, res = safeInvoke("Trade", "ready")
+                end
                 logEv("Receiver pressed READY for " .. partnerName .. " (ok=" .. tostring(ok) .. ")")
             end)
-        elseif hasItems and not readySent and data.youReady == false and themReady then
-            readySent = true
-            safeInvoke("Trade", "ready")
         end
 
     elseif op == "done" then

@@ -148,6 +148,7 @@ end)
 local tradeOpen = false
 local tradeDone = false
 local tradeFailedReason = nil
+local senderReadyConfirmed = false
 
 local tradeEv = Remotes and Remotes:WaitForChild("TradeEv", 10)
 if tradeEv and tradeEv:IsA("RemoteEvent") then
@@ -162,6 +163,12 @@ if tradeEv and tradeEv:IsA("RemoteEvent") then
         end
         if op == "open" then
             tradeOpen = true
+        elseif op == "update" then
+            tradeOpen = true
+            local youTbl = type(d.you) == "table" and d.you or nil
+            if d.youReady == true or (youTbl ~= nil and youTbl.ready == true) then
+                senderReadyConfirmed = true
+            end
         elseif op == "done" then
             tradeDone = true
         elseif op == "declined" or op == "closed" or op == "failed" then
@@ -328,11 +335,19 @@ end
 
 -- Press READY and wait for countdown completion
 task.wait(0.4)
-safeInvoke("Trade", "ready")
+local rOk, rRes = safeInvoke("Trade", "ready", true)
+if not rOk or (type(rRes) == "table" and rRes.ok == false) then
+    safeInvoke("Trade", "ready")
+end
 logEv("Pressed READY with " .. addedTotal .. " items. Waiting for completion...")
 
 local tEnd = os.clock()
+local retriedReady = false
 while not tradeDone and not tradeFailedReason and (os.clock() - tEnd) < 25 do
+    if not senderReadyConfirmed and not retriedReady and (os.clock() - tEnd) > 2.5 then
+        retriedReady = true
+        safeInvoke("Trade", "ready", true)
+    end
     task.wait(0.3)
 end
 
