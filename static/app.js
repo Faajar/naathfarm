@@ -5,7 +5,7 @@ let selectedProfileId = null;
 let activeConsoleAccountId = null;
 let consolePollTimer = null;
 let ws = null;
-let gsSection = "features";
+let gsSection = "general";
 let gsDraft = null;
 let tsGainWin = "24h";
 let gwTab = "heroes"; // "heroes" | "bag" | "pets" | "progress"
@@ -2853,56 +2853,175 @@ function copyColabSnippet() {
   showToast("Snippet Google Colab berhasil disalin!");
 }
 
-// ---------- Game Settings (W Service-style Toggle Panel) ----------
+// ---------- Game Settings PRO (8 Categorized Sections + Multi-Select Boss Chips) ----------
 
-const GS_FEATURES_META = [
-  ["autoStory", "Auto Story", "Selesaikan stage story baru lalu ulang stage tertinggi untuk farming gems."],
-  ["autoHardNightmare", "Auto Hard/Nightmare", "Lanjut dorong stage Hard lalu Nightmare saat power tim sudah mencukupi."],
-  ["autoSummon", "Auto Summon", "Summon otomatis di banner standar saat gems melebihi Gems To Keep."],
-  ["autoBestTeam", "Auto Best Team", "Pasang otomatis 4 hero terkuat di tim."],
-  ["autoLevelTeam", "Auto Level Team", "Naikkan level hero di tim secara otomatis."],
-  ["autoGear", "Auto Gear", "Pasang gear terbaik ke hero di tim."],
-  ["autoAwaken", "Auto Awaken", "Awaken hero secara otomatis jika syarat terpenuhi."],
-  ["autoCrest", "Auto Crest", "Roll dan pasang crest terbaik pada hero."],
-  ["autoSalvage", "Auto Salvage", "Salvage gear/item berlebih sampai batas rarity pilihan."],
-  ["autoPets", "Auto Pets", "Pasang pet terbaik sesuai pengaturan Equip Pet."],
-  ["autoHatchEggs", "Auto Hatch Beast Eggs", "Tetaskan Beast Eggs secara otomatis."],
-  ["autoSellCommonPets", "Auto Sell Common Pets", "Jual pet common otomatis agar inventory tidak penuh."],
-  ["autoClaim", "Auto Claim", "Klaim hadiah achievement, battlepass, dan reward gratis."],
-  ["autoMissions", "Auto Missions", "Klaim misi harian dan mingguan yang sudah selesai."],
-  ["autoDaily", "Auto Daily", "Klaim Daily Login & hadiah harian otomatis."],
-  ["autoWorldBoss", "Auto World Boss", "Ikut World Boss otomatis saat aktif."],
-  ["autoRaid", "Auto Raid", "Masuk dan selesaikan Raid Boss sesuai daftar prioritas."],
-  ["autoBossRush", "Auto Boss Rush", "Jalankan mode Boss Rush otomatis."],
-  ["autoElementalRush", "Auto Elemental Rush", "Jalankan Elemental Rush otomatis."],
-  ["autoArena", "Auto Arena", "Ikut pertandingan Arena secara berkala."],
-  ["autoGuild", "Auto Guild", "Klaim reward Guild & ikut Guild Boss otomatis."],
-  ["autoTavern", "Auto Tavern", "Kirim & klaim Tavern Quests otomatis."],
-  ["autoRamen", "Auto Ramen", "Masak / klaim buff Ramen otomatis."],
-  ["autoBondFocus", "Auto Bond Focus", "Tingkatkan Bond hero secara otomatis."],
-  ["auto2xSpeed", "Auto 2x Battle Speed", "Nyalakan kecepatan battle 2x otomatis."],
-  ["keepAutoUltsOn", "Keep Auto Ults On", "Pastikan Auto Ultimates selalu aktif selama battle."],
-  ["fightSecretBoss", "Fight Secret Boss", "Lawan Secret Boss saat terbuka."],
-  ["useSecretDivine", "Use Secret/Divine", "Izinkan penggunaan/pengorbanan unit Secret/Divine."],
-];
-
-const GS_OPTIONS_META = [
-  { key: "mode", title: "Mode", desc: "Mode utama farming bot.", type: "select", choices: ["Farm", "Secret Hunt"] },
-  { key: "summonSize", title: "Summon Size", desc: "Jumlah tarikan per summon.", type: "select", choices: ["x10", "x50"] },
-  { key: "salvageUpTo", title: "Salvage Up To", desc: "Batas rarity maksimal yang di-salvage.", type: "select", choices: ["Common", "Rare", "Epic", "Legendary"] },
-  { key: "equipPet", title: "Equip Pet", desc: "Prioritas pemasangan pet.", type: "select", choices: ["Best", "No Divine", "None"] },
-  { key: "raidBosses", title: "Raid Bosses", desc: "Urutan prioritas raid boss (pisahkan koma).", type: "text" },
-  { key: "joinGuild", title: "Join Guild", desc: "Nama guild yang ingin dimasuki otomatis (opsional).", type: "text" },
-  { key: "tavernQuestHours", title: "Tavern Quest Hours", desc: "Durasi quest Tavern yang dipilih.", type: "select", choices: ["1", "4", "8", "24 (VIP)", "Every quest"] },
-  { key: "redeemCodes", title: "Redeem Codes", desc: "Daftar kode redeem (pisahkan dengan koma).", type: "text" },
-];
-
-const GS_TUNING_META = [
-  { key: "gemsToKeep", title: "Gems To Keep", desc: "Minimal gems yang selalu disisakan (tidak dipakai summon).", min: 0, max: 1000000000, step: 100 },
-  { key: "summonUntilPower", title: "Summon Until Power", desc: "Berhenti auto-summon setelah Power mencapai target ini.", min: 0, max: 1000000000, step: 1000 },
-  { key: "summonBudget", title: "Summon Budget (gems)", desc: "Batas maksimal gems untuk summon (0 = tanpa batas).", min: 0, max: 1000000000, step: 100 },
-  { key: "actionDelaySec", title: "Action Delay (detik)", desc: "Jeda antar aksi remote agar CPU hemat & aman rate-limit.", min: 0.2, max: 30, step: 0.1 },
-];
+const GS_SCHEMA = {
+  general: [
+    { kind: "header", title: "Farm Priority & Core Combat" },
+    {
+      sec: "options", key: "mode", type: "select", title: "Primary Farm Mode",
+      desc: "Controls which battle loop takes priority when idle.",
+      choices: ["Auto Balanced", "Story Push", "Infinite Wave", "Raid Focus", "Events & Rush", "Secret Hunt"],
+    },
+    { sec: "features", key: "auto2xSpeed", type: "toggle", title: "2x Battle Speed", desc: "Keep 2x battle speed enabled automatically." },
+    { sec: "features", key: "keepAutoUltsOn", type: "toggle", title: "Auto Ultimates", desc: "Keep auto ultimates active during fights." },
+    { sec: "features", key: "fightSecretBoss", type: "toggle", title: "Fight Secret Boss", desc: "Automatically accept and fight Secret Boss spawns." },
+    { sec: "tuning", key: "waveResetAt", type: "number", title: "Auto Wave Reset", desc: "Reset infinite wave at this wave number for max gems/hr (0 = off).", min: 0, max: 99999, step: 10 },
+    { sec: "options", key: "redeemCodes", type: "text", title: "Redeem Codes", desc: "Comma-separated promo codes redeemed once on start." },
+    { sec: "tuning", key: "actionDelaySec", type: "number", title: "Action Delay (sec)", desc: "Delay between maintenance cycles to stay safe from rate limits.", min: 0.5, max: 30, step: 0.1 },
+  ],
+  story: [
+    { kind: "header", title: "Story Progression & Stage Farming" },
+    { sec: "features", key: "autoStory", type: "toggle", title: "Auto Story", desc: "Automatically start and progress through Story stages." },
+    {
+      sec: "options", key: "storyDifficulty", type: "select", title: "Story Difficulty",
+      desc: "Lock a specific difficulty or auto-advance through Normal → Hard → Nightmare → Abyss.",
+      choices: ["Auto Highest", "Normal", "Hard", "Nightmare", "Abyss"],
+    },
+    {
+      sec: "options", key: "storyTargetMode", type: "select", title: "Stage Target",
+      desc: "Push new stages, repeat your highest cleared stage, or farm one exact stage.",
+      choices: ["Push Next Stage", "Repeat Highest Cleared", "Repeat Specific Stage"],
+    },
+    { sec: "tuning", key: "storyTargetStage", type: "number", title: "Specific Stage (1–65)", desc: "Used when Stage Target is set to Repeat Specific Stage (e.g. 65 = 7-5).", min: 1, max: 65, step: 1 },
+    { sec: "features", key: "autoHardNightmare", type: "toggle", title: "Auto Hard / Nightmare / Abyss", desc: "Continue pushing higher difficulties after clearing Normal 7-5." },
+  ],
+  raid: [
+    { kind: "header", title: "Raid Bosses, Difficulty & Party" },
+    { sec: "features", key: "autoRaid", type: "toggle", title: "Auto Raid", desc: "Enter and clear selected Raid Bosses automatically." },
+    {
+      sec: "options", key: "raidBosses", type: "multichip", title: "Raid Bosses (Click to toggle)",
+      desc: "Select which raid bosses to farm. Tip: set Primary Farm Mode to Raid Focus for continuous raids.",
+      chips: [
+        { val: "Arsenal Horror", tag: "Gun Devil" },
+        { val: "Siege Golem", tag: "Golem" },
+        { val: "Twin Devils", tag: "Twin" },
+        { val: "Flame Devil", tag: "Flame" },
+        { val: "Frost Devil", tag: "Frost" },
+        { val: "Skeleton Knight", tag: "Skull" },
+        { val: "Void", tag: "Void" },
+        { val: "Golden Sky Emperor", tag: "Limited" },
+      ],
+    },
+    {
+      sec: "options", key: "raidDifficulty", type: "select", title: "Raid Difficulty",
+      desc: "Auto Highest picks Abyss at 135k+ Power, Nightmare at 69k+, Normal otherwise.",
+      choices: ["Auto Highest", "Normal", "Nightmare", "Abyss"],
+    },
+    {
+      sec: "options", key: "raidPartyMode", type: "select", title: "Party Mode",
+      desc: "Run solo lobbies or look for open server parties matching your boss & difficulty.",
+      choices: ["Solo", "Join Open Party (Fallback Solo)", "Join Open Party Only"],
+    },
+    { sec: "features", key: "raidAutoRepeat", type: "toggle", title: "Auto Repeat Raid", desc: "Enable in-game Auto Raid repeat inside the lobby." },
+    { sec: "tuning", key: "raidIntervalSec", type: "number", title: "Raid Check Interval (sec)", desc: "How often to start a raid in Auto Balanced mode (ignored in Raid Focus).", min: 15, max: 600, step: 5 },
+  ],
+  events: [
+    { kind: "header", title: "World Boss, Boss Rush, Elemental Rush & Arena" },
+    { sec: "features", key: "autoWorldBoss", type: "toggle", title: "Auto World Boss", desc: "Join World Boss immediately whenever it spawns." },
+    { sec: "features", key: "autoOpenWbBags", type: "toggle", title: "Auto Open WB Bags", desc: "Automatically open World Boss reward bags." },
+    { sec: "features", key: "autoBossRush", type: "toggle", title: "Auto Boss Rush", desc: "Start Tailed Beast Rush whenever the 1h cooldown is ready." },
+    { sec: "tuning", key: "bossRushStopAt", type: "number", title: "Boss Rush Stop Floor (0 = Max)", desc: "Quit and cash out at this floor, or 0 to push as far as possible.", min: 0, max: 50, step: 1 },
+    { sec: "features", key: "autoElementalRush", type: "toggle", title: "Auto Elemental Rush", desc: "Spend Elemental Keys on selected Elemental Rush bosses." },
+    {
+      sec: "options", key: "elemRushBosses", type: "multichip", title: "Elemental Rush Bosses",
+      desc: "Pick which Elemental Rush bosses to rotate through.",
+      chips: [
+        { val: "Puck", tag: "er_puck" },
+        { val: "Guanyin", tag: "er_guanyin" },
+        { val: "Ifrit", tag: "er_ifrit" },
+        { val: "Adam", tag: "er_adam" },
+        { val: "Statue of God", tag: "er_statue" },
+      ],
+    },
+    { sec: "tuning", key: "elemKeysToKeep", type: "number", title: "Elem Keys To Keep", desc: "Stop Elemental Rush when keys drop to this reserve.", min: 0, max: 999, step: 1 },
+    { sec: "features", key: "autoArena", type: "toggle", title: "Auto Arena", desc: "Fight Arena matches periodically while daily tries remain." },
+    {
+      sec: "options", key: "arenaTarget", type: "select", title: "Arena Target Selection",
+      desc: "How to choose opponents from the Arena list.",
+      choices: ["Lowest Power", "Highest Rating", "First Available"],
+    },
+  ],
+  summon: [
+    { kind: "header", title: "Summoning & Team Optimization" },
+    { sec: "features", key: "autoSummon", type: "toggle", title: "Auto Summon", desc: "Roll on the selected banner when gems exceed Gems To Keep." },
+    { sec: "features", key: "autoFreeSummon", type: "toggle", title: "Auto Free Summon", desc: "Claim free x10 pulls whenever the timer is ready." },
+    {
+      sec: "options", key: "summonBanner", type: "select", title: "Target Banner",
+      desc: "Choose Standard or a specific Featured / Themed banner.",
+      choices: [
+        { value: "standard", label: "Standard Banner" },
+        { value: "goldenage", label: "The Golden Age" },
+        { value: "cloverrivals", label: "Clover Rivals" },
+        { value: "tempest", label: "Tempest Flames" },
+        { value: "magus", label: "Thorns and Magic" },
+        { value: "greattomb", label: "The Great Tomb" },
+        { value: "adolla", label: "Origin Flame" },
+      ],
+    },
+    { sec: "options", key: "summonSize", type: "select", title: "Pull Size", desc: "Number of pulls per summon.", choices: ["x10", "x50"] },
+    { sec: "tuning", key: "gemsToKeep", type: "number", title: "Gems To Keep", desc: "Minimum gems reserve never spent on summoning.", min: 0, max: 1000000000, step: 500 },
+    { sec: "tuning", key: "summonUntilPower", type: "number", title: "Summon Until Power", desc: "Stop summoning once Power reaches this target (0 = no cap).", min: 0, max: 1000000000, step: 5000 },
+    { sec: "tuning", key: "summonBudget", type: "number", title: "Session Gem Budget", desc: "Max gems to spend per session (0 = unlimited).", min: 0, max: 1000000000, step: 1000 },
+    { kind: "header", title: "Team Management" },
+    { sec: "features", key: "autoBestTeam", type: "toggle", title: "Auto Best Team", desc: "Equip your 4 highest-scoring heroes automatically." },
+    { sec: "features", key: "autoLevelTeam", type: "toggle", title: "Auto Level Team", desc: "Use dupes and XP scrolls to level active team heroes." },
+    { sec: "features", key: "autoAwaken", type: "toggle", title: "Auto Awaken", desc: "Awaken team heroes when eligible." },
+    { sec: "features", key: "useSecretDivine", type: "toggle", title: "Allow Secret / Divine Awaken", desc: "Include Secret and Divine units in Auto Awaken." },
+    { sec: "features", key: "autoBondFocus", type: "toggle", title: "Auto Bond Focus", desc: "Keep Bond Focus locked on an active team hero." },
+  ],
+  gear: [
+    { kind: "header", title: "Gear, Blacksmith & Crests" },
+    { sec: "features", key: "autoGear", type: "toggle", title: "Auto Equip Best Gear", desc: "Equip top unequipped gear onto empty team slots." },
+    { sec: "features", key: "autoUpgradeGear", type: "toggle", title: "Auto Upgrade Worn Gear", desc: "Upgrade equipped gear levels using Ore." },
+    { sec: "tuning", key: "maxGearLevel", type: "number", title: "Max Gear Upgrade Level", desc: "Stop upgrading worn pieces once they reach this level.", min: 1, max: 30, step: 1 },
+    { sec: "features", key: "autoReforgeGear", type: "toggle", title: "Auto Reforge Worn Gear", desc: "Reforge worn Mythic/Legendary gear while Ore is above reserve." },
+    { sec: "options", key: "reforgeTargetGrade", type: "select", title: "Reforge Target Grade", desc: "Keep reforging until piece reaches this stat grade.", choices: ["S", "A", "B"] },
+    { sec: "tuning", key: "oreToKeep", type: "number", title: "Ore To Keep", desc: "Minimum Ore reserve before upgrading or reforging.", min: 0, max: 100000000, step: 5000 },
+    { sec: "features", key: "autoSalvage", type: "toggle", title: "Auto Salvage Gear", desc: "Bulk salvage unequipped, unlocked low-rarity gear." },
+    { sec: "options", key: "salvageUpTo", type: "select", title: "Salvage Up To Rarity", desc: "Highest rarity included when salvaging.", choices: ["Common", "Rare", "Epic", "Legendary"] },
+    { kind: "header", title: "Crests" },
+    { sec: "features", key: "autoCrest", type: "toggle", title: "Auto Roll Crests", desc: "Roll crests for team heroes below target tier." },
+    { sec: "options", key: "crestMinTier", type: "select", title: "Target Crest Tier", desc: "Stop rolling a hero once they hold at least this tier.", choices: ["Legendary+", "Mythic+", "Void / Celestial Only"] },
+    { sec: "tuning", key: "crestTokensToKeep", type: "number", title: "Crest Tokens To Keep", desc: "Minimum Crest Tokens reserve.", min: 0, max: 1000000, step: 100 },
+  ],
+  pets: [
+    { kind: "header", title: "Pet Hatching, Equipping & Cleanup" },
+    { sec: "features", key: "autoPets", type: "toggle", title: "Auto Equip Pet", desc: "Automatically equip your strongest pet." },
+    { sec: "options", key: "equipPet", type: "select", title: "Equip Priority", desc: "Which pet tier to equip.", choices: ["Best", "No Divine", "None"] },
+    { sec: "features", key: "autoHatchEggs", type: "toggle", title: "Auto Hatch Eggs", desc: "Hatch Pet Eggs and/or Beast Eggs automatically." },
+    { sec: "options", key: "hatchEggType", type: "select", title: "Egg Type", desc: "Choose which egg pool to hatch.", choices: ["Both", "Pet Eggs Only", "Beast Eggs Only"] },
+    { sec: "features", key: "autoFusePets", type: "toggle", title: "Auto Fuse / Star-Up Pets", desc: "Fuse duplicate pets to raise star rank." },
+    { sec: "features", key: "autoSellCommonPets", type: "toggle", title: "Auto Sell Low-Rarity Pets", desc: "Sell extra unlocked pets to keep bag space open." },
+    { sec: "options", key: "sellPetsUpTo", type: "select", title: "Sell Pets Up To", desc: "Maximum rarity allowed for auto-sell.", choices: ["Common", "Rare", "Epic"] },
+    { sec: "features", key: "keepShinyPets", type: "toggle", title: "Always Keep Shiny Pets", desc: "Never sell shiny pets regardless of rarity." },
+  ],
+  social: [
+    { kind: "header", title: "Daily Claims & Rewards" },
+    { sec: "features", key: "autoClaim", type: "toggle", title: "Auto Claim Rewards", desc: "Claim completed achievements, pass, and milestone rewards." },
+    { sec: "features", key: "autoMissions", type: "toggle", title: "Auto Missions", desc: "Claim daily/weekly quests and completion bonuses." },
+    { sec: "features", key: "autoDaily", type: "toggle", title: "Auto Daily Login", desc: "Claim Daily Login rewards automatically." },
+    { sec: "features", key: "autoOfflineClaim", type: "toggle", title: "Auto Claim Offline", desc: "Collect accumulated offline AFK rewards." },
+    { kind: "header", title: "Guild" },
+    { sec: "features", key: "autoGuild", type: "toggle", title: "Auto Guild Check-in & Chests", desc: "Daily check-in, claim chests, and open guild bags." },
+    { sec: "features", key: "autoGuildBoss", type: "toggle", title: "Auto Guild Boss", desc: "Fight Guild Boss daily attempts and claim rewards." },
+    { sec: "features", key: "autoGuildDonate", type: "toggle", title: "Auto Guild Donate", desc: "Donate daily contribution toward Guild Chest." },
+    { sec: "options", key: "joinGuild", type: "text", title: "Auto Join Guild", desc: "Guild name to search & join if not in a guild (optional)." },
+    { kind: "header", title: "Tavern & Ramen" },
+    { sec: "features", key: "autoTavern", type: "toggle", title: "Auto Tavern Quests", desc: "Collect finished runs and dispatch bench heroes." },
+    { sec: "options", key: "tavernQuestHours", type: "select", title: "Quest Duration", desc: "Preferred Tavern quest duration.", choices: ["Every quest", "1", "4", "8", "24 (VIP)"] },
+    { sec: "features", key: "tavernFreeReroll", type: "toggle", title: "Use Free Daily Reroll", desc: "Use free daily Tavern board reroll when no quests match." },
+    { sec: "features", key: "autoRamen", type: "toggle", title: "Auto Ramen Cook & Eat", desc: "Cook meals from ingredients and keep food buff active." },
+    {
+      sec: "options", key: "ramenPreferredMeal", type: "select", title: "Preferred Meal",
+      desc: "Auto Best picks the highest-tier recipe you have ingredients for.",
+      choices: [
+        "Auto Best", "Cosmic Parfait", "Dragon Bun", "Celestial Shaved Ice",
+        "Fire Curry", "Deluxe Sushi", "Meat on Bone", "Ramen", "Taiyaki", "Dango", "Onigiri",
+      ],
+    },
+  ],
+};
 
 function switchGsSection(sec) {
   gsSection = sec;
@@ -2912,89 +3031,122 @@ function switchGsSection(sec) {
   renderGameSettings();
 }
 
+function toggleGsChip(sec, key, val) {
+  if (!gsDraft) return;
+  if (!gsDraft[sec]) gsDraft[sec] = {};
+  const cur = String(gsDraft[sec][key] || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const idx = cur.findIndex((x) => x.toLowerCase() === val.toLowerCase());
+  if (idx >= 0) cur.splice(idx, 1);
+  else cur.push(val);
+  gsDraft[sec][key] = cur.join(", ");
+  renderGameSettings();
+}
+
+function renderGsItem(item) {
+  if (item.kind === "header") {
+    return `<div class="gs-section-hdr">${escHtml(item.title)}</div>`;
+  }
+  const bucket = (gsDraft && gsDraft[item.sec]) || {};
+  const val = bucket[item.key];
+
+  if (item.type === "toggle") {
+    return `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-desc">${escHtml(item.desc)}</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" ${val ? "checked" : ""} onchange="setGsField('${item.sec}','${item.key}',this.checked)" />
+          <span class="slider"></span>
+        </label>
+      </div>`;
+  }
+  if (item.type === "multichip") {
+    const selected = String(val || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const chipsHtml = item.chips
+      .map((ch) => {
+        const isOn = selected.includes(ch.val.toLowerCase()) || (ch.tag && selected.includes(ch.tag.toLowerCase()));
+        return `<button type="button" class="gs-chip ${isOn ? "active" : ""}" onclick="toggleGsChip('${item.sec}','${item.key}','${escHtml(ch.val)}')">
+          <span>${escHtml(ch.val)}</span>
+          ${ch.tag ? `<span class="gs-chip-tag">${escHtml(ch.tag)}</span>` : ""}
+        </button>`;
+      })
+      .join("");
+    return `
+      <div class="gs-row gs-row-stack">
+        <div>
+          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-desc">${escHtml(item.desc)}</div>
+        </div>
+        <div class="gs-chip-grid">${chipsHtml}</div>
+      </div>`;
+  }
+  if (item.type === "select") {
+    const optsHtml = item.choices
+      .map((c) => {
+        const v = typeof c === "object" ? c.value : c;
+        const lbl = typeof c === "object" ? c.label : c;
+        return `<option value="${escHtml(v)}" ${String(val ?? "") === String(v) ? "selected" : ""}>${escHtml(lbl)}</option>`;
+      })
+      .join("");
+    return `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-desc">${escHtml(item.desc)}</div>
+        </div>
+        <select onchange="setGsField('${item.sec}','${item.key}',this.value)" style="min-width:210px;">${optsHtml}</select>
+      </div>`;
+  }
+  if (item.type === "number") {
+    return `
+      <div class="gs-row">
+        <div>
+          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-desc">${escHtml(item.desc)}</div>
+        </div>
+        <input type="number" class="mono" min="${item.min ?? 0}" max="${item.max ?? 999999999}" step="${item.step ?? 1}" value="${val ?? 0}" oninput="setGsField('${item.sec}','${item.key}',Number(this.value))" style="width:155px;" />
+      </div>`;
+  }
+  return `
+    <div class="gs-row">
+      <div>
+        <div class="gs-row-title">${escHtml(item.title)}</div>
+        <div class="gs-row-desc">${escHtml(item.desc)}</div>
+      </div>
+      <input type="text" value="${escHtml(val ?? "")}" oninput="setGsField('${item.sec}','${item.key}',this.value)" style="min-width:230px;" />
+    </div>`;
+}
+
 function renderGameSettings() {
   if (!gsDraft) return;
   const body = document.getElementById("gsBody");
   if (!body) return;
   const q = (document.getElementById("gsFilterInput")?.value || "").toLowerCase().trim();
-  const feats = gsDraft.features || {};
-  const opts = gsDraft.options || {};
-  const tune = gsDraft.tuning || {};
 
-  const enabledCount = GS_FEATURES_META.filter(([k]) => !!feats[k]).length;
-  const featPill = document.getElementById("gsFeatCount");
-  if (featPill) featPill.textContent = `${enabledCount}/${GS_FEATURES_META.length}`;
-
-  if (gsSection === "features") {
-    const rows = GS_FEATURES_META.filter(
-      ([k, t, d]) => !q || `${k} ${t} ${d}`.toLowerCase().includes(q)
-    );
-    body.innerHTML = rows
-      .map(
-        ([key, title, desc]) => `
-      <div class="gs-row">
-        <div>
-          <div class="gs-row-title">${escHtml(title)}</div>
-          <div class="gs-row-desc">${escHtml(desc)}</div>
-        </div>
-        <label class="switch">
-          <input type="checkbox" ${feats[key] ? "checked" : ""} onchange="setGsField('features','${key}',this.checked)" />
-          <span class="slider"></span>
-        </label>
-      </div>`
-      )
-      .join("") || `<div class="empty-state">Tidak ada setting yang cocok.</div>`;
-  } else if (gsSection === "options") {
-    const rows = GS_OPTIONS_META.filter(
-      (o) => !q || `${o.key} ${o.title} ${o.desc}`.toLowerCase().includes(q)
-    );
-    body.innerHTML = rows
-      .map((o) => {
-        const val = opts[o.key] ?? "";
-        const control =
-          o.type === "select"
-            ? `<select onchange="setGsField('options','${o.key}',this.value)" style="min-width:190px;">${o.choices
-                .map((c) => `<option value="${escHtml(c)}" ${val === c ? "selected" : ""}>${escHtml(c)}</option>`)
-                .join("")}</select>`
-            : `<input type="text" value="${escHtml(val)}" oninput="setGsField('options','${o.key}',this.value)" style="min-width:240px;" />`;
-        return `
-      <div class="gs-row">
-        <div>
-          <div class="gs-row-title">${escHtml(o.title)}</div>
-          <div class="gs-row-desc">${escHtml(o.desc)}</div>
-        </div>
-        ${control}
-      </div>`;
-      })
-      .join("");
-  } else {
-    const rows = GS_TUNING_META.filter(
-      (t) => !q || `${t.key} ${t.title} ${t.desc}`.toLowerCase().includes(q)
-    );
-    body.innerHTML = rows
-      .map(
-        (t) => `
-      <div class="gs-row">
-        <div>
-          <div class="gs-row-title">${escHtml(t.title)}</div>
-          <div class="gs-row-desc">${escHtml(t.desc)}</div>
-        </div>
-        <input type="number" class="mono" min="${t.min}" max="${t.max}" step="${t.step}" value="${tune[t.key] ?? 0}" oninput="setGsField('tuning','${t.key}',Number(this.value))" style="width:160px;" />
-      </div>`
-      )
-      .join("");
+  if (q) {
+    // Search across ALL categories when filter text is entered
+    const allItems = Object.values(GS_SCHEMA).flat().filter((it) => it.kind !== "header");
+    const hits = allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q));
+    body.innerHTML = hits.length ? hits.map(renderGsItem).join("") : `<div class="empty-state">No matching settings.</div>`;
+    return;
   }
+
+  const list = GS_SCHEMA[gsSection] || GS_SCHEMA.general;
+  body.innerHTML = list.map(renderGsItem).join("");
 }
 
 function setGsField(section, key, value) {
   if (!gsDraft) return;
   if (!gsDraft[section]) gsDraft[section] = {};
   gsDraft[section][key] = value;
-  if (section === "features") {
-    const enabledCount = GS_FEATURES_META.filter(([k]) => !!gsDraft.features[k]).length;
-    const featPill = document.getElementById("gsFeatCount");
-    if (featPill) featPill.textContent = `${enabledCount}/${GS_FEATURES_META.length}`;
-  }
 }
 
 async function saveGameSettings() {
@@ -3004,7 +3156,7 @@ async function saveGameSettings() {
       body: JSON.stringify(gsDraft),
     });
     gsDraft = saved;
-    showToast("Game Settings disimpan! Restart tab untuk menerapkan ke skrip Luau.");
+    showToast("Settings saved. Restart tabs to apply changes.");
   } catch (err) {
     showToast(err.message, true);
   }
@@ -3013,11 +3165,11 @@ async function saveGameSettings() {
 function exportGameSettings() {
   const txt = JSON.stringify(gsDraft, null, 2);
   navigator.clipboard.writeText(txt);
-  showToast("JSON Game Settings disalin ke clipboard!");
+  showToast("Settings JSON copied.");
 }
 
 async function importGameSettings() {
-  const raw = prompt("Paste JSON Game Settings di sini:");
+  const raw = prompt("Paste Settings JSON:");
   if (!raw) return;
   try {
     const parsed = JSON.parse(raw);
@@ -3027,9 +3179,9 @@ async function importGameSettings() {
     });
     gsDraft = saved;
     renderGameSettings();
-    showToast("Game Settings berhasil di-import!");
+    showToast("Settings imported.");
   } catch (err) {
-    showToast("JSON tidak valid: " + err.message, true);
+    showToast("Invalid JSON: " + err.message, true);
   }
 }
 

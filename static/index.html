@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214p" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215a" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -622,9 +622,14 @@
 
         <div class="gs-layout">
           <div class="gs-sidebar" id="gsNav">
-            <button class="gs-nav-btn active" data-sec="features" onclick="switchGsSection('features')">Features <span class="tab-pill" id="gsFeatCount">28</span></button>
-            <button class="gs-nav-btn" data-sec="options" onclick="switchGsSection('options')">Options <span class="tab-pill">8</span></button>
-            <button class="gs-nav-btn" data-sec="tuning" onclick="switchGsSection('tuning')">Tuning <span class="tab-pill">4</span></button>
+            <button class="gs-nav-btn active" data-sec="general" onclick="switchGsSection('general')">General &amp; Mode</button>
+            <button class="gs-nav-btn" data-sec="story" onclick="switchGsSection('story')">Story &amp; Wave</button>
+            <button class="gs-nav-btn" data-sec="raid" onclick="switchGsSection('raid')">Raid</button>
+            <button class="gs-nav-btn" data-sec="events" onclick="switchGsSection('events')">Rush, WB &amp; Arena</button>
+            <button class="gs-nav-btn" data-sec="summon" onclick="switchGsSection('summon')">Summon &amp; Team</button>
+            <button class="gs-nav-btn" data-sec="gear" onclick="switchGsSection('gear')">Gear &amp; Crests</button>
+            <button class="gs-nav-btn" data-sec="pets" onclick="switchGsSection('pets')">Pets</button>
+            <button class="gs-nav-btn" data-sec="social" onclick="switchGsSection('social')">Guild, Tavern &amp; Ramen</button>
           </div>
 
           <div id="gsBody" class="gs-body"></div>
@@ -1574,6 +1579,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214p"></script>
+  <script src="/static/app.js?v=20261215a"></script>
 </body>
 </html>

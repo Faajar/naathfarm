@@ -834,6 +834,52 @@ input:focus, select:focus, textarea:focus {
 }
 .gs-row-title { font-weight: 600; font-size: 13.5px; color: var(--text); }
 .gs-row-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.gs-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.gs-section-hdr {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #64748b;
+  padding: 6px 4px 2px;
+}
+.gs-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.gs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  color: #94a3b8;
+  transition: all 0.14s ease;
+}
+.gs-chip:hover {
+  border-color: #334155;
+  color: #f1f5f9;
+}
+.gs-chip.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+  color: #ecfdf5;
+}
+.gs-chip-tag {
+  font-size: 10px;
+  font-family: "JetBrains Mono", monospace;
+  opacity: 0.72;
+}
 
 .switch {
   position: relative;

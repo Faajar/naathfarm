@@ -1,7 +1,10 @@
 -- ============================================================================
--- NaathFarm — Anime Pixel Legends Full Auto-Farm v2.0 (Pure-Remote Ultra-Low RAM)
--- Supports ALL 28 Game Settings toggles, 8 Options, and 4 Tuning knobs!
--- Runs cleanly with ROVE_NO_GAME_SCRIPTS=1 (~45-50 MB RAM, ~0% CPU steady-state).
+-- NaathFarm — Anime Pixel Legends Full Auto-Farm v2.5 (Pro Pure-Remote)
+-- Supports ALL 8 Game Settings categories:
+--   General & Farm Priority | Story & Wave Reset | Raid (Bosses, Difficulty, Party)
+--   World Boss, Boss Rush, Elem Rush, Arena | Summon (Banners) & Team
+--   Gear Upgrade/Reforge/Salvage & Crests | Pets Hatch/Fuse/Sell | Guild/Tavern/Ramen
+-- Ultra-Low RAM (~44-50 MB/tab with ROVE_NO_GAME_SCRIPTS=1, ~0% CPU steady-state).
 -- ============================================================================
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -11,7 +14,7 @@ local SETTINGS = NAATH_SETTINGS or { features = {}, options = {}, tuning = {} }
 local F = SETTINGS.features or {}
 local O = SETTINGS.options or {}
 local T = SETTINGS.tuning or {}
-local DELAY = math.max(1.2, tonumber(T.actionDelaySec) or 1.8)
+local DELAY = math.max(0.8, tonumber(T.actionDelaySec) or 1.5)
 
 local function esc(s)
     return tostring(s or "-"):gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", " "):gsub("\r", "")
@@ -61,7 +64,7 @@ local function safeFire(name, ...)
 end
 
 -- ============================================================================
--- OFFICIAL GAME TABLES (Extracted directly from RS.Shared — works with 0 LocalScripts)
+-- OFFICIAL GAME TABLES (RS.Shared verified)
 -- ============================================================================
 local HERO_RARITY = {}
 local function _regList(rar, csv)
@@ -76,6 +79,8 @@ _regList("Secret", "herox,moonfang,finalmoonfang,shadow")
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
 local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 }
+local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3 }
+local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5 }
 
 local PET_RARITY_NUM = {
     pet_duck = 1, pet_cat = 1, pet_pup = 1, pet_hound = 1, pet_skycat = 1, pet_saw = 1, pet_twintail = 1, pet_sage = 1,
@@ -103,27 +108,34 @@ local RAID_NAME_MAP = {
     ["frost devil"] = "rb_frost", ["frost"] = "rb_frost", ["rb_frost"] = "rb_frost",
     ["skeleton knight"] = "rb_skull", ["skull"] = "rb_skull", ["rb_skull"] = "rb_skull",
     ["void"] = "rb_void", ["rb_void"] = "rb_void",
-    ["golden sky emperor"] = "sb_gold", ["gold"] = "sb_gold", ["sb_gold"] = "sb_gold",
+    ["golden sky emperor"] = "sb_gold", ["limited"] = "sb_gold", ["gold"] = "sb_gold", ["sb_gold"] = "sb_gold",
 }
 
-local ELEM_BOSSES = { "er_puck", "er_guanyin", "er_ifrit", "er_adam", "er_statue" }
+local RAID_DIFF_LABELS = { [1] = "Normal", [2] = "Nightmare", [3] = "Abyss" }
 
--- Ordered highest-tier -> lowest-tier for Ramen auto-cooking
+local ELEM_NAME_MAP = {
+    ["puck"] = "er_puck", ["er_puck"] = "er_puck",
+    ["guanyin"] = "er_guanyin", ["er_guanyin"] = "er_guanyin",
+    ["ifrit"] = "er_ifrit", ["er_ifrit"] = "er_ifrit",
+    ["adam"] = "er_adam", ["er_adam"] = "er_adam",
+    ["statue of god"] = "er_statue", ["statue"] = "er_statue", ["er_statue"] = "er_statue",
+}
+
 local RAMEN_RECIPES = {
-    { id = "parfait",   need = { starmilk = 4, galaxyberry = 3, starsugar = 3 } },
-    { id = "dragonbun", need = { emberspice = 2, dough = 4, dragonmeat = 3 } },
-    { id = "shavedice", need = { blueberrysyrup = 3, starfruit = 2, icecrystal = 4 } },
-    { id = "firecurry", need = { rice = 3, flamepepper = 3, curryspice = 3, vegbundle = 2 } },
-    { id = "sushi",     need = { rice = 3, salmon = 3, tuna = 3, nori = 2, roe = 2 } },
-    { id = "meatbone",  need = { garlic = 2, rawmeat = 2, soyglaze = 2 } },
-    { id = "ramen",     need = { scallion = 2, pork = 2, noodle = 3 } },
-    { id = "taiyaki",   need = { wheat = 3, egg = 1, redbean = 2 } },
-    { id = "dango",     need = { blossom = 1, matcha = 1, riceflour = 3 } },
-    { id = "onigiri",   need = { nori = 1, plum = 1, rice = 2 } },
+    { id = "parfait",   label = "Cosmic Parfait",       need = { starmilk = 4, galaxyberry = 3, starsugar = 3 } },
+    { id = "dragonbun", label = "Dragon Bun",           need = { emberspice = 2, dough = 4, dragonmeat = 3 } },
+    { id = "shavedice", label = "Celestial Shaved Ice", need = { blueberrysyrup = 3, starfruit = 2, icecrystal = 4 } },
+    { id = "firecurry", label = "Fire Curry",           need = { rice = 3, flamepepper = 3, curryspice = 3, vegbundle = 2 } },
+    { id = "sushi",     label = "Deluxe Sushi",         need = { rice = 3, salmon = 3, tuna = 3, nori = 2, roe = 2 } },
+    { id = "meatbone",  label = "Meat on Bone",         need = { garlic = 2, rawmeat = 2, soyglaze = 2 } },
+    { id = "ramen",     label = "Ramen",                need = { scallion = 2, pork = 2, noodle = 3 } },
+    { id = "taiyaki",   label = "Taiyaki",              need = { wheat = 3, egg = 1, redbean = 2 } },
+    { id = "dango",     label = "Dango",                need = { blossom = 1, matcha = 1, riceflour = 3 } },
+    { id = "onigiri",   label = "Onigiri",              need = { nori = 1, plum = 1, rice = 2 } },
 }
 
 -- ============================================================================
--- FULL BINARY REPLICATOR DECODER v2.0 (Fixes 0x10 empty table -> 100% full decode!)
+-- FULL BINARY REPLICATOR DECODER (100% full PlayerData decode with 0x10 support)
 -- ============================================================================
 local directData = { _synced = false }
 
@@ -174,7 +186,6 @@ local function decodeValue(buf, pos, blen, depth)
         if pos + n > blen then return nil, blen end
         return buffer.readstring(buf, pos, n), pos + n
     elseif tag == 0x10 then
-        -- Empty table {}
         return {}, pos
     elseif tag == 0x11 then
         if pos + 4 > blen then return nil, blen end
@@ -213,9 +224,7 @@ local function decodeValue(buf, pos, blen, depth)
             k, pos = decodeValue(buf, pos, blen, depth + 1)
             if pos >= blen then break end
             v, pos = decodeValue(buf, pos, blen, depth + 1)
-            if k ~= nil then
-                map[k] = v
-            end
+            if k ~= nil then map[k] = v end
         end
         return map, pos
     end
@@ -227,14 +236,10 @@ local function applyPatchOps(root)
     local updated = false
     for _, op in ipairs(root) do
         if type(op) == "table" then
-            -- Full snapshot packet: { "\0", "\239\191\175", "PlayerData", <PlayerDataTable> }
             if op[3] == "PlayerData" and type(op[4]) == "table" then
-                for k, v in pairs(op[4]) do
-                    directData[k] = v
-                end
+                for k, v in pairs(op[4]) do directData[k] = v end
                 directData._synced = true
                 updated = true
-            -- Incremental delta packet: { opType, pathTblOrStr, val }
             elseif type(op[2]) == "table" and op[2][1] == "PlayerData" and #op[2] >= 2 then
                 local cur = directData
                 for i = 2, #op[2] - 1 do
@@ -258,9 +263,7 @@ local function extractF64KeyFallback(rawStr, buf, key)
     if not sIdx then return nil end
     if eIdx + 9 <= blen and buffer.readu8(buf, eIdx) == 0x09 then
         local val = buffer.readf64(buf, eIdx + 1)
-        if val == val and val >= 0 and val < 1e15 then
-            return val
-        end
+        if val == val and val >= 0 and val < 1e15 then return val end
     end
     return nil
 end
@@ -269,10 +272,7 @@ local function decodeReplicatorBuffer(buf)
     local blen = buffer.len(buf)
     if blen < 8 then return false end
     local root, _ = decodeValue(buf, 0, blen, 0)
-    if applyPatchOps(root) then
-        return true
-    end
-    -- Fallback for compact delta frames
+    if applyPatchOps(root) then return true end
     local rawStr = buffer.readstring(buf, 0, blen)
     for _, k in ipairs({ "gems", "ore", "wave", "best", "level", "speed", "totalKills", "wbBags", "petEggs", "beastEggs", "eggs", "tokens", "crestTokens", "elemKeys" }) do
         local v = extractF64KeyFallback(rawStr, buf, k)
@@ -300,7 +300,7 @@ task.spawn(function()
                             if type(directData.owned) == "table" then
                                 for _ in pairs(directData.owned) do hCnt += 1 end
                             end
-                            logBot("Full PlayerData v2.0 Synced! gems=" .. tostring(directData.gems) .. " heroes=" .. hCnt .. " bestW=" .. tostring(directData.best))
+                            logBot("PlayerData v2.5 Synced | gems=" .. tostring(directData.gems) .. " heroes=" .. hCnt .. " bestW=" .. tostring(directData.best))
                         end
                     end
                 end)
@@ -362,7 +362,7 @@ local function countCleared(tbl)
 end
 
 local function stageLabel(idx)
-    idx = math.max(1, idx)
+    idx = math.max(1, math.min(65, idx))
     return (math.floor((idx - 1) / 10) + 1) .. "-" .. (((idx - 1) % 10) + 1)
 end
 
@@ -389,29 +389,39 @@ local function isSecretOrDivineHero(id)
     return r == "Secret" or r == "Divine"
 end
 
--- Battle & Secret Boss event listeners
+local function getCurrentPower(data)
+    return math.floor(tonumber((lp and lp:GetAttribute("Power")) or (data and rawget(data, "power")) or 0) or 0)
+end
+
+-- Battle & Interactive Event Listeners
 local joinedAt = os.clock()
 local lastBattleEventAt = 0
 local battleCount = 0
-local currentActivity = "Starting v2.0"
+local currentActivity = "Starting v2.5"
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
     battleRE.OnClientEvent:Connect(function(payload)
         lastBattleEventAt = os.clock()
         battleCount += 1
-        -- Handle Boss Rush interactive continue prompt when autoBossRush is on
         if type(payload) == "table" then
             if F.autoBossRush and (payload.op == "rushchoice" or payload.rushchoice) then
+                local stopAt = tonumber(T.bossRushStopAt) or 0
+                local nextLvl = tonumber(payload.nextLevel or payload.idx or payload.level) or 0
                 task.spawn(function()
-                    task.wait(0.6)
-                    safeInvoke("Rush", "continue")
+                    task.wait(0.5)
+                    if stopAt > 0 and nextLvl > stopAt then
+                        safeInvoke("Rush", "quit")
+                        logBot("Boss Rush cashout at floor " .. tostring(stopAt))
+                    else
+                        safeInvoke("Rush", "continue")
+                    end
                 end)
             end
             if payload.op == "offer" or payload.offer then
                 task.spawn(function()
                     task.wait(0.4)
-                    if F.fightSecretBoss then
+                    if F.fightSecretBoss or tostring(O.mode) == "Secret Hunt" then
                         safeInvoke("Secret", "fight")
                     else
                         safeInvoke("Secret", "ignore")
@@ -443,13 +453,12 @@ local function pushStats(data)
     elseif cN > 0 then storyTxt = "Story " .. stageLabel(cN)
     else storyTxt = "Story 1-1" end
 
-    local pwr = math.floor(tonumber((lp and lp:GetAttribute("Power")) or rawget(data, "power") or 0) or 0)
+    local pwr = getCurrentPower(data)
     local lvl = math.floor(tonumber(rawget(data, "level") or (lp and lp:GetAttribute("Level")) or 1) or 1)
     local wave = math.floor(tonumber(rawget(data, "wave")) or 1)
     local bestWave = math.max(wave, math.floor(tonumber(rawget(data, "best")) or wave))
     local kills = math.floor(tonumber(rawget(data, "totalKills")) or 0)
 
-    -- Heroes
     local heroParts, mythicPlus = {}, 0
     if type(ownedTbl) == "table" then
         local n = 0
@@ -464,7 +473,6 @@ local function pushStats(data)
         end
     end
 
-    -- Gear (from data.gear map: g143 = { t="eq_...", r=5, l=... })
     local gearCounts, gearRar = {}, {}
     local gt = rawget(data, "gear")
     if type(gt) == "table" then
@@ -481,7 +489,6 @@ local function pushStats(data)
         table.insert(gearParts, string.format('{"id":"%s","name":"%s","rarity":"%s","count":%d}', esc(tid), esc(prettyName(tid)), esc(gearRar[tid] or "Legendary"), cnt))
     end
 
-    -- Pets (from data.petBag map: p131 = { k="pet_toad", s=..., sh=... })
     local petParts = {}
     local pBag = rawget(data, "petBag")
     if type(pBag) == "table" then
@@ -497,7 +504,6 @@ local function pushStats(data)
         end
     end
 
-    -- Currencies & Resources
     local itemParts = {}
     local function addItem(name, val)
         local iv = math.floor(tonumber(val) or 0)
@@ -538,7 +544,95 @@ local function pushStats(data)
 end
 
 -- ============================================================================
--- FEATURE MODULES (ALL 28 TOGGLES)
+-- PARSERS FOR PRO MULTI-SELECT & DIFFICULTY OPTIONS
+-- ============================================================================
+local function getRaidPriorityIds()
+    local raw = tostring(O.raidBosses or "Arsenal Horror, Siege Golem, Twin Devils")
+    local out, seen = {}, {}
+    for part in string.gmatch(raw, "[^,]+") do
+        local key = part:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local bid = RAID_NAME_MAP[key]
+        if bid and not seen[bid] then
+            seen[bid] = true
+            table.insert(out, bid)
+        end
+    end
+    if #out == 0 then out = { "raid_gun", "rb_golem", "rb_twin" } end
+    return out
+end
+
+local function resolveRaidDiff(data)
+    local pref = tostring(O.raidDifficulty or "Auto Highest"):lower()
+    if pref:find("abyss") then return 3 end
+    if pref:find("night") then return 2 end
+    if pref:find("normal") then return 1 end
+    -- Auto Highest by recommended power (Abyss 135k+, Nightmare 69k+, Normal <69k)
+    local pwr = getCurrentPower(data)
+    if pwr >= 135000 then return 3 end
+    if pwr >= 69000 then return 2 end
+    return 1
+end
+
+local function getElemPriorityIds()
+    local raw = tostring(O.elemRushBosses or "Puck, Guanyin, Ifrit, Adam, Statue of God")
+    local out, seen = {}, {}
+    for part in string.gmatch(raw, "[^,]+") do
+        local key = part:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local bid = ELEM_NAME_MAP[key]
+        if bid and not seen[bid] then
+            seen[bid] = true
+            table.insert(out, bid)
+        end
+    end
+    if #out == 0 then out = { "er_puck", "er_guanyin", "er_ifrit", "er_adam", "er_statue" } end
+    return out
+end
+
+local function resolveStoryTarget(data)
+    local diffPref = tostring(O.storyDifficulty or "Auto Highest"):lower()
+    local modePref = tostring(O.storyTargetMode or "Push Next Stage")
+    local fixedStage = math.max(1, math.min(65, math.floor(tonumber(T.storyTargetStage) or 65)))
+
+    local diffKey = "normal"
+    local tblName = "story"
+    if diffPref == "normal" then
+        diffKey, tblName = "normal", "story"
+    elseif diffPref == "hard" then
+        diffKey, tblName = "hard", "storyHard"
+    elseif diffPref == "nightmare" or diffPref == "night" then
+        diffKey, tblName = "night", "storyNight"
+    elseif diffPref == "abyss" then
+        diffKey, tblName = "abyss", "storyAbyss"
+    else
+        -- Auto Highest
+        local cN = getHighestCleared(rawget(data, "story"))
+        if F.autoHardNightmare and cN >= 65 then
+            local cH = getHighestCleared(rawget(data, "storyHard"))
+            if cH < 65 then
+                diffKey, tblName = "hard", "storyHard"
+            else
+                local cNi = getHighestCleared(rawget(data, "storyNight"))
+                if cNi < 65 then
+                    diffKey, tblName = "night", "storyNight"
+                else
+                    diffKey, tblName = "abyss", "storyAbyss"
+                end
+            end
+        end
+    end
+
+    local cleared = getHighestCleared(rawget(data, tblName))
+    local stageIdx = math.min(65, cleared + 1)
+    if modePref == "Repeat Specific Stage" then
+        stageIdx = fixedStage
+    elseif modePref == "Repeat Highest Cleared" then
+        stageIdx = math.max(1, cleared)
+    end
+    return stageIdx, diffKey
+end
+
+-- ============================================================================
+-- TEAM, UPGRADES, BLACKSMITH, CRESTS, PETS, SOCIAL MODULES
 -- ============================================================================
 local function scoreHero(data, hid, entry)
     local rar = getHeroRarity(hid, entry)
@@ -604,7 +698,7 @@ local function doLevelAndAwaken(data)
                     local ok, res = safeInvoke("Level", "dupe", hid)
                     if ok and type(res) == "table" and res.ok == true then
                         logBot("Level(dupe," .. hid .. ") -> Lv." .. tostring(res.lv or "?"))
-                        task.wait(0.35)
+                        task.wait(0.3)
                     end
                 end
                 for _, stier in ipairs({ "l", "m", "s" }) do
@@ -612,7 +706,7 @@ local function doLevelAndAwaken(data)
                         local ok, res = safeInvoke("Level", "scroll", hid, stier)
                         if ok and type(res) == "table" and res.ok == true then
                             logBot("Level(scroll," .. hid .. "," .. stier .. ")")
-                            task.wait(0.35)
+                            task.wait(0.3)
                             break
                         end
                     end
@@ -623,13 +717,11 @@ local function doLevelAndAwaken(data)
 
     if F.autoAwaken then
         for _, hid in ipairs(team) do
-            if not evoTbl[hid] then
-                if F.useSecretDivine or not isSecretOrDivineHero(hid) then
-                    local ok, res = safeInvoke("Evolve", hid)
-                    if ok and type(res) == "table" and res.ok == true then
-                        logBot("Awaken(" .. hid .. ") OK!")
-                        task.wait(0.5)
-                    end
+            if not evoTbl[hid] and (F.useSecretDivine or not isSecretOrDivineHero(hid)) then
+                local ok, res = safeInvoke("Evolve", hid)
+                if ok and type(res) == "table" and res.ok == true then
+                    logBot("Awaken(" .. hid .. ") OK!")
+                    task.wait(0.4)
                 end
             end
         end
@@ -649,19 +741,23 @@ local function scoreGear(gv)
     return r * 10000 + l * 100 + statSum * 10
 end
 
-local function doGearAndSalvage(data)
+local function doGearAndBlacksmith(data)
     local gearTbl = rawget(data, "gear")
     if type(gearTbl) ~= "table" then return end
     local equipTbl = rawget(data, "equip") or {}
-    local wornSet = {}
+    local wornSet, wornList = {}, {}
     for _, slots in pairs(equipTbl) do
         if type(slots) == "table" then
             for _, gid in pairs(slots) do
-                if type(gid) == "string" then wornSet[gid] = true end
+                if type(gid) == "string" and not wornSet[gid] then
+                    wornSet[gid] = true
+                    table.insert(wornList, gid)
+                end
             end
         end
     end
 
+    -- 1) Equip best unequipped gear to empty slots on team
     if F.autoGear then
         local team = getTeamArray(data)
         local ranked = {}
@@ -674,28 +770,71 @@ local function doGearAndSalvage(data)
         local rIdx = 1
         for _, hid in ipairs(team) do
             local slots = type(equipTbl[hid]) == "table" and equipTbl[hid] or {}
-            local curCount = countTable(slots)
-            if curCount < 4 and rIdx <= #ranked then
+            if countTable(slots) < 4 and rIdx <= #ranked then
                 local bestGid = ranked[rIdx].id
                 rIdx += 1
                 local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
                 if ok and type(res) == "table" and res.ok == true then
                     wornSet[bestGid] = true
+                    table.insert(wornList, bestGid)
                     logBot("Gear equip " .. bestGid .. " -> " .. hid)
-                    task.wait(0.35)
+                    task.wait(0.3)
                 end
             end
         end
     end
 
+    -- 2) Upgrade worn gear levels (respecting maxGearLevel & oreToKeep)
+    local ore = tonumber(rawget(data, "ore")) or 0
+    local oreKeep = tonumber(T.oreToKeep) or 10000
+    if F.autoUpgradeGear and ore > oreKeep then
+        local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
+        for _, gid in ipairs(wornList) do
+            local gv = gearTbl[gid]
+            if type(gv) == "table" and (tonumber(gv.l) or 0) < maxLv and (tonumber(gv.r) or 1) >= 4 then
+                local ok, res = safeInvoke("Gear", "upgrade", gid)
+                if ok and type(res) == "table" and res.ok == true then
+                    logBot("Gear upgrade " .. gid .. " -> +" .. tostring(res.l or "?"))
+                    task.wait(0.3)
+                end
+                break
+            end
+        end
+    end
+
+    -- 3) Reforge worn Mythic/Legendary gear up to target grade (S/A/B)
+    if F.autoReforgeGear and ore > oreKeep + 5000 then
+        local targetRank = GRADE_RANK[tostring(O.reforgeTargetGrade or "A")] or 4
+        for _, gid in ipairs(wornList) do
+            local gv = gearTbl[gid]
+            if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 then
+                local curGradeRank = GRADE_RANK[tostring(gv.grade or "")] or 2
+                if curGradeRank < targetRank then
+                    local ok, res = safeInvoke("Gear", "reforge", gid)
+                    if ok and type(res) == "table" and res.ok == true then
+                        local newRank = GRADE_RANK[tostring(res.grade or "")] or 0
+                        if newRank >= curGradeRank or res.better == true then
+                            safeInvoke("Gear", "take")
+                            logBot("Gear reforge(" .. gid .. ") took roll")
+                        else
+                            safeInvoke("Gear", "keep")
+                        end
+                        task.wait(0.35)
+                    end
+                    break
+                end
+            end
+        end
+    end
+
+    -- 4) Bulk Salvage low-rarity unequipped gear
     if F.autoSalvage then
         local maxRarName = tostring(O.salvageUpTo or "Epic")
         local maxRar = GEAR_RAR_NUM[maxRarName] or 3
         local toSalvage = 0
         for gid, gv in pairs(gearTbl) do
             if type(gv) == "table" and not wornSet[gid] and not gv.lk then
-                local r = tonumber(gv.r) or 1
-                if r <= maxRar then toSalvage += 1 end
+                if (tonumber(gv.r) or 1) <= maxRar then toSalvage += 1 end
             end
         end
         if toSalvage >= 5 then
@@ -710,24 +849,27 @@ end
 local function doCrest(data)
     if not F.autoCrest then return end
     local tokens = tonumber(rawget(data, "crestTokens")) or 0
-    if tokens < 10 then return end
+    local keep = tonumber(T.crestTokensToKeep) or 0
+    if tokens - keep < 10 then return end
+    local tierPref = tostring(O.crestMinTier or "Mythic+")
+    local targetTier = tierPref:find("Void") and 6 or (tierPref:find("Mythic") and 5 or 4)
     local team = getTeamArray(data)
     local crestsTbl = rawget(data, "crests") or {}
     for _, hid in ipairs(team) do
         local curCrest = crestsTbl[hid]
         local curTier = curCrest and (CREST_TIER[curCrest] or 2) or 0
-        if curTier < 5 then
+        if curTier < targetTier then
             local ok, res = safeInvoke("Crest", "roll", hid)
             if ok and type(res) == "table" and res.ok == true then
                 local newId = res.id or res.crest
                 local newTier = newId and (CREST_TIER[newId] or 2) or 0
                 if newTier > curTier then
                     safeInvoke("Crest", "replace")
-                    logBot("Crest(" .. hid .. ") equipped " .. tostring(newId))
+                    logBot("Crest(" .. hid .. ") -> " .. tostring(newId))
                 else
                     safeInvoke("Crest", "keep")
                 end
-                task.wait(0.4)
+                task.wait(0.35)
                 break
             end
         end
@@ -736,23 +878,24 @@ end
 
 local function doPets(data)
     if F.autoHatchEggs then
+        local eggPref = tostring(O.hatchEggType or "Both")
         local pEggs = tonumber(rawget(data, "petEggs")) or 0
         local bEggs = tonumber(rawget(data, "beastEggs")) or 0
-        if pEggs > 0 then
+        if (eggPref == "Both" or eggPref == "Pet Eggs Only") and pEggs > 0 then
             local batch = pEggs >= 10 and 10 or 1
             local ok, res = safeInvoke("Pet", "hatch", "egg", batch)
             if not (ok and type(res) == "table" and res.ok == true) then
                 ok, res = safeInvoke("Pet", "hatch", batch)
             end
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Pet hatch x" .. batch .. " OK")
-                task.wait(0.5)
+                logBot("Hatched " .. batch .. " Pet Eggs")
+                task.wait(0.45)
             end
-        elseif bEggs > 0 then
+        elseif (eggPref == "Both" or eggPref == "Beast Eggs Only") and bEggs > 0 then
             local ok, res = safeInvoke("Pet", "hatch", "beast", 1)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Beast Egg hatched!")
-                task.wait(0.5)
+                logBot("Hatched Beast Egg")
+                task.wait(0.45)
             end
         end
     end
@@ -764,9 +907,7 @@ local function doPets(data)
     if F.autoPets then
         local pref = tostring(O.equipPet or "Best")
         if pref == "None" then
-            if curPetId and #tostring(curPetId) > 0 then
-                safeInvoke("Pet", "unequip")
-            end
+            if curPetId and #tostring(curPetId) > 0 then safeInvoke("Pet", "unequip") end
         else
             local bestId, bestScore = nil, -1
             for pid, pv in pairs(pBag) do
@@ -774,10 +915,7 @@ local function doPets(data)
                     local r = PET_RARITY_NUM[pv.k] or 1
                     if not (pref == "No Divine" and r >= 6) then
                         local sc = r * 1000 + (tonumber(pv.sh) or 0) * 150 + (tonumber(pv.st) or 0) * 80
-                        if sc > bestScore then
-                            bestScore = sc
-                            bestId = pid
-                        end
+                        if sc > bestScore then bestScore = sc; bestId = pid end
                     end
                 end
             end
@@ -786,17 +924,43 @@ local function doPets(data)
                 if ok and type(res) == "table" and res.ok == true then
                     logBot("Pet equip -> " .. bestId)
                     curPetId = bestId
-                    task.wait(0.4)
+                    task.wait(0.35)
                 end
             end
         end
     end
 
+    if F.autoFusePets then
+        local byKind = {}
+        for pid, pv in pairs(pBag) do
+            if type(pv) == "table" and type(pv.k) == "string" and (PET_RARITY_NUM[pv.k] or 1) >= 4 then
+                byKind[pv.k] = byKind[pv.k] or {}
+                table.insert(byKind[pv.k], pid)
+            end
+        end
+        for _, ids in pairs(byKind) do
+            if #ids >= 2 then
+                local mainId = ids[1]
+                for _, cand in ipairs(ids) do if cand == curPetId then mainId = cand end end
+                local ok, res = safeInvoke("Pet", "fuse", mainId)
+                if ok and type(res) == "table" and res.ok == true then
+                    logBot("Pet fuse(" .. mainId .. ") -> " .. tostring(res.stars or "?") .. "*")
+                    task.wait(0.35)
+                end
+                break
+            end
+        end
+    end
+
     if F.autoSellCommonPets then
+        local maxRar = PET_SELL_NUM[tostring(O.sellPetsUpTo or "Common")] or 1
+        local keepShiny = (F.keepShinyPets ~= false)
         local sellIds = {}
         for pid, pv in pairs(pBag) do
             if pid ~= curPetId and type(pv) == "table" and type(pv.k) == "string" and not pv.lk then
-                if (PET_RARITY_NUM[pv.k] or 1) == 1 and (tonumber(pv.sh) or 0) == 0 then
+                local r = PET_RARITY_NUM[pv.k] or 1
+                local isShiny = (tonumber(pv.sh) or 0) > 0
+                if r <= maxRar and not (keepShiny and isShiny) then
                     table.insert(sellIds, pid)
                     if #sellIds >= 40 then break end
                 end
@@ -805,7 +969,7 @@ local function doPets(data)
         if #sellIds >= 5 then
             local ok, res = safeInvoke("Pet", "sellmany", sellIds)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Sold " .. #sellIds .. " common pets!")
+                logBot("Sold " .. #sellIds .. " pets (<=" .. tostring(O.sellPetsUpTo or "Common") .. ")")
             end
         end
     end
@@ -816,57 +980,60 @@ local function doClaimsAndDaily(data)
         local daily = rawget(data, "daily")
         if type(daily) == "table" and daily.claimed == false then
             local ok, res = safeInvoke("Claim", "daily")
-            if ok and type(res) == "table" and res.ok == true then
-                logBot("Claim(daily) -> " .. serializeShort(res))
-            end
+            if ok and type(res) == "table" and res.ok == true then logBot("Claim(daily) OK") end
         end
     end
     if F.autoClaim or F.autoMissions then
         local ok, res = safeInvoke("Claim", "all")
-        if ok and type(res) == "table" and res.ok == true then
-            logBot("Claim(all) -> " .. serializeShort(res))
-        end
+        if ok and type(res) == "table" and res.ok == true then logBot("Claim(all) OK") end
         local q = rawget(data, "quest")
-        if type(q) == "table" and q.bonus == false then
-            safeInvoke("Claim", "bonus")
-        end
+        if type(q) == "table" and q.bonus == false then safeInvoke("Claim", "bonus") end
+    end
+    if F.autoOfflineClaim ~= false then
         local off = rawget(data, "offline")
         if type(off) == "table" and (tonumber(off.secs) or 0) >= 60 then
             local ook, ores = safeInvoke("Claim", "offline")
-            if ook and type(ores) == "table" and ores.ok == true then
-                logBot("Claim(offline) -> " .. serializeShort(ores))
-            end
+            if ook and type(ores) == "table" and ores.ok == true then logBot("Claim(offline) OK") end
         end
     end
 end
 
 local function doRamen(data)
     if not F.autoRamen then return end
+    local pref = tostring(O.ramenPreferredMeal or "Auto Best")
+    local order = {}
+    if pref ~= "Auto Best" then
+        for _, rec in ipairs(RAMEN_RECIPES) do
+            if rec.label:lower() == pref:lower() or rec.id == pref:lower() then
+                table.insert(order, rec)
+                break
+            end
+        end
+    end
+    if #order == 0 then order = RAMEN_RECIPES end
+
     local ingr = rawget(data, "ingr")
     if type(ingr) == "table" then
-        for _, rec in ipairs(RAMEN_RECIPES) do
+        for _, rec in ipairs(order) do
             local canCook = true
             for ik, reqAmt in pairs(rec.need) do
-                if (tonumber(ingr[ik]) or 0) < reqAmt then
-                    canCook = false
-                    break
-                end
+                if (tonumber(ingr[ik]) or 0) < reqAmt then canCook = false; break end
             end
             if canCook then
                 local ok, res = safeInvoke("Ramen", "cook", rec.id)
                 if ok and type(res) == "table" and res.ok == true then
-                    logBot("Ramen cook(" .. rec.id .. ") OK!")
-                    task.wait(0.4)
+                    logBot("Ramen cook(" .. rec.label .. ") OK")
+                    task.wait(0.35)
                     safeInvoke("Ramen", "eat", rec.id)
                 end
                 break
             end
         end
     end
-    -- Also eat any cooked food already in bag
+
     local foods = rawget(data, "foods")
     if type(foods) == "table" then
-        for _, rec in ipairs(RAMEN_RECIPES) do
+        for _, rec in ipairs(order) do
             if (tonumber(foods[rec.id]) or 0) > 0 then
                 safeInvoke("Ramen", "eat", rec.id)
                 break
@@ -879,7 +1046,6 @@ local function doTavern(data)
     if not F.autoTavern then return end
     local tav = rawget(data, "tav")
     if type(tav) ~= "table" then return end
-    -- Collect completed runs
     local runs = tav.run
     if type(runs) == "table" then
         for slotKey, r in pairs(runs) do
@@ -888,14 +1054,13 @@ local function doTavern(data)
                 if endAt > 0 and os.time() >= endAt then
                     local ok, res = safeInvoke("Tavern", "collect", slotKey)
                     if ok and type(res) == "table" and res.ok == true then
-                        logBot("Tavern collect(" .. tostring(slotKey) .. ") OK!")
-                        task.wait(0.4)
+                        logBot("Tavern collect(" .. tostring(slotKey) .. ") OK")
+                        task.wait(0.35)
                     end
                 end
             end
         end
     end
-    -- Pick non-team heroes to send on open quests (1..3)
     local activeSlots = countTable(runs)
     if activeSlots < 3 then
         local teamSet = {}
@@ -910,15 +1075,19 @@ local function doTavern(data)
         if #bench >= 2 then
             local prefH = tostring(O.tavernQuestHours or "Every quest")
             local targetIdx = (prefH == "1") and 1 or (prefH == "4") and 2 or (prefH == "8") and 3 or nil
+            local sent = false
             for idx = 1, 4 do
                 if not targetIdx or idx == targetIdx then
-                    local party = { bench[1], bench[2] }
-                    local ok, res = safeInvoke("Tavern", "send", idx, party)
+                    local ok, res = safeInvoke("Tavern", "send", idx, { bench[1], bench[2] })
                     if ok and type(res) == "table" and res.ok == true then
-                        logBot("Tavern send(slot " .. idx .. ") OK!")
+                        logBot("Tavern send(slot " .. idx .. ") OK")
+                        sent = true
                         break
                     end
                 end
+            end
+            if not sent and F.tavernFreeReroll and (tonumber(tav.re) or 0) == 0 then
+                safeInvoke("Tavern", "reroll")
             end
         end
     end
@@ -930,7 +1099,6 @@ local function doBondFocus(data)
     if #team == 0 then return end
     local curFocus = tostring(rawget(data, "bondOn") or "")
     local bondTbl = rawget(data, "bond") or {}
-    -- If current focus is already on team and not maxed, keep it; else pick team hero with lowest bond XP
     local onTeam = false
     for _, hid in ipairs(team) do
         if hid == curFocus then onTeam = true; break end
@@ -943,9 +1111,7 @@ local function doBondFocus(data)
         end
         if bestHero and bestHero ~= curFocus then
             local ok, res = safeInvoke("Bond", "focus", bestHero)
-            if ok and type(res) == "table" and res.ok == true then
-                logBot("Bond focus -> " .. bestHero)
-            end
+            if ok and type(res) == "table" and res.ok == true then logBot("Bond focus -> " .. bestHero) end
         end
     end
 end
@@ -974,41 +1140,173 @@ local function doGuildMaintenance(data)
     safeInvoke("Guild", "claim")
     safeInvoke("Guild", "bossclaim")
     safeInvoke("Guild", "openbag")
+    if F.autoGuildDonate then safeInvoke("Guild", "donate") end
 end
 
--- Parse configured Raid Boss priority list into official IDs
-local function getRaidPriorityIds()
-    local raw = tostring(O.raidBosses or "Gun Devil, Twin Devils, Siege Golem")
-    local out, seen = {}, {}
-    for part in string.gmatch(raw, "[^,]+") do
-        local key = part:lower():gsub("^%s+", ""):gsub("%s+$", "")
-        local bid = RAID_NAME_MAP[key]
-        if bid and not seen[bid] then
-            seen[bid] = true
-            table.insert(out, bid)
+-- ============================================================================
+-- BATTLE LAUNCHERS (Raid w/ Difficulty & Party, Story w/ Diff & Stage, Events)
+-- ============================================================================
+local raidCursor = 1
+local elemCursor = 1
+
+local function tryStartRaid(data)
+    if not F.autoRaid then return false end
+    local bosses = getRaidPriorityIds()
+    local bid = bosses[raidCursor] or bosses[1]
+    raidCursor = (raidCursor % #bosses) + 1
+    local diff = resolveRaidDiff(data)
+    local diffName = RAID_DIFF_LABELS[diff] or "Normal"
+    local partyMode = tostring(O.raidPartyMode or "Solo")
+
+    -- Option 1: Try joining an existing open party in this server
+    if partyMode ~= "Solo" then
+        local lok, lres = safeInvoke("Raid", "list")
+        if lok and type(lres) == "table" and type(lres.parties) == "table" then
+            local bossSet = {}
+            for _, b in ipairs(bosses) do bossSet[b] = true end
+            for _, party in ipairs(lres.parties) do
+                if type(party) == "table" and party.id and bossSet[party.boss] and (not party.diff or party.diff == diff) then
+                    local jok, jres = safeInvoke("Raid", "join", party.id)
+                    if jok and type(jres) == "table" and jres.ok == true then
+                        currentActivity = "Raid Party: " .. prettyName(party.boss) .. " (" .. diffName .. ")"
+                        logBot("Joined Raid Party " .. tostring(party.boss) .. " [" .. diffName .. "]")
+                        return true
+                    end
+                end
+            end
+        end
+        if partyMode == "Join Open Party Only" then return false end
+    end
+
+    -- Option 2: Create solo lobby with exact boss + difficulty and start immediately
+    local cok, cres = safeInvoke("Raid", "create", bid, diff)
+    if cok and type(cres) == "table" and cres.ok == true then
+        task.wait(0.35)
+        local sok, sres = safeInvoke("Raid", "start")
+        if sok and type(sres) == "table" and sres.ok == true then
+            currentActivity = "Raid: " .. prettyName(bid) .. " (" .. diffName .. ")"
+            logBot("Started Raid(" .. bid .. ", " .. diffName .. ")")
+            return true
         end
     end
-    if #out == 0 then out = { "raid_gun", "rb_twin", "rb_golem" } end
-    return out
+    return false
+end
+
+local function tryStartStory(data)
+    if not F.autoStory then return false end
+    local stageIdx, diff = resolveStoryTarget(data)
+    currentActivity = "Story " .. diff:gsub("^%l", string.upper) .. " " .. stageLabel(stageIdx)
+    local ok, res = safeInvoke("Story", "start", stageIdx, diff)
+    logBot("Story(" .. stageIdx .. "," .. diff .. ") -> " .. serializeShort(res))
+    return ok and type(res) == "table" and res.ok ~= false
+end
+
+local function tryStartWorldBoss()
+    if not F.autoWorldBoss then return false end
+    local ok, wbv = safeInvoke("WorldBoss", "view")
+    if ok and type(wbv) == "table" and wbv.alive == true and not wbv.dead then
+        local fok, fres = safeInvoke("WorldBoss", "fight")
+        if fok and type(fres) == "table" and fres.ok == true then
+            currentActivity = "Fighting World Boss"
+            logBot("Entered World Boss!")
+            return true
+        end
+    end
+    return false
+end
+
+local function tryStartGuildBoss(data)
+    if not (F.autoGuild and F.autoGuildBoss ~= false) then return false end
+    if #(tostring(rawget(data, "guild") or "")) == 0 then return false end
+    local fok, fres = safeInvoke("Guild", "bossstart")
+    if fok and type(fres) == "table" and fres.ok == true then
+        currentActivity = "Fighting Guild Boss"
+        logBot("Started Guild Boss!")
+        return true
+    end
+    return false
+end
+
+local function tryStartBossRush(data)
+    if not F.autoBossRush then return false end
+    local clearAt = tonumber(rawget(data, "rushClearAt")) or 0
+    if os.time() < clearAt + 3600 then return false end
+    local ok, res = safeInvoke("Rush", "start", "bijuu")
+    if ok and type(res) == "table" and res.ok == true then
+        currentActivity = "Boss Rush (Bijuu)"
+        logBot("Started Boss Rush!")
+        return true
+    end
+    return false
+end
+
+local function tryStartElemRush(data)
+    if not F.autoElementalRush then return false end
+    local keys = tonumber(rawget(data, "elemKeys")) or 0
+    local keep = tonumber(T.elemKeysToKeep) or 0
+    if keys - keep <= 0 then return false end
+    local list = getElemPriorityIds()
+    local eBoss = list[elemCursor] or list[1]
+    elemCursor = (elemCursor % #list) + 1
+    local ok, res = safeInvoke("Elem", "start", eBoss)
+    if ok and type(res) == "table" and res.ok == true then
+        currentActivity = "Elem Rush: " .. prettyName(eBoss)
+        logBot("Started Elem Rush(" .. eBoss .. ")")
+        return true
+    end
+    return false
+end
+
+local function tryStartArena()
+    if not F.autoArena then return false end
+    local ok, aRes = safeInvoke("Arena", "list")
+    if not (ok and type(aRes) == "table" and type(aRes.list) == "table" and #aRes.list > 0) then return false end
+    local pref = tostring(O.arenaTarget or "Lowest Power")
+    local tgt = aRes.list[1]
+    if pref == "Lowest Power" then
+        for _, op in ipairs(aRes.list) do
+            if (tonumber(op.power) or 9e15) < (tonumber(tgt.power) or 9e15) then tgt = op end
+        end
+    elseif pref == "Highest Rating" then
+        for _, op in ipairs(aRes.list) do
+            if (tonumber(op.rating) or 0) > (tonumber(tgt.rating) or 0) then tgt = op end
+        end
+    end
+    if tgt and tgt.userId then
+        local fok, fres = safeInvoke("Arena", "fight", tgt.userId)
+        if fok and type(fres) == "table" and fres.ok == true then
+            currentActivity = "Arena Match"
+            logBot("Started Arena vs " .. tostring(tgt.userId))
+            return true
+        end
+    end
+    return false
 end
 
 -- ============================================================================
--- STARTUP HANDSHAKE & SERVER-SIDE AUTO FLAGS
+-- STARTUP HANDSHAKE & SERVER SETTINGS SYNC
 -- ============================================================================
-report("Booting APL v2.0...", "Full Auto-Farm", "Syncing Data")
+report("Booting APL v2.5...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
 
 local data = getData()
 pushStats(data)
-logBot("v2.0 active | mode=" .. tostring(O.mode or "Farm") .. " | gems=" .. tostring(data and rawget(data, "gems")) .. " | heroes=" .. tostring(countTable(data and rawget(data, "owned"))))
+local primaryMode = tostring(O.mode or "Auto Balanced")
+logBot("v2.5 active | mode=" .. primaryMode .. " | raidDiff=" .. tostring(O.raidDifficulty or "Auto Highest") .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
--- Sync built-in server settings immediately
+-- Push built-in server flags immediately
 if F.auto2xSpeed then safeFire("Setting", "speed", 2) end
 if F.keepAutoUltsOn then safeFire("Setting", "auto", true) end
-if F.autoStory then safeFire("Setting", "storyAuto", true) end
-if F.autoRaid then safeFire("Setting", "raidAuto", true) end
+if F.autoStory and primaryMode ~= "Raid Focus" and primaryMode ~= "Infinite Wave" then
+    safeFire("Setting", "storyAuto", true)
+elseif primaryMode == "Raid Focus" or primaryMode == "Infinite Wave" then
+    safeFire("Setting", "storyAuto", false)
+end
+safeFire("Setting", "raidAuto", (F.autoRaid and F.raidAutoRepeat ~= false) and true or false)
 if F.autoBossRush then safeFire("Setting", "opt", "rushAuto", true) end
-if F.fightSecretBoss or O.mode == "Secret Hunt" then
+local waveResetVal = math.max(0, math.floor(tonumber(T.waveResetAt) or 0))
+safeFire("Setting", "opt", "waveReset", waveResetVal)
+if F.fightSecretBoss or primaryMode == "Secret Hunt" then
     safeFire("Setting", "opt", "sbAuto", true)
     safeFire("Setting", "opt", "sbIgnore", false)
 else
@@ -1033,12 +1331,12 @@ if #rawCodes > 0 then
     for code in string.gmatch(rawCodes, "[^,%s]+") do
         local _, res = safeInvoke("Code", code)
         logBot("Code(" .. code .. ") -> " .. serializeShort(res))
-        task.wait(0.6)
+        task.wait(0.5)
     end
 end
 
 -- ============================================================================
--- MAIN FARM LOOP (Coordinated Maintenance + Priority Battle Scheduler)
+-- MAIN LOOP (Mode-Aware Battle Priority + Non-Blocking Maintenance)
 -- ============================================================================
 local lastClaimAt = 0
 local lastMaintAt = 0
@@ -1047,8 +1345,6 @@ local lastBattleStartAt = 0
 local lastGuildBossAt = 0
 local lastArenaAt = 0
 local lastRaidAt = 0
-local raidCursor = 1
-local elemCursor = 1
 local spentGems = 0
 
 while true do
@@ -1056,30 +1352,37 @@ while true do
     local now = os.clock()
 
     if data then
-        local isSecretHunt = (tostring(O.mode or "Farm") == "Secret Hunt")
-
-        -- 1) AUTO SUMMON (Free daily pull + Gems pull respecting Keep/Power/Budget)
-        if F.autoSummon then
+        -- 1) AUTO SUMMON (Free daily pull + Banner pull respecting Keep/Power/Budget)
+        if F.autoFreeSummon ~= false then
             local daily = rawget(data, "daily")
             if type(daily) == "table" and tonumber(daily.freeAt) and os.time() >= tonumber(daily.freeAt) then
                 local ok, res = safeInvoke("Roll", "free")
                 if ok and type(res) == "table" and res.ok == true then
-                    logBot("Free Summon claimed!")
+                    logBot("Free x10 Summon claimed!")
                     task.wait(1)
                     syncBestTeam(data)
                 end
             end
+        end
+
+        if F.autoSummon then
             local gems = tonumber(rawget(data, "gems")) or 0
             local keep = tonumber(T.gemsToKeep) or 0
             local targetPwr = tonumber(T.summonUntilPower) or 0
             local budget = tonumber(T.summonBudget) or 0
-            local curPwr = tonumber(lp and lp:GetAttribute("Power")) or 0
+            local curPwr = getCurrentPower(data)
             local pullSize = (O.summonSize == "x50") and 50 or 10
             local minCost = (pullSize == 50) and 5000 or 1000
+            local banner = tostring(O.summonBanner or "standard")
             if gems - keep >= minCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
-                currentActivity = "Auto Summon x" .. pullSize
-                local ok, res = safeInvoke("Roll", pullSize)
-                logBot("Roll(" .. pullSize .. ") -> " .. serializeShort(res))
+                currentActivity = "Summon x" .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
+                local ok, res
+                if banner ~= "standard" and #banner > 0 then
+                    ok, res = safeInvoke("Roll", pullSize, banner)
+                else
+                    ok, res = safeInvoke("Roll", pullSize)
+                end
+                logBot("Roll(" .. pullSize .. "," .. banner .. ") -> " .. serializeShort(res))
                 if ok and type(res) == "table" and res.ok ~= false then
                     spentGems += minCost
                     task.wait(1.2)
@@ -1088,22 +1391,22 @@ while true do
             end
         end
 
-        -- 2) CLAIMS & DAILY (every 60s)
+        -- 2) CLAIMS, DAILY & GUILD (every 60s)
         if now - lastClaimAt >= 60 then
             lastClaimAt = now
             doClaimsAndDaily(data)
-            if F.autoWorldBoss and (tonumber(rawget(data, "wbBags")) or 0) > 0 then
+            if F.autoOpenWbBags ~= false and (tonumber(rawget(data, "wbBags")) or 0) > 0 then
                 safeInvoke("WorldBoss", "openbag")
             end
             doGuildMaintenance(data)
         end
 
-        -- 3) UPGRADES & SIDE MAINTENANCE (every 90s — non-blocking!)
+        -- 3) UPGRADES, BLACKSMITH, CRESTS, PETS, RAMEN, TAVERN, BOND (every 90s)
         if now - lastMaintAt >= 90 then
             lastMaintAt = now
             syncBestTeam(data)
             doLevelAndAwaken(data)
-            doGearAndSalvage(data)
+            doGearAndBlacksmith(data)
             doCrest(data)
             doPets(data)
             doRamen(data)
@@ -1111,132 +1414,56 @@ while true do
             doBondFocus(data)
         end
 
-        -- 4) PRIORITY BATTLE SCHEDULER (only triggers when idle >= 15s so active fights never interrupt!)
+        -- 4) MODE-AWARE BATTLE SCHEDULER (only starts when idle >= 15s so active fights never interrupt!)
         local idleFor = now - lastBattleEventAt
-        local canStartBattle = (now - joinedAt >= 12) and (idleFor >= 15) and (now - lastBattleStartAt >= 20)
+        local minGap = (primaryMode == "Raid Focus") and 12 or 20
+        local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - lastBattleStartAt >= minGap)
 
-        if canStartBattle then
+        if canStart then
             local started = false
 
-            -- 4a. World Boss (highest priority when alive)
-            if not started and not isSecretHunt and F.autoWorldBoss and (now - lastSideAt >= 45) then
-                local ok, wbv = safeInvoke("WorldBoss", "view")
-                if ok and type(wbv) == "table" and wbv.alive == true and not wbv.dead then
-                    local fok, fres = safeInvoke("WorldBoss", "fight")
-                    if fok and type(fres) == "table" and fres.ok == true then
-                        started = true
-                        lastBattleStartAt = now
-                        lastSideAt = now
-                        currentActivity = "Fighting World Boss"
-                        logBot("Entered World Boss!")
-                    end
+            if primaryMode == "Raid Focus" then
+                -- Continuous Raid priority (selected bosses + difficulty + party mode)
+                if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then
+                    started = true; lastSideAt = now
                 end
-            end
-
-            -- 4b. Guild Boss (every 5 min if in guild)
-            if not started and not isSecretHunt and F.autoGuild and #(tostring(rawget(data, "guild") or "")) > 0 and (now - lastGuildBossAt >= 300) then
-                lastGuildBossAt = now
-                local fok, fres = safeInvoke("Guild", "bossstart")
-                if fok and type(fres) == "table" and fres.ok == true then
+                if not started and tryStartRaid(data) then
+                    started = true; lastRaidAt = now
+                end
+                if not started and tryStartStory(data) then
                     started = true
-                    lastBattleStartAt = now
-                    currentActivity = "Fighting Guild Boss"
-                    logBot("Started Guild Boss!")
                 end
+
+            elseif primaryMode == "Story Push" then
+                if not started and tryStartStory(data) then started = true end
+
+            elseif primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
+                -- Stay on infinite wave (game runs waves automatically; never overwrite with Story/Raid)
+                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+                currentActivity = (primaryMode == "Secret Hunt" and "Secret Hunt · W" or "Infinite Wave · W") .. tostring(w)
+
+            elseif primaryMode == "Events & Rush" then
+                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
+                if not started and tryStartBossRush(data) then started = true end
+                if not started and (now - lastSideAt >= 35) and tryStartElemRush(data) then started = true; lastSideAt = now end
+                if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
+                if not started and (now - lastRaidAt >= 45) and tryStartRaid(data) then started = true; lastRaidAt = now end
+                if not started and tryStartStory(data) then started = true end
+
+            else
+                -- Auto Balanced (default smart rotation)
+                local raidInt = math.max(15, tonumber(T.raidIntervalSec) or 60)
+                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                if not started and (now - lastGuildBossAt >= 300) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
+                if not started and tryStartBossRush(data) then started = true end
+                if not started and (now - lastSideAt >= 40) and tryStartElemRush(data) then started = true; lastSideAt = now end
+                if not started and (now - lastArenaAt >= 180) and tryStartArena() then started = true; lastArenaAt = now end
+                if not started and (now - lastRaidAt >= raidInt) and tryStartRaid(data) then started = true; lastRaidAt = now end
+                if not started and tryStartStory(data) then started = true end
             end
 
-            -- 4c. Boss Rush (when off 1h cooldown)
-            if not started and not isSecretHunt and F.autoBossRush then
-                local clearAt = tonumber(rawget(data, "rushClearAt")) or 0
-                if os.time() >= clearAt + 3600 then
-                    local ok, res = safeInvoke("Rush", "start", "bijuu")
-                    if ok and type(res) == "table" and res.ok == true then
-                        started = true
-                        lastBattleStartAt = now
-                        currentActivity = "Boss Rush (Bijuu)"
-                        logBot("Started Boss Rush!")
-                    end
-                end
-            end
-
-            -- 4d. Elemental Rush (when Elem Keys > 0)
-            if not started and not isSecretHunt and F.autoElementalRush and (tonumber(rawget(data, "elemKeys")) or 0) > 0 and (now - lastSideAt >= 40) then
-                local eBoss = ELEM_BOSSES[elemCursor] or "er_puck"
-                elemCursor = (elemCursor % #ELEM_BOSSES) + 1
-                local ok, res = safeInvoke("Elem", "start", eBoss)
-                if ok and type(res) == "table" and res.ok == true then
-                    started = true
-                    lastBattleStartAt = now
-                    lastSideAt = now
-                    currentActivity = "Elemental Rush (" .. prettyName(eBoss) .. ")"
-                    logBot("Started Elemental Rush: " .. eBoss)
-                end
-            end
-
-            -- 4e. Arena (every 3 min)
-            if not started and not isSecretHunt and F.autoArena and (now - lastArenaAt >= 180) then
-                lastArenaAt = now
-                local ok, aRes = safeInvoke("Arena", "list")
-                if ok and type(aRes) == "table" and type(aRes.list) == "table" and #aRes.list > 0 then
-                    -- Pick lowest power opponent
-                    local tgt = aRes.list[1]
-                    for _, op in ipairs(aRes.list) do
-                        if (tonumber(op.power) or 9e15) < (tonumber(tgt.power) or 9e15) then tgt = op end
-                    end
-                    if tgt and tgt.userId then
-                        local fok, fres = safeInvoke("Arena", "fight", tgt.userId)
-                        if fok and type(fres) == "table" and fres.ok == true then
-                            started = true
-                            lastBattleStartAt = now
-                            currentActivity = "Arena Match"
-                            logBot("Started Arena vs " .. tostring(tgt.userId))
-                        end
-                    end
-                end
-            end
-
-            -- 4f. Auto Raid (configured priority list, solo lobby -> start)
-            if not started and not isSecretHunt and F.autoRaid and (now - lastRaidAt >= 90) then
-                local bosses = getRaidPriorityIds()
-                local bid = bosses[raidCursor] or bosses[1]
-                raidCursor = (raidCursor % #bosses) + 1
-                lastRaidAt = now
-                local cok, cres = safeInvoke("Raid", "create", bid, 1)
-                if cok and type(cres) == "table" and cres.ok == true then
-                    task.wait(0.4)
-                    local sok, sres = safeInvoke("Raid", "start")
-                    if sok and type(sres) == "table" and sres.ok == true then
-                        started = true
-                        lastBattleStartAt = now
-                        currentActivity = "Raid: " .. prettyName(bid)
-                        logBot("Started Raid(" .. bid .. ")")
-                    end
-                end
-            end
-
-            -- 4g. Auto Story / Hard / Nightmare / Abyss (primary infinite farm loop!)
-            if not started and F.autoStory then
-                local cN = getHighestCleared(rawget(data, "story"))
-                local diff, nextStage = "normal", math.min(65, cN + 1)
-                if F.autoHardNightmare and cN >= 65 then
-                    local cH = getHighestCleared(rawget(data, "storyHard"))
-                    if cH < 65 then
-                        diff, nextStage = "hard", cH + 1
-                    else
-                        local cNi = getHighestCleared(rawget(data, "storyNight"))
-                        if cNi < 65 then
-                            diff, nextStage = "night", cNi + 1
-                        else
-                            local cAb = getHighestCleared(rawget(data, "storyAbyss"))
-                            diff, nextStage = "abyss", math.min(65, cAb + 1)
-                        end
-                    end
-                end
-                lastBattleStartAt = now
-                currentActivity = "Story " .. diff:gsub("^%l", string.upper) .. " " .. stageLabel(nextStage)
-                local ok, res = safeInvoke("Story", "start", nextStage, diff)
-                logBot("Story(" .. nextStage .. "," .. diff .. ") -> " .. serializeShort(res))
-            end
+            if started then lastBattleStartAt = now end
         elseif idleFor < 15 then
             if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
                 local w = math.floor(tonumber(rawget(data, "wave")) or 1)
