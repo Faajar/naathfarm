@@ -2390,6 +2390,21 @@ button.ws-sb-profile.owner-active {
 }
 
 /* Full-Screen Auth Overlay */
+input[type="password"] {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+  transition: border-color 0.15s ease;
+}
+input[type="password"]:focus {
+  border-color: #10b981;
+}
 .nf-auth-overlay {
   position: fixed;
   inset: 0;
@@ -2412,6 +2427,11 @@ button.ws-sb-profile.owner-active {
   border-radius: 16px;
   padding: 28px 26px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(16, 185, 129, 0.12);
+}
+.nf-auth-card .btn-cyan {
+  background: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+  color: #031510;
+  font-weight: 700;
 }
 .nf-auth-brand {
   display: flex;
