@@ -421,7 +421,10 @@ end
 local joinedAt = os.clock()
 local lastBattleEventAt = 0
 local battleCount = 0
-local currentActivity = "Starting v2.5"
+local currentActivity = "Starting v2.6"
+local raidDiffCap = 3
+local raidFallbackUntil = 0
+local lastRaidDiffUsed = 1
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
@@ -429,6 +432,14 @@ if battleRE and battleRE.OnClientEvent then
         lastBattleEventAt = os.clock()
         battleCount += 1
         if type(payload) == "table" then
+            -- Auto step-down Raid difficulty on loss (e.g. Abyss wipe -> Nightmare for 30m)
+            if payload.win == false and (payload.kind == "raid" or payload.raid == true or currentActivity:sub(1, 5) == "Raid:") then
+                if lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
+                    raidDiffCap = lastRaidDiffUsed - 1
+                    raidFallbackUntil = os.clock() + 1800
+                    logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
+                end
+            end
             if F.autoBossRush and (payload.op == "rushchoice" or payload.rushchoice) then
                 local stopAt = tonumber(T.bossRushStopAt) or 0
                 local nextLvl = tonumber(payload.nextLevel or payload.idx or payload.level) or 0
@@ -586,15 +597,32 @@ local function getRaidPriorityIds()
 end
 
 local function resolveRaidDiff(data)
+    if raidFallbackUntil > 0 and os.clock() > raidFallbackUntil then
+        raidDiffCap = 3
+        raidFallbackUntil = 0
+    end
     local pref = tostring(O.raidDifficulty or "Auto Highest"):lower()
-    if pref:find("abyss") then return 3 end
-    if pref:find("night") then return 2 end
-    if pref:find("normal") then return 1 end
-    -- Auto Highest by recommended power (Abyss 135k+, Nightmare 69k+, Normal <69k)
-    local pwr = getCurrentPower(data)
-    if pwr >= 135000 then return 3 end
-    if pwr >= 69000 then return 2 end
-    return 1
+    local wanted = 1
+    if pref:find("abyss") then
+        wanted = 3
+    elseif pref:find("night") then
+        wanted = 2
+    elseif pref:find("normal") then
+        wanted = 1
+    else
+        -- Realistic solo-safe vs co-op party thresholds (prevents 220k solo wipes in Abyss!)
+        local pwr = getCurrentPower(data)
+        local pMode = tostring(O.raidPartyMode or "Solo"):lower()
+        local isParty = pMode:find("party") ~= nil
+        if isParty then
+            if pwr >= 180000 then wanted = 3 elseif pwr >= 69000 then wanted = 2 else wanted = 1 end
+        else
+            if pwr >= 280000 then wanted = 3 elseif pwr >= 85000 then wanted = 2 else wanted = 1 end
+        end
+    end
+    local chosen = math.min(wanted, raidDiffCap)
+    lastRaidDiffUsed = chosen
+    return chosen
 end
 
 local function getElemPriorityIds()
@@ -1521,7 +1549,7 @@ while true do
 
         -- 4) MODE-AWARE BATTLE SCHEDULER (only starts when idle >= 15s so active fights never interrupt!)
         local idleFor = now - lastBattleEventAt
-        local minGap = (primaryMode == "Raid Focus") and 12 or 20
+        local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems") and 12 or 20
         local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - lastBattleStartAt >= minGap)
 
         if canStart then
@@ -1539,16 +1567,13 @@ while true do
                     started = true
                 end
 
-            elseif primaryMode == "Story Push" then
-                if not started and tryStartStory(data) then started = true end
-
             elseif primaryMode == "Fast Gems" then
-                -- Fastest Gems/hr rotation: World Boss -> Guild Boss -> Boss Rush -> Elem Rush -> Arena -> Story Push (if still advancing) -> Infinite Wave Reset
-                if not started and (now - lastSideAt >= 40) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                -- Real F2P/Farmer Meta Gems engine: World Boss -> Raid (Nightmare/Auto-Safe, primary Gems/hr!) -> Boss Rush -> Guild Boss -> Arena -> Story Push -> Infinity
+                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
                 if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
                 if not started and tryStartBossRush(data) then started = true end
-                if not started and (now - lastSideAt >= 35) and tryStartElemRush(data) then started = true; lastSideAt = now end
-                if not started and (now - lastArenaAt >= 120) and tryStartArena() then started = true; lastArenaAt = now end
+                if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
+                if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
                 if not started and storyFailCount < 2 then
                     if tryStartStory(data) then
                         started = true
@@ -1560,6 +1585,9 @@ while true do
                     local w = math.floor(tonumber(rawget(data, "wave")) or 1)
                     currentActivity = "Fast Gems · Infinity W" .. tostring(w)
                 end
+
+            elseif primaryMode == "Story Push" then
+                if not started and tryStartStory(data) then started = true end
 
             elseif primaryMode == "Fast Level (Infinity)" or primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
                 -- Stay locked in Infinite Wave for maximum XP/kills per minute (zero Story/Raid lobby overhead!)

@@ -2990,20 +2990,21 @@ function copyColabSnippet() {
 
 const GS_PRESETS = {
   fast_gems: {
-    label: "Fast Gems",
+    label: "Fast Gems (Raid + WB Meta)",
     features: {
-      autoStory: true, autoHardNightmare: true, autoWorldBoss: true, autoOpenWbBags: true,
-      autoBossRush: true, autoElementalRush: true, autoArena: true, autoGuild: true,
-      autoGuildBoss: true, autoTavern: true, autoClaim: true, autoMissions: true,
-      autoDaily: true, autoOfflineClaim: true, autoRamen: true, auto2xSpeed: true,
-      keepAutoUltsOn: true, autoSummon: false, autoFreeSummon: true, autoRaid: false,
-      autoWaveStallReset: true,
+      autoRaid: true, raidAutoRepeat: true, autoWorldBoss: true, autoOpenWbBags: true,
+      autoBossRush: true, autoElementalRush: false, autoArena: true, autoStory: true,
+      autoHardNightmare: true, autoGuild: true, autoGuildBoss: true, autoTavern: true,
+      autoClaim: true, autoMissions: true, autoDaily: true, autoOfflineClaim: true,
+      autoRamen: true, auto2xSpeed: true, keepAutoUltsOn: true, autoSummon: true,
+      autoFreeSummon: true, autoWaveStallReset: true,
     },
     options: {
-      mode: "Fast Gems", storyDifficulty: "Auto Highest", storyTargetMode: "Push Next Stage",
+      mode: "Fast Gems", raidDifficulty: "Auto Highest", raidPartyMode: "Solo",
+      storyDifficulty: "Auto Highest", storyTargetMode: "Push Next Stage",
       arenaTarget: "Lowest Power", ramenPreferredMeal: "Auto Best",
     },
-    tuning: { waveResetAt: 0, gemsToKeep: 500000 },
+    tuning: { waveResetAt: 0, summonUntilPower: 87500, gemsToKeep: 0, raidIntervalSec: 15 },
   },
   fast_level: {
     label: "Fast Level (Infinity)",
@@ -3023,22 +3024,24 @@ const GS_PRESETS = {
     label: "Trade Farmer (Max Legend Gear)",
     features: {
       autoStory: true, autoHardNightmare: true, autoWorldBoss: true, autoOpenWbBags: false,
-      autoRaid: true, raidAutoRepeat: true, autoBossRush: true, autoElementalRush: true,
+      autoRaid: true, raidAutoRepeat: true, autoBossRush: true, autoElementalRush: false,
       autoArena: true, autoClaim: true, autoMissions: true, autoDaily: true,
       autoOfflineClaim: true, autoGuild: true, autoGuildBoss: true, autoTavern: true,
       autoRamen: true, auto2xSpeed: true, keepAutoUltsOn: true, autoGear: true,
       autoUnequipAboveCap: true, autoUpgradeGear: true, autoSalvage: true, autoPets: true,
       autoHatchEggs: false, autoFusePets: false, keepShinyPets: true, useSecretDivine: false,
+      autoSummon: true, autoFreeSummon: true,
     },
     options: {
       mode: "Fast Gems",
+      raidDifficulty: "Auto Highest",
       heroMaxEquipRarity: "Max Mythic (Keep Secret Free)",
       gearMaxEquipRarity: "Max Legendary (Keep Mythic+ Free)",
       gearUpgradeMinRarity: "Legendary+",
       salvageUpTo: "Epic",
       equipPet: "Max Epic (Keep Legendary+ Free)",
     },
-    tuning: { waveResetAt: 0, maxGearLevel: 10 },
+    tuning: { waveResetAt: 0, maxGearLevel: 10, summonUntilPower: 87500 },
   },
   balanced: {
     label: "Balanced Full Farm",
@@ -3126,7 +3129,7 @@ const GS_SCHEMA = {
     },
     {
       sec: "options", key: "raidDifficulty", type: "select", title: "Raid Difficulty",
-      desc: "Auto Highest picks Abyss at 135k+ Power, Nightmare at 69k+, Normal otherwise.",
+      desc: "Auto Highest picks Abyss at 280k+ Solo (180k+ Party), Nightmare at 85k+, Normal otherwise — and auto-steps down 1 tier on loss.",
       choices: ["Auto Highest", "Normal", "Nightmare", "Abyss"],
     },
     {
