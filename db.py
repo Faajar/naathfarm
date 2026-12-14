@@ -76,6 +76,7 @@ DEFAULT_GAME_SETTINGS = {
         "autoHatchEggs": False,
         "autoFusePets": True,
         "autoSellCommonPets": True,
+        "smartSellLegendPets": True,
         "keepShinyPets": True,
         "autoClaim": True,
         "autoMissions": True,

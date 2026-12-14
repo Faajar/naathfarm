@@ -80,7 +80,7 @@ _regList("Divine", "soulking")
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
 local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6, Divine = 7 }
-local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3 }
+local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3, Legendary = 4 }
 local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5 }
 
 local function getGearEquipMaxR()
@@ -1212,7 +1212,7 @@ local function doPets(data)
         if pref == "None" then
             if curPetId and #tostring(curPetId) > 0 then safeInvoke("Pet", "unequip") end
         else
-            local maxPetR = pref:find("Epic") and 3 or (pref == "No Divine" and 5 or 99)
+            local maxPetR = pref:find("Epic") and 3 or ((pref == "No Divine" or pref:find("Mythic")) and 5 or 99)
             local bestId, bestScore = nil, -1
             for pid, pv in pairs(pBag) do
                 if type(pv) == "table" and type(pv.k) == "string" then
@@ -1245,10 +1245,15 @@ local function doPets(data)
         end
     end
 
+    local curPetPv = curPetId and pBag[curPetId]
+    local curPetR = (type(curPetPv) == "table" and type(curPetPv.k) == "string" and (PET_RARITY_NUM[curPetPv.k] or 1)) or 0
+    local hasMythicEquipped = curPetR >= 5
+
     if F.autoFusePets then
+        local fuseMinR = (F.smartSellLegendPets and hasMythicEquipped) and 5 or 4
         local byKind = {}
         for pid, pv in pairs(pBag) do
-            if type(pv) == "table" and type(pv.k) == "string" and (PET_RARITY_NUM[pv.k] or 1) >= 4 then
+            if type(pv) == "table" and type(pv.k) == "string" and (PET_RARITY_NUM[pv.k] or 1) >= fuseMinR then
                 byKind[pv.k] = byKind[pv.k] or {}
                 table.insert(byKind[pv.k], pid)
             end
@@ -1269,6 +1274,11 @@ local function doPets(data)
 
     if F.autoSellCommonPets then
         local maxRar = PET_SELL_NUM[tostring(O.sellPetsUpTo or "Common")] or 1
+        local sellLabel = tostring(O.sellPetsUpTo or "Common")
+        if F.smartSellLegendPets and hasMythicEquipped and maxRar < 4 then
+            maxRar = 4
+            sellLabel = "Legendary (Smart — Mythic Equipped)"
+        end
         local keepShiny = (F.keepShinyPets ~= false)
         local sellIds = {}
         for pid, pv in pairs(pBag) do
@@ -1281,10 +1291,11 @@ local function doPets(data)
                 end
             end
         end
-        if #sellIds >= 5 then
+        local minBatch = (maxRar >= 4 and hasMythicEquipped) and 1 or 5
+        if #sellIds >= minBatch then
             local ok, res = safeInvoke("Pet", "sellmany", sellIds)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Sold " .. #sellIds .. " pets (<=" .. tostring(O.sellPetsUpTo or "Common") .. ")")
+                logBot("Sold " .. #sellIds .. " pets (<=" .. sellLabel .. ")")
             end
         end
     end
