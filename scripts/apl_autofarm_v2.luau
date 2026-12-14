@@ -78,9 +78,33 @@ _regList("Secret", "herox,moonfang,finalmoonfang,shadow")
 
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
-local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 }
+local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6, Divine = 7 }
 local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3 }
 local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5 }
+
+local function getGearEquipMaxR()
+    local pref = tostring(O.gearMaxEquipRarity or "Any (All Rarities)")
+    if pref == "None" then return 0 end
+    if pref:find("Epic") then return 3 end
+    if pref:find("Legendary") then return 4 end
+    if pref:find("Mythic") then return 5 end
+    return 99
+end
+
+local function getHeroEquipMaxRank()
+    local pref = tostring(O.heroMaxEquipRarity or "Any (All Rarities)")
+    if pref:find("Legendary") then return RARITY_RANK.Legendary end
+    if pref:find("Mythic") then return RARITY_RANK.Mythic end
+    return 99
+end
+
+local function getGearUpgradeMinR()
+    local pref = tostring(O.gearUpgradeMinRarity or "Legendary+")
+    if pref == "Any" then return 1 end
+    if pref:find("Epic") then return 3 end
+    if pref:find("Mythic") then return 5 end
+    return 4
+end
 
 local PET_RARITY_NUM = {
     pet_duck = 1, pet_cat = 1, pet_pup = 1, pet_hound = 1, pet_skycat = 1, pet_saw = 1, pet_twintail = 1, pet_sage = 1,
@@ -660,10 +684,18 @@ local function syncBestTeam(data)
     if not F.autoBestTeam or not data then return end
     local owned = rawget(data, "owned")
     if type(owned) ~= "table" or countTable(owned) == 0 then return end
-    local ranked = {}
+    local maxRank = getHeroEquipMaxRank()
+    local ranked, fallback = {}, {}
     for hid, entry in pairs(owned) do
-        table.insert(ranked, { id = hid, score = scoreHero(data, hid, entry) })
+        local rar = getHeroRarity(hid, entry)
+        local rnk = RARITY_RANK[rar] or 3
+        local row = { id = hid, score = scoreHero(data, hid, entry) }
+        table.insert(fallback, row)
+        if rnk <= maxRank then
+            table.insert(ranked, row)
+        end
     end
+    if #ranked == 0 then ranked = fallback end
     table.sort(ranked, function(a, b) return a.score > b.score end)
     local best4 = {}
     for i = 1, math.min(4, #ranked) do table.insert(best4, ranked[i].id) end
@@ -677,7 +709,7 @@ local function syncBestTeam(data)
         safeFire("SetTeam", best4)
         data.team = best4
         lastTeamSig = sig
-        logBot("SetTeam: " .. table.concat(best4, ","))
+        logBot("SetTeam(maxRank=" .. tostring(maxRank) .. "): " .. table.concat(best4, ","))
         task.wait(0.8)
     end
 end
@@ -757,13 +789,38 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 1) Equip best unequipped gear to empty slots on team
-    if F.autoGear then
+    local gearCap = getGearEquipMaxR()
+
+    -- 0) Auto-unequip gear above gearMaxEquipRarity (frees Secret/Divine/Mythic gear for Auto-Trade!)
+    if F.autoUnequipAboveCap ~= false and gearCap < 99 then
+        for hid, slots in pairs(equipTbl) do
+            if type(slots) == "table" then
+                for slotKey, gid in pairs(slots) do
+                    local gv = type(gid) == "string" and gearTbl[gid] or nil
+                    if type(gv) == "table" and (tonumber(gv.r) or 1) > gearCap then
+                        local ok, res = safeInvoke("Gear", "unequip", hid, slotKey)
+                        if not (ok and type(res) == "table" and res.ok == true) then
+                            ok, res = safeInvoke("Gear", "unequip", gid)
+                        end
+                        if ok and type(res) == "table" and res.ok == true then
+                            wornSet[gid] = nil
+                            slots[slotKey] = nil
+                            logBot("Gear unequip above cap(" .. tostring(gearCap) .. "): " .. gid .. " from " .. tostring(hid))
+                            task.wait(0.3)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 1) Equip best allowed unequipped gear (r <= gearCap) into empty slots or swap weaker worn gear
+    if F.autoGear and gearCap > 0 then
         local team = getTeamArray(data)
         local ranked = {}
         for gid, gv in pairs(gearTbl) do
-            if type(gv) == "table" and not wornSet[gid] then
-                table.insert(ranked, { id = gid, score = scoreGear(gv) })
+            if type(gv) == "table" and not wornSet[gid] and (tonumber(gv.r) or 1) <= gearCap then
+                table.insert(ranked, { id = gid, score = scoreGear(gv), r = tonumber(gv.r) or 1 })
             end
         end
         table.sort(ranked, function(a, b) return a.score > b.score end)
@@ -777,21 +834,41 @@ local function doGearAndBlacksmith(data)
                 if ok and type(res) == "table" and res.ok == true then
                     wornSet[bestGid] = true
                     table.insert(wornList, bestGid)
-                    logBot("Gear equip " .. bestGid .. " -> " .. hid)
+                    logBot("Gear equip " .. bestGid .. " (r=" .. tostring(ranked[rIdx - 1].r) .. ") -> " .. hid)
                     task.wait(0.3)
+                end
+            elseif rIdx <= #ranked then
+                -- Check if any worn piece is weaker than our best allowed unequipped piece
+                local weakSlot, weakGid, weakScore = nil, nil, 9e18
+                for sk, gid in pairs(slots) do
+                    local sc = scoreGear(gearTbl[gid])
+                    if sc < weakScore then weakScore = sc; weakSlot = sk; weakGid = gid end
+                end
+                if weakGid and ranked[rIdx].score > weakScore + 500 then
+                    local bestGid = ranked[rIdx].id
+                    rIdx += 1
+                    local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
+                    if ok and type(res) == "table" and res.ok == true then
+                        wornSet[bestGid] = true
+                        table.insert(wornList, bestGid)
+                        logBot("Gear swap " .. bestGid .. " over " .. tostring(weakGid) .. " -> " .. hid)
+                        task.wait(0.3)
+                    end
                 end
             end
         end
     end
 
-    -- 2) Upgrade worn gear levels (respecting maxGearLevel & oreToKeep)
+    -- 2) Upgrade worn gear levels (respecting maxGearLevel, gearCap, gearUpgradeMinRarity & oreToKeep)
     local ore = tonumber(rawget(data, "ore")) or 0
     local oreKeep = tonumber(T.oreToKeep) or 10000
+    local minUpR = getGearUpgradeMinR()
     if F.autoUpgradeGear and ore > oreKeep then
         local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
-            if type(gv) == "table" and (tonumber(gv.l) or 0) < maxLv and (tonumber(gv.r) or 1) >= 4 then
+            local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
+            if type(gv) == "table" and (tonumber(gv.l) or 0) < maxLv and gr >= minUpR and gr <= gearCap then
                 local ok, res = safeInvoke("Gear", "upgrade", gid)
                 if ok and type(res) == "table" and res.ok == true then
                     logBot("Gear upgrade " .. gid .. " -> +" .. tostring(res.l or "?"))
@@ -802,12 +879,13 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 3) Reforge worn Mythic/Legendary gear up to target grade (S/A/B)
+    -- 3) Reforge worn gear up to target grade (S/A/B) within allowed rarity cap
     if F.autoReforgeGear and ore > oreKeep + 5000 then
         local targetRank = GRADE_RANK[tostring(O.reforgeTargetGrade or "A")] or 4
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
-            if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 then
+            local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
+            if type(gv) == "table" and gr >= minUpR and gr <= gearCap then
                 local curGradeRank = GRADE_RANK[tostring(gv.grade or "")] or 2
                 if curGradeRank < targetRank then
                     local ok, res = safeInvoke("Gear", "reforge", gid)
@@ -909,11 +987,14 @@ local function doPets(data)
         if pref == "None" then
             if curPetId and #tostring(curPetId) > 0 then safeInvoke("Pet", "unequip") end
         else
+            local maxPetR = pref:find("Epic") and 3 or (pref == "No Divine" and 5 or 99)
             local bestId, bestScore = nil, -1
             for pid, pv in pairs(pBag) do
                 if type(pv) == "table" and type(pv.k) == "string" then
                     local r = PET_RARITY_NUM[pv.k] or 1
-                    if not (pref == "No Divine" and r >= 6) then
+                    local isShiny = (tonumber(pv.sh) or 0) > 0
+                    -- In "Max Epic" trade-safe mode, also leave Shiny pets free for Auto-Trade!
+                    if r <= maxPetR and not (maxPetR <= 3 and isShiny) then
                         local sc = r * 1000 + (tonumber(pv.sh) or 0) * 150 + (tonumber(pv.st) or 0) * 80
                         if sc > bestScore then bestScore = sc; bestId = pid end
                     end
@@ -925,6 +1006,15 @@ local function doPets(data)
                     logBot("Pet equip -> " .. bestId)
                     curPetId = bestId
                     task.wait(0.35)
+                end
+            elseif not bestId and curPetId and maxPetR < 99 then
+                -- Current pet exceeds cap; unequip it so Auto-Trade can sweep it
+                local curPv = pBag[curPetId]
+                local curR = (type(curPv) == "table" and PET_RARITY_NUM[curPv.k]) or 1
+                if curR > maxPetR then
+                    safeInvoke("Pet", "unequip")
+                    logBot("Pet unequip above cap -> " .. tostring(curPetId))
+                    curPetId = ""
                 end
             end
         end
@@ -1286,25 +1376,37 @@ end
 -- ============================================================================
 -- STARTUP HANDSHAKE & SERVER SETTINGS SYNC
 -- ============================================================================
-report("Booting APL v2.5...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
+report("Booting APL v2.6...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
 
 local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
-logBot("v2.5 active | mode=" .. primaryMode .. " | raidDiff=" .. tostring(O.raidDifficulty or "Auto Highest") .. " | gems=" .. tostring(data and rawget(data, "gems")))
+local isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
+logBot("v2.6 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
 -- Push built-in server flags immediately
 if F.auto2xSpeed then safeFire("Setting", "speed", 2) end
 if F.keepAutoUltsOn then safeFire("Setting", "auto", true) end
-if F.autoStory and primaryMode ~= "Raid Focus" and primaryMode ~= "Infinite Wave" then
+if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode then
     safeFire("Setting", "storyAuto", true)
-elseif primaryMode == "Raid Focus" or primaryMode == "Infinite Wave" then
+elseif primaryMode == "Raid Focus" or isInfMode then
     safeFire("Setting", "storyAuto", false)
 end
-safeFire("Setting", "raidAuto", (F.autoRaid and F.raidAutoRepeat ~= false) and true or false)
-if F.autoBossRush then safeFire("Setting", "opt", "rushAuto", true) end
+safeFire("Setting", "raidAuto", (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false)
+if F.autoBossRush and not isInfMode then safeFire("Setting", "opt", "rushAuto", true) end
+
+-- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems if waveResetAt == 0)
 local waveResetVal = math.max(0, math.floor(tonumber(T.waveResetAt) or 0))
+if waveResetVal == 0 and (primaryMode == "Fast Level (Infinity)" or primaryMode == "Fast Gems") then
+    local bw = data and tonumber(rawget(data, "bestWave")) or 0
+    if bw >= 50 then
+        waveResetVal = math.clamp(math.floor(bw * 0.65), 40, 100)
+    else
+        waveResetVal = 65
+    end
+    logBot("Smart Wave Reset auto-tuned -> W" .. tostring(waveResetVal) .. " (bestW=" .. tostring(bw) .. ")")
+end
 safeFire("Setting", "opt", "waveReset", waveResetVal)
 if F.fightSecretBoss or primaryMode == "Secret Hunt" then
     safeFire("Setting", "opt", "sbAuto", true)
@@ -1346,6 +1448,9 @@ local lastGuildBossAt = 0
 local lastArenaAt = 0
 local lastRaidAt = 0
 local spentGems = 0
+local lastObservedWave = 0
+local lastWaveAdvanceAt = os.clock()
+local storyFailCount = 0
 
 while true do
     if not data then data = getData() end
@@ -1437,10 +1542,41 @@ while true do
             elseif primaryMode == "Story Push" then
                 if not started and tryStartStory(data) then started = true end
 
-            elseif primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
-                -- Stay on infinite wave (game runs waves automatically; never overwrite with Story/Raid)
+            elseif primaryMode == "Fast Gems" then
+                -- Fastest Gems/hr rotation: World Boss -> Guild Boss -> Boss Rush -> Elem Rush -> Arena -> Story Push (if still advancing) -> Infinite Wave Reset
+                if not started and (now - lastSideAt >= 40) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
+                if not started and tryStartBossRush(data) then started = true end
+                if not started and (now - lastSideAt >= 35) and tryStartElemRush(data) then started = true; lastSideAt = now end
+                if not started and (now - lastArenaAt >= 120) and tryStartArena() then started = true; lastArenaAt = now end
+                if not started and storyFailCount < 2 then
+                    if tryStartStory(data) then
+                        started = true
+                    else
+                        storyFailCount += 1
+                    end
+                end
+                if not started then
+                    local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+                    currentActivity = "Fast Gems · Infinity W" .. tostring(w)
+                end
+
+            elseif primaryMode == "Fast Level (Infinity)" or primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
+                -- Stay locked in Infinite Wave for maximum XP/kills per minute (zero Story/Raid lobby overhead!)
                 local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-                currentActivity = (primaryMode == "Secret Hunt" and "Secret Hunt · W" or "Infinite Wave · W") .. tostring(w)
+                if w ~= lastObservedWave then
+                    lastObservedWave = w
+                    lastWaveAdvanceAt = now
+                elseif F.autoWaveStallReset ~= false and w > 10 and (now - lastWaveAdvanceAt) >= 90 then
+                    -- Stuck on tanky wave >90s -> lower waveReset temporarily to snap back to fast one-shot waves
+                    local snap = math.max(20, w - 5)
+                    safeFire("Setting", "opt", "waveReset", snap)
+                    logBot("Wave stall detected at W" .. tostring(w) .. " (>90s) -> reset cap set to W" .. tostring(snap))
+                    lastWaveAdvanceAt = now
+                end
+                local tag = primaryMode == "Fast Level (Infinity)" and "Fast Level · W"
+                    or (primaryMode == "Secret Hunt" and "Secret Hunt · W" or "Infinite Wave · W")
+                currentActivity = tag .. tostring(w)
 
             elseif primaryMode == "Events & Rush" then
                 if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end

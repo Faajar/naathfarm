@@ -2988,18 +2988,106 @@ function copyColabSnippet() {
 
 // ---------- Game Settings PRO (8 Categorized Sections + Multi-Select Boss Chips) ----------
 
+const GS_PRESETS = {
+  fast_gems: {
+    label: "Fast Gems",
+    features: {
+      autoStory: true, autoHardNightmare: true, autoWorldBoss: true, autoOpenWbBags: true,
+      autoBossRush: true, autoElementalRush: true, autoArena: true, autoGuild: true,
+      autoGuildBoss: true, autoTavern: true, autoClaim: true, autoMissions: true,
+      autoDaily: true, autoOfflineClaim: true, autoRamen: true, auto2xSpeed: true,
+      keepAutoUltsOn: true, autoSummon: false, autoFreeSummon: true, autoRaid: false,
+      autoWaveStallReset: true,
+    },
+    options: {
+      mode: "Fast Gems", storyDifficulty: "Auto Highest", storyTargetMode: "Push Next Stage",
+      arenaTarget: "Lowest Power", ramenPreferredMeal: "Auto Best",
+    },
+    tuning: { waveResetAt: 0, gemsToKeep: 500000 },
+  },
+  fast_level: {
+    label: "Fast Level (Infinity)",
+    features: {
+      autoStory: false, autoRaid: false, autoWorldBoss: false, autoBossRush: false,
+      autoElementalRush: false, autoArena: false, auto2xSpeed: true, keepAutoUltsOn: true,
+      autoWaveStallReset: true, autoLevelTeam: true, autoBestTeam: true, autoRamen: true,
+      autoClaim: true, autoMissions: true, autoDaily: true, autoOfflineClaim: true,
+      autoTavern: true, autoGuild: true, autoGuildBoss: false,
+    },
+    options: {
+      mode: "Fast Level (Infinity)", ramenPreferredMeal: "Auto Best",
+    },
+    tuning: { waveResetAt: 0 },
+  },
+  trade_farmer: {
+    label: "Trade Farmer (Max Legend Gear)",
+    features: {
+      autoStory: true, autoHardNightmare: true, autoWorldBoss: true, autoOpenWbBags: false,
+      autoRaid: true, raidAutoRepeat: true, autoBossRush: true, autoElementalRush: true,
+      autoArena: true, autoClaim: true, autoMissions: true, autoDaily: true,
+      autoOfflineClaim: true, autoGuild: true, autoGuildBoss: true, autoTavern: true,
+      autoRamen: true, auto2xSpeed: true, keepAutoUltsOn: true, autoGear: true,
+      autoUnequipAboveCap: true, autoUpgradeGear: true, autoSalvage: true, autoPets: true,
+      autoHatchEggs: false, autoFusePets: false, keepShinyPets: true, useSecretDivine: false,
+    },
+    options: {
+      mode: "Fast Gems",
+      heroMaxEquipRarity: "Max Mythic (Keep Secret Free)",
+      gearMaxEquipRarity: "Max Legendary (Keep Mythic+ Free)",
+      gearUpgradeMinRarity: "Legendary+",
+      salvageUpTo: "Epic",
+      equipPet: "Max Epic (Keep Legendary+ Free)",
+    },
+    tuning: { waveResetAt: 0, maxGearLevel: 10 },
+  },
+  balanced: {
+    label: "Balanced Full Farm",
+    features: {
+      autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true,
+      autoBestTeam: true, autoLevelTeam: true, autoGear: true, autoUpgradeGear: true,
+      autoUnequipAboveCap: true, autoAwaken: true, autoCrest: true, autoSalvage: true,
+      autoPets: true, autoFusePets: true, autoSellCommonPets: true, keepShinyPets: true,
+      autoClaim: true, autoMissions: true, autoDaily: true, autoOfflineClaim: true,
+      autoWorldBoss: true, autoOpenWbBags: true, autoRaid: true, raidAutoRepeat: true,
+      autoBossRush: true, autoElementalRush: true, autoArena: true, autoGuild: true,
+      autoGuildBoss: true, autoTavern: true, autoRamen: true, autoBondFocus: true,
+      auto2xSpeed: true, keepAutoUltsOn: true, autoWaveStallReset: true,
+    },
+    options: {
+      mode: "Auto Balanced",
+      heroMaxEquipRarity: "Any (All Rarities)",
+      gearMaxEquipRarity: "Any (All Rarities)",
+      gearUpgradeMinRarity: "Legendary+",
+      equipPet: "Best",
+    },
+    tuning: { waveResetAt: 0 },
+  },
+};
+
+function applyGsPreset(key) {
+  const p = GS_PRESETS[key];
+  if (!p) return;
+  if (!gsDraft) gsDraft = JSON.parse(JSON.stringify(state?.game_settings || { features: {}, options: {}, tuning: {} }));
+  gsDraft.features = { ...(gsDraft.features || {}), ...(p.features || {}) };
+  gsDraft.options = { ...(gsDraft.options || {}), ...(p.options || {}) };
+  gsDraft.tuning = { ...(gsDraft.tuning || {}), ...(p.tuning || {}) };
+  renderGameSettings();
+  showToast(`Loaded '${p.label}' preset — click Save to apply.`);
+}
+
 const GS_SCHEMA = {
   general: [
     { kind: "header", title: "Farm Priority & Core Combat" },
     {
       sec: "options", key: "mode", type: "select", title: "Primary Farm Mode",
-      desc: "Controls which battle loop takes priority when idle.",
-      choices: ["Auto Balanced", "Story Push", "Infinite Wave", "Raid Focus", "Events & Rush", "Secret Hunt"],
+      desc: "Fast Gems prioritizes WB/Rush/Story/Infinity; Fast Level locks into Infinity with auto wave-reset for max XP/hr.",
+      choices: ["Fast Gems", "Fast Level (Infinity)", "Auto Balanced", "Story Push", "Infinite Wave", "Raid Focus", "Events & Rush", "Secret Hunt"],
     },
     { sec: "features", key: "auto2xSpeed", type: "toggle", title: "2x Battle Speed", desc: "Keep 2x battle speed enabled automatically." },
     { sec: "features", key: "keepAutoUltsOn", type: "toggle", title: "Auto Ultimates", desc: "Keep auto ultimates active during fights." },
+    { sec: "features", key: "autoWaveStallReset", type: "toggle", title: "Auto Reset on Wave Stall", desc: "In Infinity / Fast Level mode, reset wave automatically if stuck > 90s on a tanky boss." },
     { sec: "features", key: "fightSecretBoss", type: "toggle", title: "Fight Secret Boss", desc: "Automatically accept and fight Secret Boss spawns." },
-    { sec: "tuning", key: "waveResetAt", type: "number", title: "Auto Wave Reset", desc: "Reset infinite wave at this wave number for max gems/hr (0 = off).", min: 0, max: 99999, step: 10 },
+    { sec: "tuning", key: "waveResetAt", type: "number", title: "Auto Wave Reset", desc: "Wave reset cap (0 = auto-tune to ~65% Best Wave in Fast Level / Fast Gems, off in other modes).", min: 0, max: 99999, step: 5 },
     { sec: "options", key: "redeemCodes", type: "text", title: "Redeem Codes", desc: "Comma-separated promo codes redeemed once on start." },
     { sec: "tuning", key: "actionDelaySec", type: "number", title: "Action Delay (sec)", desc: "Delay between maintenance cycles to stay safe from rate limits.", min: 0.5, max: 30, step: 0.1 },
   ],
@@ -3098,6 +3186,11 @@ const GS_SCHEMA = {
     { sec: "tuning", key: "summonBudget", type: "number", title: "Session Gem Budget", desc: "Max gems to spend per session (0 = unlimited).", min: 0, max: 1000000000, step: 1000 },
     { kind: "header", title: "Team Management" },
     { sec: "features", key: "autoBestTeam", type: "toggle", title: "Auto Best Team", desc: "Equip your 4 highest-scoring heroes automatically." },
+    {
+      sec: "options", key: "heroMaxEquipRarity", type: "select", title: "Max Equipped Hero Rarity",
+      desc: "Cap hero rarity placed on active team so Secret units stay free for Auto-Trade.",
+      choices: ["Any (All Rarities)", "Max Mythic (Keep Secret Free)", "Max Legendary"],
+    },
     { sec: "features", key: "autoLevelTeam", type: "toggle", title: "Auto Level Team", desc: "Use dupes and XP scrolls to level active team heroes." },
     { sec: "features", key: "autoAwaken", type: "toggle", title: "Auto Awaken", desc: "Awaken team heroes when eligible." },
     { sec: "features", key: "useSecretDivine", type: "toggle", title: "Allow Secret / Divine Awaken", desc: "Include Secret and Divine units in Auto Awaken." },
@@ -3105,8 +3198,19 @@ const GS_SCHEMA = {
   ],
   gear: [
     { kind: "header", title: "Gear, Blacksmith & Crests" },
-    { sec: "features", key: "autoGear", type: "toggle", title: "Auto Equip Best Gear", desc: "Equip top unequipped gear onto empty team slots." },
+    { sec: "features", key: "autoGear", type: "toggle", title: "Auto Equip Best Gear", desc: "Equip and upgrade slots with your best allowed gear." },
+    {
+      sec: "options", key: "gearMaxEquipRarity", type: "select", title: "Max Equipped Gear Rarity",
+      desc: "Limit what rarity farmers equip (e.g. Max Legendary keeps Mythic/Secret/Divine gear free for Auto-Trade).",
+      choices: ["Any (All Rarities)", "Max Mythic (Keep Secret/Divine Free)", "Max Legendary (Keep Mythic+ Free)", "Max Epic", "None"],
+    },
+    { sec: "features", key: "autoUnequipAboveCap", type: "toggle", title: "Auto-Unequip Gear Above Cap", desc: "Automatically unequip worn gear exceeding Max Equipped Gear Rarity so Auto-Trade can sweep it." },
     { sec: "features", key: "autoUpgradeGear", type: "toggle", title: "Auto Upgrade Worn Gear", desc: "Upgrade equipped gear levels using Ore." },
+    {
+      sec: "options", key: "gearUpgradeMinRarity", type: "select", title: "Min Rarity to Upgrade",
+      desc: "Lowest worn gear rarity allowed to spend Ore on.",
+      choices: ["Any", "Epic+", "Legendary+", "Mythic+"],
+    },
     { sec: "tuning", key: "maxGearLevel", type: "number", title: "Max Gear Upgrade Level", desc: "Stop upgrading worn pieces once they reach this level.", min: 1, max: 30, step: 1 },
     { sec: "features", key: "autoReforgeGear", type: "toggle", title: "Auto Reforge Worn Gear", desc: "Reforge worn Mythic/Legendary gear while Ore is above reserve." },
     { sec: "options", key: "reforgeTargetGrade", type: "select", title: "Reforge Target Grade", desc: "Keep reforging until piece reaches this stat grade.", choices: ["S", "A", "B"] },
@@ -3120,8 +3224,12 @@ const GS_SCHEMA = {
   ],
   pets: [
     { kind: "header", title: "Pet Hatching, Equipping & Cleanup" },
-    { sec: "features", key: "autoPets", type: "toggle", title: "Auto Equip Pet", desc: "Automatically equip your strongest pet." },
-    { sec: "options", key: "equipPet", type: "select", title: "Equip Priority", desc: "Which pet tier to equip.", choices: ["Best", "No Divine", "None"] },
+    { sec: "features", key: "autoPets", type: "toggle", title: "Auto Equip Pet", desc: "Automatically equip your strongest allowed pet." },
+    {
+      sec: "options", key: "equipPet", type: "select", title: "Equip Priority",
+      desc: "Cap pet rarity equipped (Max Epic leaves Legendary+ & Shiny pets unequipped for Auto-Trade).",
+      choices: ["Best", "No Divine", "Max Epic (Keep Legendary+ Free)", "None"],
+    },
     { sec: "features", key: "autoHatchEggs", type: "toggle", title: "Auto Hatch Eggs", desc: "Hatch Pet Eggs and/or Beast Eggs automatically." },
     { sec: "options", key: "hatchEggType", type: "select", title: "Egg Type", desc: "Choose which egg pool to hatch.", choices: ["Both", "Pet Eggs Only", "Beast Eggs Only"] },
     { sec: "features", key: "autoFusePets", type: "toggle", title: "Auto Fuse / Star-Up Pets", desc: "Fuse duplicate pets to raise star rank." },
