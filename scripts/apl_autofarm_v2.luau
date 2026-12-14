@@ -137,6 +137,22 @@ local RAID_NAME_MAP = {
 
 local RAID_DIFF_LABELS = { [1] = "Normal", [2] = "Nightmare", [3] = "Abyss" }
 
+-- Official 2.0x / 0.5x Element Counter Tables (RS.Shared.Elements verified)
+local ELEM_BEATS = { fire = "nature", nature = "water", water = "fire", light = "dark", dark = "light" }
+local RAID_BOSS_ELEM = {
+    raid_gun = "fire", rb_flame = "fire", rb_golem = "nature",
+    rb_frost = "water", rb_twin = "dark", rb_skull = "dark", rb_void = "dark", sb_gold = "light",
+}
+local HERO_ELEM = {
+    ashknight = "light", despair = "light", knight = "light", goddess = "light", paladin = "light",
+    redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
+    hawk = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", antimagic = "dark",
+    flamepillar = "fire", pride = "fire", checker = "fire", sunblade = "fire", firefoot = "fire", flamemask = "fire",
+    frost = "water", namek = "water", slayer = "water", tempest = "water", watergod = "water",
+    blossom = "nature", captain = "nature", chise = "nature", reindeer = "nature", windspirit = "nature",
+}
+local INDEX_MILESTONES = { "own8", "own16", "own32", "own48", "own64", "own70", "own80" }
+
 local ELEM_NAME_MAP = {
     ["puck"] = "er_puck", ["er_puck"] = "er_puck",
     ["guanyin"] = "er_guanyin", ["er_guanyin"] = "er_guanyin",
@@ -695,7 +711,7 @@ end
 -- ============================================================================
 -- TEAM, UPGRADES, BLACKSMITH, CRESTS, PETS, SOCIAL MODULES
 -- ============================================================================
-local function scoreHero(data, hid, entry)
+local function scoreHero(data, hid, entry, targetBossElem)
     local rar = getHeroRarity(hid, entry)
     local rScore = (RARITY_RANK[rar] or 3) * 10000
     local lvTbl = rawget(data, "lv")
@@ -703,7 +719,19 @@ local function scoreHero(data, hid, entry)
     local hLv = (type(lvTbl) == "table" and tonumber(lvTbl[hid])) or 1
     local isEvo = (type(evoTbl) == "table" and evoTbl[hid] == true) and 1 or 0
     local dupes = (type(rawget(data, "dupes")) == "table" and tonumber(data.dupes[hid])) or 0
-    return rScore + isEvo * 6000 + hLv * 80 + math.min(dupes, 50) * 15
+    local base = rScore + isEvo * 6000 + hLv * 80 + math.min(dupes, 50) * 15
+    -- Apply official 2.0x Element Counter preference when targeting a Raid boss element
+    if targetBossElem then
+        local he = HERO_ELEM[tostring(hid):lower()]
+        if he then
+            if ELEM_BEATS[he] == targetBossElem then
+                base = math.floor(base * 1.25)
+            elseif ELEM_BEATS[targetBossElem] == he and he ~= "light" and he ~= "dark" then
+                base = math.floor(base * 0.80)
+            end
+        end
+    end
+    return base
 end
 
 local function getTeamArray(data)
@@ -722,11 +750,17 @@ local function syncBestTeam(data)
     local owned = rawget(data, "owned")
     if type(owned) ~= "table" or countTable(owned) == 0 then return end
     local maxRank = getHeroEquipMaxRank()
+    local modeStr = tostring(O.mode or "")
+    local targetBossElem = nil
+    if modeStr == "Raid Focus" or modeStr == "Fast Gems" then
+        local rList = getRaidPriorityIds()
+        if #rList == 1 then targetBossElem = RAID_BOSS_ELEM[rList[1]] end
+    end
     local ranked, fallback = {}, {}
     for hid, entry in pairs(owned) do
         local rar = getHeroRarity(hid, entry)
         local rnk = RARITY_RANK[rar] or 3
-        local row = { id = hid, score = scoreHero(data, hid, entry) }
+        local row = { id = hid, score = scoreHero(data, hid, entry, targetBossElem) }
         table.insert(fallback, row)
         if rnk <= maxRank then
             table.insert(ranked, row)
@@ -929,7 +963,7 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2b) Auto Limit Break / Star-Up worn gear once max level is reached (prioritizes lowest stars + highest allowed rarity)
+    -- 2b) Auto Limit Break / Star-Up worn gear once it hits Meta.GearMaxLevel (5+) — costs 0 Gems!
     if F.autoLimitBreakGear ~= false and ore > oreKeep then
         local maxStars = math.max(1, math.floor(tonumber(T.maxGearStars) or 5))
         local lbCands = {}
@@ -939,7 +973,8 @@ local function doGearAndBlacksmith(data)
                 local gr = tonumber(gv.r) or 1
                 local gl = tonumber(gv.l) or 0
                 local gst = tonumber(gv.st or gv.stars or 0) or 0
-                if gr >= minUpR and gr <= gearCap and gl >= math.min(maxLv, 10) and gst < maxStars then
+                -- Official Meta.GearMaxLevel = 5 per tier; trigger star-up at >= 5 (or maxLv if lower)
+                if gr >= minUpR and gr <= gearCap and gl >= math.min(maxLv, 5) and gst < maxStars then
                     table.insert(lbCands, { id = gid, st = gst, r = gr })
                 end
             end
@@ -1223,6 +1258,20 @@ local function doClaimsAndDaily(data)
         if ok and type(res) == "table" and res.ok == true then logBot("Claim(all) OK") end
         local q = rawget(data, "quest")
         if type(q) == "table" and q.bonus == false then safeInvoke("Claim", "bonus") end
+        -- Claim Index Collection Milestones (own8..own70 -> +33,000+ free Gems & Eggs!)
+        local ownedCnt = countTable(rawget(data, "owned"))
+        local claimedMs = rawget(data, "milestones")
+        for _, mid in ipairs(INDEX_MILESTONES) do
+            local reqN = tonumber(mid:match("%d+")) or 999
+            local already = type(claimedMs) == "table" and claimedMs[mid] == true
+            if ownedCnt >= reqN and not already then
+                local mok, mres = safeInvoke("Claim", "milestone", mid)
+                if mok and type(mres) == "table" and mres.ok == true then
+                    logBot("Claim Index Milestone(" .. mid .. ") OK!")
+                end
+                task.wait(0.2)
+            end
+        end
     end
     if F.autoOfflineClaim ~= false then
         local off = rawget(data, "offline")
