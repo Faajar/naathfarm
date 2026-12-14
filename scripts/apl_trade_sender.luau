@@ -52,8 +52,9 @@ end
 -- Official rarity tables (RS.Shared verified)
 local HERO_RARITY = {}
 local function _reg(rar, csv) for id in string.gmatch(csv, "[^,]+") do HERO_RARITY[id] = rar end end
-_reg("Mythic", "antimagic,ashknight,despair,elias,firefoot,flamemask,hawk,herohunter,knight,lioness,overseer,pride,sorcerer,soulking,swordsman,tempest,windspirit")
-_reg("Secret", "herox,moonfang,finalmoonfang,shadow")
+_reg("Mythic", "antimagic,ashknight,elias,firefoot,flamemask,hawk,herohunter,knight,overseer,pride,shadow,sorcerer,swordsman,tempest,windspirit")
+_reg("Secret", "despair,finalmoonfang,herox,lioness,moonfang")
+_reg("Divine", "soulking")
 
 local PET_RARITY_NUM = {
     pet_duck = 1, pet_cat = 1, pet_pup = 1, pet_hound = 1, pet_skycat = 1, pet_saw = 1, pet_twintail = 1, pet_sage = 1,
@@ -214,7 +215,7 @@ local counts = { units = 0, gear = 0, pets = 0, stacks = 0 }
 if (FILTERS.secret_units or FILTERS.mythic_units) and type(directData.owned) == "table" then
     for hid, val in pairs(directData.owned) do
         local rar = HERO_RARITY[tostring(hid):lower()] or "Rare"
-        local want = (FILTERS.secret_units and rar == "Secret") or (FILTERS.mythic_units and rar == "Mythic")
+        local want = (FILTERS.secret_units and (rar == "Secret" or rar == "Divine")) or (FILTERS.mythic_units and rar == "Mythic")
         if want and not teamSet[tostring(hid)] then
             local qty = type(val) == "number" and math.floor(val) or 1
             if qty >= 1 then

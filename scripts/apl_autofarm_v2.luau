@@ -73,8 +73,9 @@ end
 _regList("Rare", "bamboo,blossom,boar,brawler,butterfly,checker,cook,hunter,marksman,namek,rctdoc,sand,scarlet,slinger,sunblade,thunder,tide,twilight")
 _regList("Epic", "archer,assassin,captain,cherry,clay,cleaver,crow,diamond,firefist,flamepillar,frost,gemmaster,masked,paladin,prince,reaper,reindeer,rocket,sealer,skydragon,slayer,sniper,spirit,surgeon,swords3,titan")
 _regList("Legendary", "archdevil,avenger,bald,braid,chise,curse,dragonsaint,flame,fox,goddess,golden,gunner,light,limitless,redhair,rejector,rubber,scientist,shieldhero,spiky,tyrant,valkyrie,warlord,watergod,witch,wolf")
-_regList("Mythic", "antimagic,ashknight,despair,elias,firefoot,flamemask,hawk,herohunter,knight,lioness,overseer,pride,sorcerer,soulking,swordsman,tempest,windspirit")
-_regList("Secret", "herox,moonfang,finalmoonfang,shadow")
+_regList("Mythic", "antimagic,ashknight,elias,firefoot,flamemask,hawk,herohunter,knight,overseer,pride,shadow,sorcerer,swordsman,tempest,windspirit")
+_regList("Secret", "despair,finalmoonfang,herox,lioness,moonfang")
+_regList("Divine", "soulking")
 
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
@@ -141,15 +142,25 @@ local RAID_DIFF_LABELS = { [1] = "Normal", [2] = "Nightmare", [3] = "Abyss" }
 local ELEM_BEATS = { fire = "nature", nature = "water", water = "fire", light = "dark", dark = "light" }
 local RAID_BOSS_ELEM = {
     raid_gun = "fire", rb_flame = "fire", rb_golem = "nature",
-    rb_frost = "water", rb_twin = "dark", rb_skull = "dark", rb_void = "dark", sb_gold = "light",
+    rb_frost = "water", rb_twin = "dark", rb_skull = "light", rb_void = "dark", sb_gold = "light",
 }
 local HERO_ELEM = {
-    ashknight = "light", despair = "light", knight = "light", goddess = "light", paladin = "light",
-    redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
-    hawk = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", antimagic = "dark",
-    flamepillar = "fire", pride = "fire", checker = "fire", sunblade = "fire", firefoot = "fire", flamemask = "fire",
+    ashknight = "light", bald = "light", despair = "light", herohunter = "light", herox = "light", knight = "light", soulking = "light",
+    goddess = "light", paladin = "light", redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
+    antimagic = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark",
+    checker = "fire", firefoot = "fire", flamemask = "fire", flamepillar = "fire", lioness = "fire", pride = "fire", sunblade = "fire",
     frost = "water", namek = "water", slayer = "water", tempest = "water", watergod = "water",
-    blossom = "nature", captain = "nature", chise = "nature", reindeer = "nature", windspirit = "nature",
+    blossom = "nature", captain = "nature", chise = "nature", elias = "nature", reindeer = "nature", windspirit = "nature",
+}
+-- Official Mythic/Hybrid Team-Up Combos (RS.Shared.Passives.TeamUps verified; excludes Secret/Divine)
+local TEAMUP_COMBOS = {
+    { a = "tempest",    b = "flamemask",  debuff = "armorbreak", bonus = 24000, name = "The Inherited Mask" },
+    { a = "antimagic",  b = "windspirit", debuff = "weaken",     bonus = 24000, name = "Promise of the Wizard King" },
+    { a = "hawk",       b = "swordsman",  debuff = "armorbreak", bonus = 23000, name = "Band of the Hawk" },
+    { a = "firefoot",   b = "ashknight",  debuff = "slow",       bonus = 22500, name = "Brothers of the Flame" },
+    { a = "sorcerer",   b = "overseer",   debuff = "tank",       bonus = 21500, name = "Supreme Being & Overseer" },
+    { a = "herohunter", b = "bald",       debuff = "weaken",     bonus = 16000, name = "Hero and Monster" },
+    { a = "elias",      b = "chise",      debuff = "sustain",    bonus = 13000, name = "Magus and Bride" },
 }
 local INDEX_MILESTONES = { "own8", "own16", "own32", "own48", "own64", "own70", "own80" }
 
@@ -757,19 +768,96 @@ local function syncBestTeam(data)
         if #rList == 1 then targetBossElem = RAID_BOSS_ELEM[rList[1]] end
     end
     local ranked, fallback = {}, {}
+    local scoreById = {}
+    local eligibleSet = {}
     for hid, entry in pairs(owned) do
         local rar = getHeroRarity(hid, entry)
         local rnk = RARITY_RANK[rar] or 3
-        local row = { id = hid, score = scoreHero(data, hid, entry, targetBossElem) }
+        local sc = scoreHero(data, hid, entry, targetBossElem)
+        local row = { id = hid, score = sc }
         table.insert(fallback, row)
         if rnk <= maxRank then
             table.insert(ranked, row)
+            scoreById[hid] = sc
+            eligibleSet[tostring(hid):lower()] = hid
         end
     end
-    if #ranked == 0 then ranked = fallback end
+    if #ranked == 0 then
+        ranked = fallback
+        for _, r in ipairs(ranked) do
+            scoreById[r.id] = r.score
+            eligibleSet[tostring(r.id):lower()] = r.id
+        end
+    end
     table.sort(ranked, function(a, b) return a.score > b.score end)
+
+    -- Combo-Aware 4-Hero Selection (prioritizes 2+2 Mythic Team-Up Combos with distinct Boss debuffs)
     local best4 = {}
-    for i = 1, math.min(4, #ranked) do table.insert(best4, ranked[i].id) end
+    local bestComboLabel = ""
+    local pool = {}
+    for i = 1, math.min(14, #ranked) do table.insert(pool, ranked[i]) end
+    -- Ensure eligible combo partners are included in evaluation pool
+    local activePairs = {}
+    for _, tu in ipairs(TEAMUP_COMBOS) do
+        local idA = eligibleSet[tu.a]
+        local idB = eligibleSet[tu.b]
+        if idA and idB then
+            table.insert(activePairs, { a = idA, b = idB, debuff = tu.debuff, bonus = tu.bonus, name = tu.name })
+        end
+    end
+    if #activePairs > 0 and #ranked >= 4 then
+        local bestTeamScore = -1
+        -- Baseline: top 4 individual heroes (plus any accidental combo bonus)
+        local function eval4(ids)
+            local tot = 0
+            local inSet = {}
+            for _, hid in ipairs(ids) do
+                tot += (scoreById[hid] or 0)
+                inSet[hid] = true
+            end
+            local debuffs = {}
+            local cNames = {}
+            for _, p in ipairs(activePairs) do
+                if inSet[p.a] and inSet[p.b] then
+                    tot += p.bonus
+                    if p.debuff and not debuffs[p.debuff] then
+                        debuffs[p.debuff] = true
+                        tot += 4500 -- distinct boss debuff stacking bonus (e.g. Armor Break + Slow/Weaken)
+                    end
+                    table.insert(cNames, p.name)
+                end
+            end
+            return tot, table.concat(cNames, " + ")
+        end
+        local top4 = { ranked[1].id, ranked[2].id, ranked[3].id, ranked[4].id }
+        bestTeamScore, bestComboLabel = eval4(top4)
+        best4 = top4
+        -- Evaluate Single Combo + Top 2 Fillers
+        for _, p in ipairs(activePairs) do
+            local cand = { p.a, p.b }
+            for _, r in ipairs(ranked) do
+                if #cand >= 4 then break end
+                if r.id ~= p.a and r.id ~= p.b then table.insert(cand, r.id) end
+            end
+            if #cand == 4 then
+                local sc, lbl = eval4(cand)
+                if sc > bestTeamScore then bestTeamScore = sc; best4 = cand; bestComboLabel = lbl end
+            end
+        end
+        -- Evaluate Double Combo (2 + 2)
+        for i = 1, #activePairs do
+            for j = i + 1, #activePairs do
+                local p1, p2 = activePairs[i], activePairs[j]
+                if p1.a ~= p2.a and p1.a ~= p2.b and p1.b ~= p2.a and p1.b ~= p2.b then
+                    local cand = { p1.a, p1.b, p2.a, p2.b }
+                    local sc, lbl = eval4(cand)
+                    if sc > bestTeamScore then bestTeamScore = sc; best4 = cand; bestComboLabel = lbl end
+                end
+            end
+        end
+    else
+        for i = 1, math.min(4, #ranked) do table.insert(best4, ranked[i].id) end
+    end
     local sorted = { table.unpack(best4) }
     table.sort(sorted)
     local sig = table.concat(sorted, ",")
@@ -780,7 +868,8 @@ local function syncBestTeam(data)
         safeFire("SetTeam", best4)
         data.team = best4
         lastTeamSig = sig
-        logBot("SetTeam(maxRank=" .. tostring(maxRank) .. "): " .. table.concat(best4, ","))
+        local cInfo = (#bestComboLabel > 0) and (" [" .. bestComboLabel .. "]") or ""
+        logBot("SetTeam(maxRank=" .. tostring(maxRank) .. ")" .. cInfo .. ": " .. table.concat(best4, ","))
         task.wait(0.8)
     end
 end
