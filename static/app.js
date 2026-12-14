@@ -1934,6 +1934,7 @@ function syncDropdowns() {
       grpSelect.value = prevGrp;
     }
   }
+  syncGsVaultDropdown();
 }
 
 function renderProfilePills() {
@@ -3331,6 +3332,86 @@ const GS_SCHEMA = {
 };
 
 let gsChangedOnly = false;
+let gsSelectedVaultId = ""; // "" = Global Default, or stringified vault id
+
+function getGsSourceForVault(vaultId) {
+  if (!state) return { features: {}, options: {}, tuning: {} };
+  if (vaultId && state.vault_game_settings && state.vault_game_settings[String(vaultId)]) {
+    return state.vault_game_settings[String(vaultId)];
+  }
+  return state.game_settings || { features: {}, options: {}, tuning: {} };
+}
+
+function syncGsVaultDropdown() {
+  const sel = document.getElementById("gsVaultSelect");
+  if (!sel || !state) return;
+  const vaults = state.vaults || [];
+  const customMap = state.vault_game_settings || {};
+  const accounts = state.accounts || [];
+  const opts = [`<option value="">All Folders (Global Default)</option>`].concat(
+    vaults.map((v) => {
+      const cnt = accounts.filter((a) => String(a.vault_id || "") === String(v.id)).length;
+      const hasCustom = Boolean(customMap[String(v.id)]);
+      const lbl = `${v.name} (${cnt} acc)${hasCustom ? " • Custom" : ""}`;
+      return `<option value="${escHtml(String(v.id))}">${escHtml(lbl)}</option>`;
+    })
+  );
+  const html = opts.join("");
+  if (sel.innerHTML !== html) {
+    sel.innerHTML = html;
+  }
+  if (gsSelectedVaultId && !vaults.some((v) => String(v.id) === String(gsSelectedVaultId))) {
+    gsSelectedVaultId = "";
+    gsDraft = JSON.parse(JSON.stringify(getGsSourceForVault("")));
+  }
+  sel.value = gsSelectedVaultId;
+  updateGsScopeSubtitle();
+}
+
+function updateGsScopeSubtitle() {
+  const el = document.getElementById("gsScopeSub");
+  if (!el || !state) return;
+  if (!gsSelectedVaultId) {
+    el.innerHTML = `Applies to all folders without custom settings (takes effect on next start or restart). <span class="gs-scope-pill">Global Default</span>`;
+    return;
+  }
+  const v = (state.vaults || []).find((x) => String(x.id) === String(gsSelectedVaultId));
+  const vname = v ? v.name : `Folder #${gsSelectedVaultId}`;
+  const hasCustom = Boolean((state.vault_game_settings || {})[String(gsSelectedVaultId)]);
+  if (hasCustom) {
+    el.innerHTML = `Applies ONLY to accounts inside folder <b>${escHtml(vname)}</b> (takes effect on next start/restart). <span class="gs-scope-pill">Custom Override</span><button type="button" class="gs-scope-link" onclick="inheritGlobalGameSettings()">Use Global instead</button>`;
+  } else {
+    el.innerHTML = `Editing folder <b>${escHtml(vname)}</b> — currently using Global Default. Click <b>Save</b> to save custom settings just for this folder. <span class="gs-scope-pill inherit">Inheriting Global</span>`;
+  }
+}
+
+function selectGsVault(vaultId) {
+  gsSelectedVaultId = String(vaultId || "");
+  gsChangedOnly = false;
+  gsDraft = JSON.parse(JSON.stringify(getGsSourceForVault(gsSelectedVaultId)));
+  updateGsScopeSubtitle();
+  renderGameSettings();
+}
+
+async function inheritGlobalGameSettings() {
+  if (!gsSelectedVaultId) return;
+  const v = (state?.vaults || []).find((x) => String(x.id) === String(gsSelectedVaultId));
+  const vname = v ? v.name : `Folder #${gsSelectedVaultId}`;
+  if (!confirm(`Hapus setting khusus folder "${vname}" dan ikuti Global Default lagi?`)) return;
+  try {
+    const saved = await api(`/api/game-settings/reset?vault_id=${encodeURIComponent(gsSelectedVaultId)}&inherit_global=true`, {
+      method: "POST",
+    });
+    if (state?.vault_game_settings) delete state.vault_game_settings[String(gsSelectedVaultId)];
+    gsDraft = JSON.parse(JSON.stringify(saved));
+    gsChangedOnly = false;
+    syncGsVaultDropdown();
+    renderGameSettings();
+    showToast(`Folder "${vname}" sekarang mengikuti Global Default.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
 
 function getGsDefaults() {
   return (state && state.game_settings_defaults) || { features: {}, options: {}, tuning: {} };
@@ -3583,14 +3664,27 @@ function setGsField(section, key, value, rerender = false) {
 }
 
 async function resetGameSettings() {
-  if (!confirm("Reset semua Game Settings ke pengaturan default?")) return;
+  const v = gsSelectedVaultId
+    ? (state?.vaults || []).find((x) => String(x.id) === String(gsSelectedVaultId))
+    : null;
+  const scopeLabel = v ? `folder "${v.name}"` : "Global Default";
+  if (!confirm(`Reset semua Game Settings untuk ${scopeLabel} ke pengaturan default?`)) return;
   try {
-    const saved = await api("/api/game-settings/reset", { method: "POST" });
+    const q = gsSelectedVaultId ? `?vault_id=${encodeURIComponent(gsSelectedVaultId)}` : "";
+    const saved = await api(`/api/game-settings/reset${q}`, { method: "POST" });
     gsDraft = JSON.parse(JSON.stringify(saved));
-    if (state) state.game_settings = saved;
+    if (state) {
+      if (gsSelectedVaultId) {
+        state.vault_game_settings = state.vault_game_settings || {};
+        state.vault_game_settings[String(gsSelectedVaultId)] = saved;
+      } else {
+        state.game_settings = saved;
+      }
+    }
     gsChangedOnly = false;
+    syncGsVaultDropdown();
     renderGameSettings();
-    showToast("Game Settings di-reset ke default.");
+    showToast(`Game Settings (${scopeLabel}) di-reset ke default.`);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -3598,14 +3692,30 @@ async function resetGameSettings() {
 
 async function saveGameSettings() {
   try {
-    const saved = await api("/api/game-settings", {
+    const q = gsSelectedVaultId ? `?vault_id=${encodeURIComponent(gsSelectedVaultId)}` : "";
+    const saved = await api(`/api/game-settings${q}`, {
       method: "PUT",
       body: JSON.stringify(gsDraft),
     });
-    gsDraft = saved;
-    if (state) state.game_settings = saved;
+    gsDraft = JSON.parse(JSON.stringify(saved));
+    if (state) {
+      if (gsSelectedVaultId) {
+        state.vault_game_settings = state.vault_game_settings || {};
+        state.vault_game_settings[String(gsSelectedVaultId)] = saved;
+      } else {
+        state.game_settings = saved;
+      }
+    }
+    syncGsVaultDropdown();
     renderGameSettings();
-    showToast("Settings saved. Restart tabs to apply changes.");
+    const v = gsSelectedVaultId
+      ? (state?.vaults || []).find((x) => String(x.id) === String(gsSelectedVaultId))
+      : null;
+    showToast(
+      v
+        ? `Settings saved for folder "${v.name}". Restart its tabs to apply.`
+        : "Global settings saved. Restart tabs to apply changes."
+    );
   } catch (err) {
     showToast(err.message, true);
   }
@@ -3622,11 +3732,21 @@ async function importGameSettings() {
   if (!raw) return;
   try {
     const parsed = JSON.parse(raw);
-    const saved = await api("/api/game-settings", {
+    const q = gsSelectedVaultId ? `?vault_id=${encodeURIComponent(gsSelectedVaultId)}` : "";
+    const saved = await api(`/api/game-settings${q}`, {
       method: "PUT",
       body: JSON.stringify(parsed),
     });
-    gsDraft = saved;
+    gsDraft = JSON.parse(JSON.stringify(saved));
+    if (state) {
+      if (gsSelectedVaultId) {
+        state.vault_game_settings = state.vault_game_settings || {};
+        state.vault_game_settings[String(gsSelectedVaultId)] = saved;
+      } else {
+        state.game_settings = saved;
+      }
+    }
+    syncGsVaultDropdown();
     renderGameSettings();
     showToast("Settings imported.");
   } catch (err) {

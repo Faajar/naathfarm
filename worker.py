@@ -425,11 +425,13 @@ class FleetManager:
         if not profile:
             raise ValueError("Launch profile tidak ditemukan.")
 
+        raw_sc_code = ""
         script_code = ""
         if profile.get("script_id"):
             sc = db.get_script(profile["script_id"])
             if sc:
-                script_code = self._settings_luau_header() + "\n" + sc["code"]
+                raw_sc_code = sc["code"]
+                script_code = self._settings_luau_header() + "\n" + raw_sc_code
 
         # Distribute accounts by most free RAM (least-loaded VPS balancer, ~0.055 GB projected per tab)
         per_node_jobs: dict[str, list[dict[str, Any]]] = {n["node_name"]: [] for n in online_nodes}
@@ -453,6 +455,11 @@ class FleetManager:
             db.update_telemetry(aid, activity=f"Queued -> {target_node}", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
             self._remote_account_ids.add(aid)
             self._remote_account_node[aid] = target_node
+            acc_script = (
+                self._settings_luau_header(user_id=acc.get("user_id"), vault_id=acc.get("vault_id")) + "\n" + raw_sc_code
+                if raw_sc_code
+                else ""
+            )
             per_node_jobs[target_node].append(
                 {
                     "account_id": aid,
@@ -460,6 +467,7 @@ class FleetManager:
                     "group_name": acc["group_name"],
                     "cookie": plaintext_cookie,
                     "proxy": proxy_url or "",
+                    "script_code": acc_script,
                 }
             )
             total_jobs += 1
@@ -1089,6 +1097,7 @@ class FleetManager:
                         push_url=f"http://127.0.0.1:{self.local_port}/api/remote/push",
                         token=self.ingest_token,
                         user_id=acc.get("user_id"),
+                        vault_id=acc.get("vault_id"),
                     )
                     script_path.write_text(wrapped, encoding="utf-8")
                     cmd.extend(["--script", str(script_path)])
@@ -1334,9 +1343,10 @@ class FleetManager:
             return "{ " + ", ".join(self._to_luau_literal(v) for v in val) + " }"
         return "nil"
 
-    def _settings_luau_header(self, user_id: int | None = None) -> str:
-        settings = db.get_game_settings(user_id=user_id)
-        return f"-- [NaathFarm Game Settings]\nNAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
+    def _settings_luau_header(self, user_id: int | None = None, vault_id: int | None = None) -> str:
+        settings = db.get_game_settings(user_id=user_id, vault_id=vault_id)
+        scope = f"folder #{vault_id}" if vault_id else "global"
+        return f"-- [NaathFarm Game Settings ({scope})]\nNAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
 
     def _wrap_luau_with_live_bridge(
         self,
@@ -1347,9 +1357,10 @@ class FleetManager:
         push_url: str,
         token: str,
         user_id: int | None = None,
+        vault_id: int | None = None,
     ) -> str:
         """Prepend NAATH_SETTINGS + a live HTTP TrackStats/Log hook while Rove is running."""
-        settings_hdr = self._settings_luau_header(user_id=user_id)
+        settings_hdr = self._settings_luau_header(user_id=user_id, vault_id=vault_id)
         if not token or not push_url:
             return settings_hdr + "\n" + code
         safe_label = label.replace("\\", "\\\\").replace('"', '\\"')

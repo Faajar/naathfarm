@@ -298,6 +298,15 @@ def init_db() -> None:
                 updated_at REAL NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS vault_game_settings (
+                vault_id INTEGER PRIMARY KEY,
+                user_id INTEGER,
+                settings_json TEXT NOT NULL,
+                updated_at REAL NOT NULL,
+                FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             """
         )
 
@@ -862,34 +871,70 @@ def delete_profile(profile_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def get_game_settings(user_id: int | None = None) -> dict[str, Any]:
+def _merge_game_settings_json(raw_json: str) -> dict[str, Any]:
+    merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
+    try:
+        stored = json.loads(raw_json)
+    except (json.JSONDecodeError, TypeError):
+        return merged
+    if isinstance(stored, dict):
+        for section in ("features", "options", "tuning"):
+            if isinstance(stored.get(section), dict):
+                merged[section].update(stored[section])
+    return merged
+
+
+def get_game_settings(user_id: int | None = None, vault_id: int | None = None) -> dict[str, Any]:
     with get_conn() as conn:
         row = None
-        if user_id is not None:
+        if vault_id is not None:
+            row = conn.execute(
+                "SELECT settings_json FROM vault_game_settings WHERE vault_id = ?",
+                (int(vault_id),),
+            ).fetchone()
+        if not row and user_id is not None:
             row = conn.execute("SELECT settings_json FROM user_game_settings WHERE user_id = ?", (user_id,)).fetchone()
         if not row:
             row = conn.execute("SELECT settings_json FROM game_settings WHERE id = 1").fetchone()
         if not row:
             return json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
-        try:
-            stored = json.loads(row["settings_json"])
-        except json.JSONDecodeError:
-            return json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
-        merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
-        for section in ("features", "options", "tuning"):
-            if isinstance(stored.get(section), dict):
-                merged[section].update(stored[section])
-        return merged
+        return _merge_game_settings_json(row["settings_json"])
 
 
-def save_game_settings(settings: dict[str, Any], user_id: int | None = None) -> dict[str, Any]:
+def list_vault_game_settings(user_id: int | None = None) -> dict[str, dict[str, Any]]:
+    with get_conn() as conn:
+        if user_id is not None:
+            rows = conn.execute(
+                """
+                SELECT vgs.vault_id, vgs.settings_json
+                FROM vault_game_settings vgs
+                JOIN vaults v ON v.id = vgs.vault_id
+                WHERE v.user_id = ? OR v.user_id IS NULL
+                """,
+                (user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT vault_id, settings_json FROM vault_game_settings").fetchall()
+        return {str(r["vault_id"]): _merge_game_settings_json(r["settings_json"]) for r in rows}
+
+
+def save_game_settings(
+    settings: dict[str, Any],
+    user_id: int | None = None,
+    vault_id: int | None = None,
+) -> dict[str, Any]:
     merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
     for section in ("features", "options", "tuning"):
         if isinstance(settings.get(section), dict):
             merged[section].update(settings[section])
     now = time.time()
     with get_conn() as conn:
-        if user_id is not None:
+        if vault_id is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO vault_game_settings (vault_id, user_id, settings_json, updated_at) VALUES (?, ?, ?, ?)",
+                (int(vault_id), user_id, json.dumps(merged), now),
+            )
+        elif user_id is not None:
             conn.execute(
                 "INSERT OR REPLACE INTO user_game_settings (user_id, settings_json, updated_at) VALUES (?, ?, ?)",
                 (user_id, json.dumps(merged), now),
@@ -900,6 +945,12 @@ def save_game_settings(settings: dict[str, Any], user_id: int | None = None) -> 
                 (json.dumps(merged), now),
             )
     return merged
+
+
+def delete_vault_game_settings(vault_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM vault_game_settings WHERE vault_id = ?", (int(vault_id),))
+        return cur.rowcount > 0
 
 
 def list_proxies(

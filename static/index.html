@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215k" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215l" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -629,9 +629,12 @@
           <div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <h2 class="card-title">Game Settings <span class="text-cyan">· Anime Pixel Legends</span></h2>
+              <select id="gsVaultSelect" class="input-sm gs-folder-select" onchange="selectGsVault(this.value)" title="Choose which folder these settings apply to">
+                <option value="">All Folders (Global Default)</option>
+              </select>
               <button type="button" id="gsChangedBadge" class="gs-changed-badge hidden" onclick="toggleGsChangedOnly()" title="Click to filter modified settings only">0 changed</button>
             </div>
-            <p class="card-subtitle">Changes apply to your accounts on the next start or restart.</p>
+            <p class="card-subtitle" id="gsScopeSub">Applies to all folders without custom settings (takes effect on next start or restart).</p>
           </div>
           <div class="btn-group">
             <input type="text" id="gsFilterInput" class="input-sm" placeholder="Filter settings..." oninput="renderGameSettings()" />
@@ -1747,6 +1750,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215k"></script>
+  <script src="/static/app.js?v=20261215l"></script>
 </body>
 </html>

@@ -884,6 +884,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
         "game_settings": db.get_game_settings(user_id=uid),
+        "vault_game_settings": db.list_vault_game_settings(user_id=uid),
         "game_settings_defaults": db.DEFAULT_GAME_SETTINGS,
         "trade": trade_hub.get_status(user["id"]) if user else None,
         "events": visible_events,
@@ -1887,30 +1888,49 @@ async def delete_premium_gateway_api(request: Request):
     return {"ok": True}
 
 
+def _validate_vault_scope(vault_id: int | None, uid: int | None) -> tuple[int | None, str]:
+    if vault_id is None:
+        return None, "Global Default"
+    v = db.get_vault(int(vault_id))
+    if not v:
+        raise HTTPException(404, "Folder tidak ditemukan.")
+    if uid is not None and v.get("user_id") not in (None, uid):
+        raise HTTPException(403, "Folder bukan milik akun ini.")
+    return int(vault_id), v.get("name") or f"Folder #{vault_id}"
+
+
 @app.get("/api/game-settings")
-async def get_game_settings_api(request: Request):
+async def get_game_settings_api(request: Request, vault_id: int | None = None):
     user = _require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    return db.get_game_settings(user_id=uid)
+    vid, _ = _validate_vault_scope(vault_id, uid)
+    return db.get_game_settings(user_id=uid, vault_id=vid)
 
 
 @app.put("/api/game-settings")
-async def update_game_settings_api(payload: dict[str, Any], request: Request):
+async def update_game_settings_api(payload: dict[str, Any], request: Request, vault_id: int | None = None):
     user = _require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    saved = db.save_game_settings(payload, user_id=uid)
-    fleet.push_event("success", "Game Settings disimpan (otomatis masuk ke NAATH_SETTINGS saat Start/Restart).")
+    vid, vname = _validate_vault_scope(vault_id, uid)
+    saved = db.save_game_settings(payload, user_id=uid, vault_id=vid)
+    fleet.push_event("success", f"Game Settings disimpan untuk {vname} (aktif saat Start/Restart).")
     return saved
 
 
 @app.post("/api/game-settings/reset")
-async def reset_game_settings_api(request: Request):
+async def reset_game_settings_api(request: Request, vault_id: int | None = None, inherit_global: bool = False):
     import copy
     user = _require_user(request)
     uid = user["id"] if user["id"] > 0 else None
+    vid, vname = _validate_vault_scope(vault_id, uid)
+    if vid is not None and inherit_global:
+        db.delete_vault_game_settings(vid)
+        saved = db.get_game_settings(user_id=uid, vault_id=None)
+        fleet.push_event("info", f"Game Settings folder {vname} dikembalikan mengikuti Global Default.")
+        return saved
     defaults = copy.deepcopy(db.DEFAULT_GAME_SETTINGS)
-    saved = db.save_game_settings(defaults, user_id=uid)
-    fleet.push_event("info", "Game Settings di-reset ke default.")
+    saved = db.save_game_settings(defaults, user_id=uid, vault_id=vid)
+    fleet.push_event("info", f"Game Settings untuk {vname} di-reset ke default.")
     return saved
 
 
