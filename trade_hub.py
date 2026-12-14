@@ -95,6 +95,7 @@ class TradeJob:
     receiver_ready_at: float = 0.0
     queue: deque[int] = field(default_factory=deque)
     active_senders: dict[int, float] = field(default_factory=dict)  # account_id -> started_ts
+    retry_counts: dict[int, int] = field(default_factory=dict)
     completed: list[dict[str, Any]] = field(default_factory=list)
     failed: list[dict[str, Any]] = field(default_factory=list)
     logs: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=80))
@@ -465,9 +466,22 @@ class TradeHubManager:
                             if crashed
                             else "Timed out (90s)"
                         )
-                        job.failed.append({"account_id": sid, "label": lbl, "reason": reason[:120]})
-                        job.push_log(f"✕ {lbl}: {reason[:120]}", "warn")
-                        asyncio.create_task(self._finish_sender(job, sid))
+                        low_r = reason.lower()
+                        is_net_err = any(
+                            k in low_r for k in ("https", "timeout", "timed out", "connection", "proxy", "socket", "reset", "eof")
+                        )
+                        if is_net_err and job.retry_counts.get(sid, 0) < 1:
+                            job.retry_counts[sid] = job.retry_counts.get(sid, 0) + 1
+                            job.push_log(f"↻ {lbl}: {reason[:90]} — retrying once…", "warn")
+                            try:
+                                await self.fleet.stop_single(sid)
+                            except Exception:
+                                pass
+                            job.queue.append(sid)
+                        else:
+                            job.failed.append({"account_id": sid, "label": lbl, "reason": reason[:120]})
+                            job.push_log(f"✕ {lbl}: {reason[:120]}", "warn")
+                            asyncio.create_task(self._finish_sender(job, sid))
 
                 while len(job.active_senders) < job.batch_size and job.queue and job.status == "running":
                     sid = job.queue.popleft()
