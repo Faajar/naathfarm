@@ -2231,6 +2231,9 @@ button.ws-sb-profile.owner-active {
   border: 1px solid rgba(16, 185, 129, 0.18);
   background: rgba(16, 185, 129, 0.05);
 }
+body:not(.is-owner) .nf-owner-only {
+  display: none !important;
+}
 
 /* SmartProxy & Country Load Grid */
 .nf-sticky-banner {

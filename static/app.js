@@ -439,12 +439,15 @@ function handleSidebarPrimaryCta() {
 }
 
 function renderOwnerUi() {
+  document.body.classList.toggle("is-owner", isOwner);
   document.getElementById("navAdminGames")?.classList.toggle("hidden", !isOwner);
   document.getElementById("navAdminUsers")?.classList.toggle("hidden", !isOwner);
   document.getElementById("navConnectNode")?.classList.toggle("hidden", !isOwner);
   // Hide Owner-only Scripts & Profiles editing tabs from non-owner members
   document.querySelector('.nav-tab[data-view="scripts"]')?.classList.toggle("hidden", !isOwner);
   document.querySelector('.nav-tab[data-view="profiles"]')?.classList.toggle("hidden", !isOwner);
+  const ramOpt = document.getElementById("tsSortRamOpt");
+  if (ramOpt) ramOpt.hidden = !isOwner;
 
   const card = document.getElementById("ownerProfileCard");
   if (card) card.classList.toggle("owner-active", isOwner);
@@ -1001,7 +1004,8 @@ function openInvModal(accountId) {
   if (!acc) return;
   const ex = acc.extra || {};
   document.getElementById("invModalTitle").textContent = `${acc.label} — Inventory Snapshot`;
-  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0} · Lv.${ex.level || 0} · RAM ${acc.ram_mb || 0} MB`;
+  const ramSuffix = isOwner && acc.ram_mb > 0 ? ` · RAM ${acc.ram_mb} MB` : "";
+  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0} · Lv.${ex.level || 0}${ramSuffix}`;
 
   const renderSection = (title, list, isCurr = false) => {
     if (!list || list.length === 0) return "";
@@ -1187,9 +1191,15 @@ function renderAll() {
 // ---------- Top Bar ----------
 
 function renderTopBar() {
-  const h = state.host;
+  const h = state.host || { cpu_pct: 0, ram_used_gb: 0, ram_total_gb: 0 };
   const s = state.summary;
   const nodes = state.remote_nodes || [];
+
+  if (state.user) {
+    currentUser = state.user;
+    isOwner = !!state.user.is_owner;
+    document.body.classList.toggle("is-owner", isOwner);
+  }
 
   const setTxt = (id, val) => {
     const el = document.getElementById(id);
@@ -1199,8 +1209,8 @@ function renderTopBar() {
   setTxt("topRunningCnt", s.running);
   setTxt("topIssuesCnt", s.issues);
   const topRes = document.getElementById("topResourcePill");
-  if (topRes) {
-    topRes.innerHTML = `<span>${s.total_tab_ram_mb} MB</span><span class="divider">·</span><span>CPU ${h.cpu_pct}%</span>`;
+  if (topRes && isOwner) {
+    topRes.innerHTML = `<span>${s.total_tab_ram_mb || 0} MB</span><span class="divider">·</span><span>CPU ${h.cpu_pct || 0}%</span>`;
   }
 
   // Sidebar pills, node dot, capacity meter, and folders list
@@ -1216,10 +1226,6 @@ function renderTopBar() {
   const sbDot = document.getElementById("sbNodeDot");
   if (sbDot) sbDot.classList.toggle("online", nodes.length > 0);
 
-  if (state.user) {
-    currentUser = state.user;
-    isOwner = !!state.user.is_owner;
-  }
   const maxTabs = isOwner ? 1200 : Number(currentUser?.max_tabs || 0);
   setTxt("sbTabsMeter", isOwner ? `${s.running} / ∞` : `${s.running} / ${maxTabs}`);
   const fill = document.getElementById("sbTabsFill");
@@ -1227,7 +1233,12 @@ function renderTopBar() {
     const pct = maxTabs > 0 ? Math.min(100, Math.max(s.running > 0 ? 3 : 0, (s.running / maxTabs) * 100)) : 0;
     fill.style.width = `${pct}%`;
   }
-  setTxt("sbResMeta", isOwner ? `${s.total_tab_ram_mb} MB RAM · CPU ${h.cpu_pct}%` : `${s.total_tab_ram_mb} MB RAM · ${fmtExpiry(currentUser?.expires_at)}`);
+  setTxt(
+    "sbResMeta",
+    isOwner
+      ? `${s.total_tab_ram_mb || 0} MB RAM · CPU ${h.cpu_pct || 0}%`
+      : `${s.total} accounts · ${fmtExpiry(currentUser?.expires_at)}`
+  );
 
   // Sidebar Folders
   const vaults = state.vaults || [];
@@ -1249,14 +1260,25 @@ function renderTopBar() {
         : `<div class="muted-xs" style="padding:4px 11px;">No folders yet</div>`;
   }
 
-  // Performance sub-view metrics
+  // Performance sub-view metrics (hide host CPU/RAM from members)
   const ts = state.trackstats || {};
   setTxt("perfRunning", s.running);
   setTxt("perfTotalSub", `of ${s.total} accounts`);
-  setTxt("perfAvgRam", `${s.avg_tab_ram_mb} MB`);
-  setTxt("perfTotalRamSub", `Total ${s.total_tab_ram_mb} MB`);
-  setTxt("perfHostCpu", `${h.cpu_pct}%`);
-  setTxt("perfHostRamSub", `${h.ram_used_gb} / ${h.ram_total_gb} GB used`);
+  if (isOwner) {
+    setTxt("perfCard2Label", "Avg RAM / Tab");
+    setTxt("perfAvgRam", `${s.avg_tab_ram_mb || 0} MB`);
+    setTxt("perfTotalRamSub", `Total ${s.total_tab_ram_mb || 0} MB`);
+    setTxt("perfCard3Label", "Host CPU & RAM");
+    setTxt("perfHostCpu", `${h.cpu_pct || 0}%`);
+    setTxt("perfHostRamSub", `${h.ram_used_gb || 0} / ${h.ram_total_gb || 0} GB used`);
+  } else {
+    setTxt("perfCard2Label", "Total Gems");
+    setTxt("perfAvgRam", fmtCompact(ts.total_gems || 0));
+    setTxt("perfTotalRamSub", `${fmtNum(ts.total_mythic_plus || 0)} Mythic+ units`);
+    setTxt("perfCard3Label", "Avg Story / Wave");
+    setTxt("perfHostCpu", `${ts.avg_story || 0} / ${Math.round(ts.avg_best_wave || 0)}`);
+    setTxt("perfHostRamSub", `Best wave ${ts.max_best_wave || 0}`);
+  }
   setTxt("perfBattles", fmtNum(ts.total_battles || 0));
   setTxt("perfGphSub", `${fmtCompact(ts.gems_per_hour || 0)} Gems/h`);
   const perfFeed = document.getElementById("perfEventFeed");
@@ -1331,7 +1353,7 @@ function renderTrackStatsView() {
               <span class="status-badge ${escHtml(a.status)}">${escHtml(a.status)}</span>
             </div>
             <div class="mono text-cyan" style="font-size:13px;">${escHtml(a.primary_metric)}</div>
-            <div class="muted-xs mono">${escHtml(a.secondary_metric)} · ${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</div>
+            <div class="muted-xs mono">${escHtml(a.secondary_metric)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</div>
           </div>`
           )
           .join("");
@@ -1645,7 +1667,7 @@ function renderTrackStatsView() {
                   <button class="ws-acc-name-btn mono" onclick="openInvModal(${a.id})">${escHtml(a.label)}</button>
                   <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
                     <span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span>
-                    <span class="muted-xs">${escHtml(a.group_name)} · ${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</span>
+                    <span class="muted-xs">${escHtml(a.group_name)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</span>
                   </div>
                 </div>
               </div>
@@ -1742,15 +1764,24 @@ function renderProfilePills() {
 function renderOverview() {
   if (!state) return;
   const s = state.summary;
-  const h = state.host;
+  const h = state.host || { cpu_pct: 0 };
+  const sp = state.smartproxy || {};
 
   document.getElementById("kpiRunning").textContent = s.running;
   document.getElementById("kpiTotalSub").textContent = `of ${s.total} accounts`;
   document.getElementById("kpiWaiting").textContent = s.waiting;
   document.getElementById("kpiIssues").textContent = s.issues;
   document.getElementById("kpiSparesSub").textContent = `${s.spares_ready} spares ready`;
-  document.getElementById("kpiRam").textContent = `${s.total_tab_ram_mb} MB`;
-  document.getElementById("kpiCpuSub").textContent = `Avg ${s.avg_tab_ram_mb} MB/tab · CPU ${h.cpu_pct}%`;
+  const kpi4Lbl = document.getElementById("kpi4Label");
+  if (isOwner) {
+    if (kpi4Lbl) kpi4Lbl.textContent = "Memory & CPU";
+    document.getElementById("kpiRam").textContent = `${s.total_tab_ram_mb || 0} MB`;
+    document.getElementById("kpiCpuSub").textContent = `Avg ${s.avg_tab_ram_mb || 0} MB/tab · CPU ${h.cpu_pct || 0}%`;
+  } else {
+    if (kpi4Lbl) kpi4Lbl.textContent = "Proxy Coverage";
+    document.getElementById("kpiRam").textContent = `${sp.accounts_assigned || 0} / ${s.total}`;
+    document.getElementById("kpiCpuSub").textContent = `${sp.healthy_count || 0} healthy proxies available`;
+  }
 
   // Dot-Matrix Grid
   const matrix = document.getElementById("dotMatrix");
@@ -1825,7 +1856,7 @@ function renderOverview() {
         <td class="mono">${escHtml(a.primary_metric)}</td>
         <td class="mono" style="color:var(--muted);">${escHtml(a.secondary_metric)}</td>
         <td>${escHtml(a.activity)}</td>
-        <td class="mono">${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</td>
+        <td class="mono nf-owner-only">${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</td>
         <td class="mono" style="color:var(--muted);">${fmtUptime(a.uptime_sec)}</td>
         <td><span class="status-badge ${escHtml(a.status)}"><i class="dot ${dotClass}"></i>${escHtml(a.status)}</span></td>
         <td class="text-right">
@@ -1845,7 +1876,7 @@ function showMatrixTip(ev, accountId) {
   tip.innerHTML = `
     <div class="mono" style="font-weight:600;margin-bottom:4px;">${escHtml(a.label)} <span style="color:var(--cyan);">(${escHtml(a.status)})</span></div>
     <div class="muted-xs">${escHtml(a.primary_metric)} · ${escHtml(a.secondary_metric)}</div>
-    <div class="muted-xs">Activity: ${escHtml(a.activity)} · RAM: ${a.ram_mb > 0 ? a.ram_mb + " MB" : "-"}</div>
+    <div class="muted-xs">Activity: ${escHtml(a.activity)}${isOwner && a.ram_mb > 0 ? ` · RAM: ${a.ram_mb} MB` : ""}</div>
     ${a.last_error ? `<div style="color:var(--red);font-size:11px;margin-top:4px;">${escHtml(a.last_error)}</div>` : ""}
   `;
   tip.style.left = `${Math.min(window.innerWidth - 270, ev.clientX + 14)}px`;
@@ -2146,7 +2177,12 @@ function renderVault() {
         proxyHtml = `<span class="nf-proxy-badge direct">Smart Auto</span>`;
       }
 
-      const actTxt = a.ram_mb > 0 ? `${a.ram_mb.toFixed(1)} MB · ${fmtUptime(a.uptime_sec)}` : a.activity || "Idle";
+      const actTxt =
+        isOwner && a.ram_mb > 0
+          ? `${a.ram_mb.toFixed(1)} MB · ${fmtUptime(a.uptime_sec)}`
+          : a.uptime_sec > 0
+          ? `${a.activity || "Running"} · ${fmtUptime(a.uptime_sec)}`
+          : a.activity || "Idle";
       const isRun = a.status === "running" || a.status === "joining";
 
       return `
@@ -3020,12 +3056,31 @@ function renderProxies() {
 
   setTxt("customProxyTabCnt", customList.length);
   setTxt("spKpiPool", sp.smart_count || 0);
-  setTxt("spKpiPoolSub", `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}`);
+  setTxt(
+    "spKpiPoolSub",
+    isOwner ? `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}` : `${sp.smart_enabled || 0} nodes active`
+  );
   setTxt("spKpiHealthy", sp.healthy_count || 0);
-  setTxt("spKpiUrStatus", sp.urnetwork_connected ? "URnetwork: Connected ✓" : "URnetwork: Not connected");
+  setTxt(
+    "spKpiUrStatus",
+    isOwner
+      ? sp.urnetwork_connected
+        ? "URnetwork: Connected ✓"
+        : "URnetwork: Not connected"
+      : (sp.healthy_count || 0) > 0
+      ? "Smart Pool: Online"
+      : "Smart Pool: Standby"
+  );
   setTxt("spKpiAssigned", sp.accounts_assigned || 0);
   setTxt("spKpiTraffic", fmtBytes(sp.total_bytes || 0));
-  setTxt("spBridgePill", sp.bridge_port ? `Local Bridge :${sp.bridge_port} (HTTPS/SOCKS5h)` : "Bridge: starting...");
+  setTxt(
+    "spBridgePill",
+    isOwner
+      ? sp.bridge_port
+        ? `Local Bridge :${sp.bridge_port} (HTTPS/SOCKS5h)`
+        : "Bridge: starting..."
+      : "Smart routing active"
+  );
 
   // Country Congestion Grid
   const cGrid = document.getElementById("spCountryGrid");

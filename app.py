@@ -748,15 +748,15 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
     prem_running = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium" and a["status"] == "running")
 
     smartproxy_summary = {
-        "bridge_port": fleet.proxy_bridge.port,
+        "bridge_port": fleet.proxy_bridge.port if is_owner else 0,
         "smart_count": len(smart_proxies),
         "smart_enabled": sum(1 for p in smart_proxies if p["enabled"]),
         "custom_count": len(custom_proxies),
         "healthy_count": sum(1 for p in proxies_list if p["enabled"] and p.get("health") in ("healthy", "untested")),
         "accounts_assigned": sum(1 for a in accounts if a.get("assigned_proxy_id") or a.get("vault_proxy_mode") == "premium"),
         "total_bytes": sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes,
-        "urnetwork_connected": ur_cfg is not None,
-        "urnetwork_meta": (ur_cfg or {}).get("meta", {}),
+        "urnetwork_connected": (ur_cfg is not None) if is_owner else False,
+        "urnetwork_meta": (ur_cfg or {}).get("meta", {}) if is_owner else {},
         "countries": countries_summary,
         "premium": {
             "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
@@ -794,19 +794,31 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         else [ev for ev in fleet.events if ev.get("account_id") in own_aids]
     )
 
+    visible_accounts = (
+        accounts
+        if is_owner
+        else [
+            {k: v for k, v in a.items() if k not in ("ram_mb", "cpu_pct")}
+            for a in accounts
+        ]
+    )
+
+    summary_payload: dict[str, Any] = {
+        "total": len(accounts),
+        "running": running,
+        "waiting": waiting,
+        "issues": issues,
+        "spares_ready": spares_ready,
+    }
+    if is_owner:
+        summary_payload["total_tab_ram_mb"] = total_tab_ram
+        summary_payload["avg_tab_ram_mb"] = avg_tab_ram
+
     return {
         "user": _public_user(user),
-        "host": fleet.host_metrics() if is_owner else {"cpu_pct": 0, "ram_used_gb": 0, "ram_total_gb": 0},
+        "host": fleet.host_metrics() if is_owner else None,
         "remote_nodes": fleet.get_online_remote_nodes() if is_owner else [],
-        "summary": {
-            "total": len(accounts),
-            "running": running,
-            "waiting": waiting,
-            "issues": issues,
-            "spares_ready": spares_ready,
-            "total_tab_ram_mb": total_tab_ram,
-            "avg_tab_ram_mb": avg_tab_ram,
-        },
+        "summary": summary_payload,
         "trackstats": {
             "accounts": len(accounts),
             "running": running,
@@ -834,7 +846,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
             "all_items": all_items,
             "items": [{"name": c["name"], "total": c["total"], "holders": c["accounts"]} for c in curr_list],
         },
-        "accounts": accounts,
+        "accounts": visible_accounts,
         "games": games_list,
         "vaults": vaults_list,
         "scripts": db.list_scripts() if is_owner else [],
@@ -846,12 +858,6 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
                     "id": p["id"],
                     "name": p["name"],
                     "place_id": p["place_id"],
-                    "afk": p["afk"],
-                    "afk_fps": p["afk_fps"],
-                    "no_physics": p["no_physics"],
-                    "no_game_scripts": p["no_game_scripts"],
-                    "lua_memory_mib": p["lua_memory_mib"],
-                    "stagger_seconds": p["stagger_seconds"],
                 }
                 for p in db.list_profiles()
             ]

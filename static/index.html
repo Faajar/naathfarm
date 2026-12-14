@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261214n" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261214o" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -198,7 +198,7 @@
             <i class="ws-pill-dot red"></i>
             <span class="mono" id="topIssuesCnt">0</span>
           </button>
-          <div class="ws-stat-pill pill-ram mono" id="topResourcePill">
+          <div class="ws-stat-pill pill-ram mono nf-owner-only" id="topResourcePill">
             <span>0 MB</span>
             <span class="divider">·</span>
             <span>CPU 0%</span>
@@ -223,7 +223,7 @@
               <option value="ALL">All Folders</option>
             </select>
           </div>
-          <div class="field-inline">
+          <div class="field-inline nf-owner-only">
             <label>Runner</label>
             <select id="launchTargetSelect">
               <option value="local" selected>Local Farm</option>
@@ -231,7 +231,7 @@
               <option value="naath-engine">Quick Probe</option>
             </select>
           </div>
-          <div class="profile-pills" id="activeProfilePills"></div>
+          <div class="profile-pills nf-owner-only" id="activeProfilePills"></div>
         </div>
         <div class="toolbar-right">
           <button class="btn btn-cyan" onclick="startFleet(false)">
@@ -263,7 +263,7 @@
           <div class="kpi-sub mono" id="kpiSparesSub">0 spares ready</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">Memory &amp; CPU</div>
+          <div class="kpi-label" id="kpi4Label">Memory &amp; CPU</div>
           <div class="kpi-value mono" id="kpiRam">0 MB</div>
           <div class="kpi-sub mono" id="kpiCpuSub">Avg 0 MB/tab · CPU 0%</div>
         </div>
@@ -275,7 +275,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">Tab Matrix</h2>
-              <p class="card-subtitle">Click any tile to inspect logs, memory, or restart that tab.</p>
+              <p class="card-subtitle">Click any tile to inspect logs or restart that tab.</p>
             </div>
             <div class="matrix-legend">
               <span><i class="dot dot-running"></i> Running</span>
@@ -304,7 +304,7 @@
         <div class="card-header table-header">
           <div>
             <h2 class="card-title">Live Accounts</h2>
-            <p class="card-subtitle">Real-time status, stats, and resource usage per account.</p>
+            <p class="card-subtitle">Real-time status, stats, and activity per account.</p>
           </div>
           <div class="table-filters">
             <input type="text" id="tableSearch" class="input-sm" placeholder="Search accounts..." oninput="renderOverview()" />
@@ -326,7 +326,7 @@
                 <th>Primary</th>
                 <th>Secondary</th>
                 <th>Activity</th>
-                <th>RAM</th>
+                <th class="nf-owner-only">RAM</th>
                 <th>Uptime</th>
                 <th>Status</th>
                 <th class="text-right">Actions</th>
@@ -357,7 +357,7 @@
         <div class="ws-ts-header">
           <div>
             <h1 class="ws-ts-title">Performance</h1>
-            <p class="ws-ts-sub">Real-time throughput, resource efficiency, and live farm telemetry across all active tabs.</p>
+            <p class="ws-ts-sub">Real-time throughput and live farm activity across your active tabs.</p>
           </div>
         </div>
         <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));">
@@ -367,12 +367,12 @@
             <div class="ws-kpi-sub mono" id="perfTotalSub">of 0 accounts</div>
           </div>
           <div class="ws-kpi-card">
-            <div class="ws-kpi-label">Avg RAM / Tab</div>
+            <div class="ws-kpi-label" id="perfCard2Label">Avg RAM / Tab</div>
             <div class="ws-kpi-val mono text-emerald" id="perfAvgRam">0 MB</div>
             <div class="ws-kpi-sub mono" id="perfTotalRamSub">Total 0 MB</div>
           </div>
           <div class="ws-kpi-card">
-            <div class="ws-kpi-label">Host CPU &amp; RAM</div>
+            <div class="ws-kpi-label" id="perfCard3Label">Host CPU &amp; RAM</div>
             <div class="ws-kpi-val mono" id="perfHostCpu">0%</div>
             <div class="ws-kpi-sub mono" id="perfHostRamSub">0 / 0 GB used</div>
           </div>
@@ -542,7 +542,7 @@
               <option value="story">Sort: Story ↓</option>
               <option value="wave">Sort: Best Wave ↓</option>
               <option value="mythic">Sort: Mythic+ ↓</option>
-              <option value="ram">Sort: RAM ↑</option>
+              <option value="ram" id="tsSortRamOpt">Sort: RAM ↑</option>
             </select>
           </div>
         </div>
@@ -1569,6 +1569,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261214n"></script>
+  <script src="/static/app.js?v=20261214o"></script>
 </body>
 </html>
