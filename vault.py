@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import threading
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from config import MASTER_KEY_PATH, SECRETS_DIR, lock_directory_permissions, lock_file_permissions
@@ -13,6 +14,8 @@ class CookieVault:
     def __init__(self) -> None:
         self._key = self._load_or_create_key()
         self._aes = AESGCM(self._key)
+        self._io_lock = threading.Lock()
+        self._dir_locked = False
 
     def _load_or_create_key(self) -> bytes:
         env_key = os.environ.get("ROVE_PANEL_KEY", "").strip()
@@ -46,14 +49,17 @@ class CookieVault:
         return hashlib.sha256(plaintext_cookie.strip().encode("utf-8")).hexdigest()[:10]
 
     def materialize_cookie_file(self, account_id: int, encrypted_cookie: str) -> Path:
-        """Write a temporary owner-only cookie file for a live rove worker."""
-        SECRETS_DIR.mkdir(parents=True, exist_ok=True)
-        lock_directory_permissions(SECRETS_DIR)
-        path = SECRETS_DIR / f"acc_{account_id}.txt"
-        plaintext = self.decrypt(encrypted_cookie)
-        path.write_text(plaintext + "\n", encoding="utf-8")
-        lock_file_permissions(path)
-        return path
+        """Write a temporary owner-only cookie file for a live rove worker (thread-safe ACLs)."""
+        with self._io_lock:
+            SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+            if not self._dir_locked:
+                lock_directory_permissions(SECRETS_DIR)
+                self._dir_locked = True
+            path = SECRETS_DIR / f"acc_{account_id}.txt"
+            plaintext = self.decrypt(encrypted_cookie)
+            path.write_text(plaintext + "\n", encoding="utf-8")
+            lock_file_permissions(path)
+            return path
 
     def cleanup_cookie_file(self, account_id: int) -> None:
         path = SECRETS_DIR / f"acc_{account_id}.txt"

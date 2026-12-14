@@ -185,12 +185,13 @@ class FleetManager:
         if health == "dead":
             penalty += 10000.0
         elif health == "unstable":
-            penalty += 500.0
+            penalty += 600.0
         elif health == "busy":
-            penalty += 80.0
+            penalty += 40.0
         penalty += float(p.get("fail_count") or 0) * 60.0
-        load = float(p.get("assigned_accounts") or 0) * 25.0
-        ping = float(p.get("ping_ms") or 120.0) / 10.0
+        # Strongly prioritize spreading accounts evenly across distinct IPs (prevents IP rate-limit/captcha!)
+        load = float(p.get("assigned_accounts") or 0) * 250.0
+        ping = min(float(p.get("ping_ms") or 120.0), 6000.0) / 100.0
         return penalty + load + ping
 
     def _resolve_premium_gateway(self, acc: dict[str, Any], vault_obj: dict[str, Any] | None) -> tuple[str, str | None]:
