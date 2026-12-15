@@ -1140,6 +1140,20 @@ class FleetManager:
                         continue
                     worker.append_log(line)
 
+                    # 1) Parse Rove's structured JSON summary FIRST (contains escaped [TRACKSTATS]/[LOG] inside script_evaluations!)
+                    if line.startswith("{") and line.endswith("}"):
+                        parsed_ok, parsed_err, parsed_stage = self._inspect_rove_json_summary(aid, line, worker=worker)
+                        if parsed_ok is not None:
+                            summary_ok = parsed_ok
+                        if parsed_err:
+                            last_err_line = parsed_err
+                        elif parsed_stage and not marked_running and parsed_ok is True:
+                            marked_running = True
+                            db.set_account_status(aid, "running", "", worker.profile_id)
+                            db.update_telemetry(aid, activity=f"Stage: {parsed_stage}")
+                        continue
+
+                    # 2) Direct stdout TrackStats line (non-JSON streaming mode)
                     if TRACKSTATS_PREFIX in line:
                         self._parse_trackstats_line(aid, line)
                         if not marked_running:
@@ -1155,19 +1169,6 @@ class FleetManager:
                             self.on_trade_line(aid, line)
                         except Exception:
                             pass
-
-                    # Parse Rove's structured JSON output accurately (never treat "error":null as an error!)
-                    if line.startswith("{") and line.endswith("}"):
-                        parsed_ok, parsed_err, parsed_stage = self._inspect_rove_json_summary(aid, line)
-                        if parsed_ok is not None:
-                            summary_ok = parsed_ok
-                        if parsed_err:
-                            last_err_line = parsed_err
-                        elif parsed_stage and not marked_running and parsed_ok is True:
-                            marked_running = True
-                            db.set_account_status(aid, "running", "", worker.profile_id)
-                            db.update_telemetry(aid, activity=f"Stage: {parsed_stage}")
-                        continue
 
                     low = line.lower()
                     if not marked_running and (
@@ -1433,8 +1434,10 @@ end
 '''
         return settings_hdr + preamble + "\n" + code
 
-    def _inspect_rove_json_summary(self, account_id: int, line: str) -> tuple[bool | None, str, str]:
-        """Extract real status/errors from Rove's JSON output without false positives on null error fields."""
+    def _inspect_rove_json_summary(
+        self, account_id: int, line: str, worker: "AccountWorker | None" = None
+    ) -> tuple[bool | None, str, str]:
+        """Extract real status/errors AND unescaped [TRACKSTATS]/[LOG] lines from Rove's JSON summary."""
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
@@ -1457,6 +1460,24 @@ end
                 cv = ch_obj.get(ck)
                 if isinstance(cv, str) and cv.strip():
                     err_parts.append(cv.strip())
+
+        def _process_output_blob(blob: str) -> None:
+            for sub in blob.splitlines():
+                sub = sub.strip()
+                if not sub:
+                    continue
+                if TRACKSTATS_PREFIX in sub:
+                    self._parse_trackstats_line(account_id, sub)
+                elif "[LOG]" in sub:
+                    if worker is not None:
+                        worker.append_log(sub)
+                elif self.on_trade_line and ("[TRADE_READY]" in sub or "[TRADE_EVENT]" in sub or "[TRADE_DONE]" in sub):
+                    if worker is not None:
+                        worker.append_log(sub)
+                    try:
+                        self.on_trade_line(account_id, sub)
+                    except Exception:
+                        pass
 
         for live_key in ("live", "live_session"):
             live = data.get(live_key)
@@ -1482,14 +1503,35 @@ end
                     val = live.get(key)
                     if isinstance(val, str) and val.strip():
                         err_parts.append(f"{key}: {val.strip()}")
-                # Parse any TrackStats lines inside live output arrays
+
+                # Parse Rove's primary script_evaluations[].output & errors!
+                evals = live.get("script_evaluations")
+                if isinstance(evals, list):
+                    for ev in evals:
+                        if not isinstance(ev, dict):
+                            continue
+                        ev_err = ev.get("error")
+                        if isinstance(ev_err, str) and ev_err.strip() and worker is not None:
+                            worker.append_log(f"[SCRIPT_ERR] {ev_err.strip()[:220]}")
+                        ev_out = ev.get("output")
+                        if isinstance(ev_out, str) and ev_out:
+                            _process_output_blob(ev_out)
+                task_errs = live.get("task_errors")
+                if isinstance(task_errs, list) and worker is not None:
+                    for te in task_errs[:5]:
+                        worker.append_log(f"[LUA_TASK_ERR] {str(te)[:220]}")
+
+                # Parse any legacy/alternate output arrays
                 for out_key in ("script_output", "prints", "output", "console"):
                     out_val = live.get(out_key)
                     if isinstance(out_val, list):
                         for entry in out_val:
-                            txt = entry if isinstance(entry, str) else json.dumps(entry)
-                            if TRACKSTATS_PREFIX in txt:
-                                self._parse_trackstats_line(account_id, txt)
+                            if isinstance(entry, str):
+                                _process_output_blob(entry)
+                            elif isinstance(entry, dict) and isinstance(entry.get("output"), str):
+                                _process_output_blob(entry["output"])
+                    elif isinstance(out_val, str) and out_val:
+                        _process_output_blob(out_val)
 
         if err_parts:
             return ok, " | ".join(err_parts)[:220], stage
