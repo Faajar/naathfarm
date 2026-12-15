@@ -296,6 +296,7 @@ local function decodeValue(buf, pos, blen, depth)
     return nil, blen
 end
 
+local patchDbgCount = 0
 local function applyPatchOps(root)
     if type(root) ~= "table" then return false end
     local updated = false
@@ -306,13 +307,27 @@ local function applyPatchOps(root)
                 directData._synced = true
                 updated = true
             elseif type(op[2]) == "table" and op[2][1] == "PlayerData" and #op[2] >= 2 then
+                local topKey = op[2][2]
+                if patchDbgCount < 8 and (topKey == "story" or topKey == "storyHard" or topKey == "gear" or topKey == "equip") then
+                    patchDbgCount += 1
+                    logBot("PATCH_OP#" .. patchDbgCount .. " len=" .. #op .. " op1=" .. tostring(op[1]) .. " path=" .. table.concat(op[2], ".") .. " op3=" .. tostring(op[3]) .. " op4=" .. tostring(op[4]))
+                end
                 local cur = directData
                 for i = 2, #op[2] - 1 do
                     local seg = op[2][i]
                     if type(cur[seg]) ~= "table" then cur[seg] = {} end
                     cur = cur[seg]
                 end
-                cur[op[2][#op[2]]] = op[3]
+                local leaf = op[2][#op[2]]
+                if #op >= 4 and (type(cur[leaf]) == "table" or leaf == "story" or leaf == "storyHard" or leaf == "storyNight" or leaf == "storyAbyss" or leaf == "gear" or leaf == "equip" or leaf == "owned") then
+                    if type(cur[leaf]) ~= "table" then cur[leaf] = {} end
+                    cur[leaf][op[3]] = op[4]
+                else
+                    -- Never overwrite a known table field with a scalar index by mistake
+                    if not (type(cur[leaf]) == "table" and type(op[3]) ~= "table" and (leaf == "story" or leaf == "storyHard" or leaf == "storyNight" or leaf == "storyAbyss" or leaf == "gear" or leaf == "equip" or leaf == "owned")) then
+                        cur[leaf] = op[3]
+                    end
+                end
                 directData._synced = true
                 updated = true
             end
@@ -407,6 +422,7 @@ local function countTable(t)
 end
 
 local function getHighestCleared(tbl)
+    if type(tbl) == "number" then return math.max(0, math.floor(tbl)) end
     if type(tbl) ~= "table" then return 0 end
     local best = 0
     for k, v in pairs(tbl) do
@@ -418,6 +434,7 @@ local function getHighestCleared(tbl)
 end
 
 local function countCleared(tbl)
+    if type(tbl) == "number" then return math.max(0, math.floor(tbl)) end
     if type(tbl) ~= "table" then return 0 end
     local n = 0
     for _, v in pairs(tbl) do
@@ -428,7 +445,7 @@ end
 
 local function stageLabel(idx)
     idx = math.max(1, math.min(65, idx))
-    return (math.floor((idx - 1) / 10) + 1) .. "-" .. (((idx - 1) % 10) + 1)
+    return (math.floor((idx - 1) / 5) + 1) .. "-" .. (((idx - 1) % 5) + 1)
 end
 
 local function prettyName(raw)
@@ -1890,6 +1907,7 @@ local function tryStartStory(data)
     logBot("Story(" .. stageIdx .. "," .. diff .. ") -> " .. serializeShort(res))
     if ok and type(res) == "table" and res.ok ~= false then
         BATTLE_STATE.kind = "story"
+        BATTLE_STATE.storyStage = stageIdx
         return true
     end
     return false
@@ -2101,7 +2119,7 @@ local function doSummonStep(data)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) #" .. burst .. " OK")
                 end
-                task.wait(0.22)
+                task.wait(1.05)
             end
             if didEarly then
                 syncBestTeam(data)
@@ -2163,7 +2181,7 @@ local function doSummonStep(data)
                     if burst == 1 or burst % 10 == 0 then
                         logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
                     end
-                    task.wait(0.22)
+                    task.wait(1.05)
                 end
                 if didAny then
                     syncBestTeam(data)
@@ -2221,7 +2239,7 @@ local function doSummonStep(data)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", standard) #" .. burst .. " OK")
                 end
-                task.wait(0.22)
+                task.wait(1.05)
             end
             if didEarly then syncBestTeam(data) end
         else
@@ -2265,7 +2283,7 @@ local function doSummonStep(data)
                     if burst == 1 or burst % 10 == 0 then
                         logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
                     end
-                    task.wait(0.22)
+                    task.wait(1.05)
                     if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
                         logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
                         syncBestTeam(data)
@@ -2312,7 +2330,7 @@ local function doSummonStep(data)
         if burst == 1 or burst % 10 == 0 then
             logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
         end
-        task.wait(0.22)
+        task.wait(1.05)
     end
     if didAnyPull then
         syncBestTeam(data)
@@ -2321,12 +2339,22 @@ local function doSummonStep(data)
 end
 
 local function doBattleStep(data, now)
+    -- If our current Story stage already cleared in PlayerData, unlock immediately to push next stage!
+    if BATTLE_STATE.inSpecial and BATTLE_STATE.kind == "story" and (BATTLE_STATE.storyStage or 0) > 0 then
+        local cNow = getHighestCleared(rawget(data, "story"))
+        if cNow >= BATTLE_STATE.storyStage then
+            BATTLE_STATE.inSpecial = false
+            BATTLE_STATE.untilAt = 0
+        end
+    end
+
     local isFastRaidPhase = BATTLE_STATE.raidFastRequeue and (
         primaryMode == "Raid Focus"
         or primaryMode == "Fast Gems"
         or (isKaitunV2 and getPlayerLevel(data) >= 55)
     )
-    local minGap = isFastRaidPhase and 1.2 or ((primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 5 or 10)
+    local isFastStoryPush = (BATTLE_STATE.kind == "story" and not BATTLE_STATE.inSpecial)
+    local minGap = (isFastRaidPhase or isFastStoryPush) and 1.2 or ((primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 5 or 10)
     local readyForBattle = (not BATTLE_STATE.inSpecial) or (now >= BATTLE_STATE.untilAt)
     local canStart = (now - joinedAt >= 6) and readyForBattle and (now - LOOP.lastBattleStartAt >= minGap)
 
@@ -2356,9 +2384,10 @@ local function doBattleStep(data, now)
         local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
 
         if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 and now >= BATTLE_STATE.storyRetryAfter then
-            if not BATTLE_STATE.storyAuto then
-                safeFire("Setting", "storyAuto", true)
-                BATTLE_STATE.storyAuto = true
+            -- Keep server storyAuto OFF during push so it never repeats 1-1; we explicitly push cleared+1!
+            if BATTLE_STATE.storyAuto then
+                safeFire("Setting", "storyAuto", false)
+                BATTLE_STATE.storyAuto = false
             end
             if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
             if not started and tryStartStory(data) then
@@ -2479,7 +2508,7 @@ local function doBattleStep(data, now)
     if started then
         LOOP.lastBattleStartAt = now
         BATTLE_STATE.inSpecial = true
-        BATTLE_STATE.untilAt = now + 45
+        BATTLE_STATE.untilAt = now + ((BATTLE_STATE.kind == "story") and 60 or 45)
     end
 end
 
