@@ -3708,7 +3708,7 @@ const GS_PRESETS = {
     features: {
       autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
-      autoGear: true, autoUnequipAboveCap: false, autoUpgradeGear: true, autoLimitBreakGear: true,
+      autoGear: false, autoUnequipAboveCap: false, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
       autoPets: true, autoHatchEggs: true, autoFusePets: true, autoSellCommonPets: true, smartSellLegendPets: true, keepShinyPets: true,
       autoClaim: true, autoMissions: true, autoDaily: true, autoOfflineClaim: true,
@@ -4046,6 +4046,62 @@ const GS_SCHEMA = {
       ],
     },
   ],
+  auction: [
+    { kind: "header", title: "Auction House Auto-Listing (Player Lv 50+)" },
+    { sec: "features", key: "autoAuctionList", type: "toggle", title: "Auto List Items on Auction", desc: "Automatically list matching unequipped, unlocked items whenever an Auction slot is free (Lv 50+ required; 1 slot normal / 2 slots VIP)." },
+    { sec: "features", key: "autoAuctionClaimMail", type: "toggle", title: "Auto Claim Auction Mail", desc: "Automatically claim sold Gems, won items, and expired returns from Auction Mail so slots stay clear." },
+    {
+      sec: "options", key: "auctionCategory", type: "select", title: "What To List (Category)",
+      desc: "Choose which category of unequipped, unlocked items can be listed automatically.",
+      choices: [
+        "All Matching",
+        "Gear (Mythic+)",
+        "Pets",
+        "Units / Fighters (Secret+)",
+        "Items / Stacks (Eggs, Bags, Tokens)",
+      ],
+    },
+    {
+      sec: "options", key: "auctionGearMinRarity", type: "select", title: "Min Gear Rarity to List",
+      desc: "Game allows Mythic+ gear only. Equipped & locked gear are NEVER listed.",
+      choices: ["Mythic+", "Limited+", "Secret+", "Divine Only", "Off (No Gear)"],
+    },
+    {
+      sec: "options", key: "auctionPetMinRarity", type: "select", title: "Min Pet Rarity to List",
+      desc: "Lowest unequipped, unlocked pet rarity to auto-list.",
+      choices: ["Mythic+", "Divine Only", "Legendary+", "Epic+", "Off (No Pets)"],
+    },
+    { sec: "features", key: "auctionSkipShinyPets", type: "toggle", title: "Skip Shiny Pets", desc: "Keep Shiny pets in your storage instead of listing them on Auction." },
+    {
+      sec: "options", key: "auctionStackKinds", type: "multichip", title: "Stackable Items Allowed",
+      desc: "Click to toggle which bag stacks may be listed when Items / Stacks or All Matching is selected.",
+      chips: [
+        { val: "mtoken", tag: "Mythic Token" },
+        { val: "ekey", tag: "Elem Key" },
+        { val: "beast", tag: "Beast Egg" },
+        { val: "egg", tag: "Pet Egg" },
+        { val: "lootbag", tag: "Loot Bag" },
+        { val: "wbbag", tag: "WB Bag" },
+        { val: "captoken", tag: "Cap Token" },
+      ],
+    },
+    { sec: "tuning", key: "auctionStackQty", type: "number", title: "Stack Quantity per Listing", desc: "How many stack items per listing (1–100; 0 = list all available up to 100).", min: 0, max: 100, step: 1 },
+    { sec: "options", key: "auctionItemFilter", type: "text", title: "Item Name / ID Filter (Optional)", desc: "Comma-separated keywords (e.g. golem, moonfang, mtoken). Leave empty to list any item matching the rules above." },
+    { kind: "header", title: "Pricing & Duration" },
+    {
+      sec: "options", key: "auctionDuration", type: "select", title: "Auction Duration",
+      desc: "How long each auction stays open (game supports 15m, 30m, 1h, or 2h).",
+      choices: ["15m", "30m", "1h", "2h"],
+    },
+    {
+      sec: "options", key: "auctionPriceMode", type: "select", title: "Starting Price Mode",
+      desc: "Custom Fixed Price uses Starting Price below (clamped to game legal min/max). Auto modes scale from each item's official game price range.",
+      choices: ["Custom Fixed Price", "Auto Min Price", "Min Price x2", "Min Price x5", "Mid Range (25%)"],
+    },
+    { sec: "tuning", key: "auctionStartPrice", type: "number", title: "Custom Starting Price (Gems)", desc: "Starting bid in Gems when using Custom Fixed Price (0 = item's official minimum price).", min: 0, max: 1000000000000, step: 1000 },
+    { sec: "tuning", key: "auctionBuyoutPrice", type: "number", title: "Buy Now Price (Optional, Gems)", desc: "Optional instant Buy Now price (0 = No Buy Now). Must be higher than Starting Price.", min: 0, max: 1000000000000, step: 5000 },
+    { sec: "tuning", key: "auctionMinGemsForFee", type: "number", title: "Gem Buffer Above Listing Fee", desc: "Only list when your Gems exceed Listing Fee + this reserve (Listing Fee is non-refundable).", min: 0, max: 100000000, step: 5000 },
+  ],
 };
 
 let gsChangedOnly = false;
@@ -4130,8 +4186,37 @@ async function inheritGlobalGameSettings() {
   }
 }
 
+const GS_CLIENT_FALLBACK_DEFAULTS = {
+  features: {
+    keepSummonedSecretInBag: true,
+    autoAuctionList: false,
+    autoAuctionClaimMail: true,
+    auctionSkipShinyPets: true,
+  },
+  options: {
+    auctionCategory: "All Matching",
+    auctionGearMinRarity: "Mythic+",
+    auctionPetMinRarity: "Mythic+",
+    auctionStackKinds: "mtoken, ekey, beast",
+    auctionItemFilter: "",
+    auctionDuration: "1h",
+    auctionPriceMode: "Custom Fixed Price",
+  },
+  tuning: {
+    auctionStartPrice: 0,
+    auctionBuyoutPrice: 0,
+    auctionStackQty: 1,
+    auctionMinGemsForFee: 50000,
+  },
+};
+
 function getGsDefaults() {
-  return (state && state.game_settings_defaults) || { features: {}, options: {}, tuning: {} };
+  const srv = (state && state.game_settings_defaults) || { features: {}, options: {}, tuning: {} };
+  return {
+    features: { ...GS_CLIENT_FALLBACK_DEFAULTS.features, ...(srv.features || {}) },
+    options: { ...GS_CLIENT_FALLBACK_DEFAULTS.options, ...(srv.options || {}) },
+    tuning: { ...GS_CLIENT_FALLBACK_DEFAULTS.tuning, ...(srv.tuning || {}) },
+  };
 }
 
 function normGsVal(item, v) {
@@ -4151,8 +4236,9 @@ function normGsVal(item, v) {
 function isGsItemChanged(item) {
   if (!gsDraft || !item || item.kind === "header") return false;
   const defs = getGsDefaults();
-  const curVal = (gsDraft[item.sec] || {})[item.key];
   const defVal = (defs[item.sec] || {})[item.key];
+  const rawCur = (gsDraft[item.sec] || {})[item.key];
+  const curVal = rawCur !== undefined ? rawCur : defVal;
   if (curVal === undefined && defVal === undefined) return false;
   return normGsVal(item, curVal) !== normGsVal(item, defVal);
 }
@@ -4251,8 +4337,9 @@ function renderGsItem(item) {
   if (item.kind === "header") {
     return `<div class="gs-section-hdr">${escHtml(item.title)}</div>`;
   }
+  const defs = getGsDefaults();
   const bucket = (gsDraft && gsDraft[item.sec]) || {};
-  const val = bucket[item.key];
+  const val = bucket[item.key] !== undefined ? bucket[item.key] : (defs[item.sec] || {})[item.key];
   const changed = isGsItemChanged(item);
   const rowCls = changed ? "gs-row gs-row-changed" : "gs-row";
   const rowAttr = `data-gs-sec="${escHtml(item.sec)}" data-gs-key="${escHtml(item.key)}"`;

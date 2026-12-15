@@ -1796,6 +1796,335 @@ local function doPets(data)
     end
 end
 
+local AUC_CFG = {
+    gearPrice = { [5] = { 2000, 500000 }, [6] = { 10000, 2000000 }, [7] = { 50000, 5000000 }, [8] = { 50000, 5000000 } },
+    petPrice = { [1] = { 50, 20000 }, [2] = { 200, 50000 }, [3] = { 1000, 200000 }, [4] = { 5000, 1000000 }, [5] = { 50000, 5000000 }, [6] = { 100000, 5000000 } },
+    stackPrice = {
+        beast = { 500, 200000 }, captoken = { 500, 100000 }, egg = { 50, 50000 },
+        ekey = { 1000, 200000 }, lootbag = { 200, 100000 }, mtoken = { 5000, 1000000 }, wbbag = { 200, 100000 },
+    },
+    unitPrice = { 100000, 5000000 },
+    fskinPrice = { 5000, 2000000 },
+    otherPrice = { 100, 100000 },
+    fees = { low = 500, mythic = 2500, limited = 5000, secret = 10000, unit = 25000 },
+    hoursMap = { ["15m"] = 0.25, ["30m"] = 0.5, ["1h"] = 1, ["2h"] = 2 },
+    maxPrice = 1000000000000,
+    minLevel = 50,
+}
+
+local AUC_STATE = {
+    lastClaimAt = 0,
+    lastMineAt = 0,
+    lastListAt = 0,
+    lastSkipSig = "",
+    cooldownUntil = 0,
+}
+
+local function doAuctionHouse(data)
+    if not data then return end
+    local wantList = (F.autoAuctionList == true)
+    local wantMail = (F.autoAuctionClaimMail ~= false) and wantList
+    if not wantList and not wantMail then return end
+
+    local curLv = math.floor(tonumber(rawget(data, "level") or (lp and lp:GetAttribute("Level")) or 1) or 1)
+    if curLv < AUC_CFG.minLevel then
+        if AUC_STATE.lastSkipSig ~= "lv" then
+            AUC_STATE.lastSkipSig = "lv"
+            logBot("Auction Auto-List menunggu Player Lv." .. tostring(AUC_CFG.minLevel) .. " (sekarang Lv." .. tostring(curLv) .. ")")
+        end
+        return
+    end
+
+    local now = os.clock()
+
+    -- 1) Auto-Claim Auction Mail (sold Gems, won items, expired returns) so mail never blocks listings
+    if wantMail and (now - AUC_STATE.lastClaimAt >= 120) then
+        AUC_STATE.lastClaimAt = now
+        local ok, res = safeInvoke("Auction", "claim", "all")
+        if ok and type(res) == "table" and res.ok == true then
+            local g = tonumber(res.gems) or 0
+            local n = (type(res.things) == "table") and #res.things or (tonumber(res.n) or 0)
+            if g > 0 or n > 0 then
+                logBot("Auction Mail claimed: +" .. tostring(g) .. " Gems, " .. tostring(n) .. " item(s)")
+            end
+        end
+    end
+
+    if not wantList then return end
+    if now < AUC_STATE.cooldownUntil or (now - AUC_STATE.lastListAt < 35) then return end
+
+    -- 2) Refresh Auction state & verify free slot + cooldown
+    if now - AUC_STATE.lastMineAt >= 45 then
+        AUC_STATE.lastMineAt = now
+        safeInvoke("Auction", "mine")
+    end
+
+    local ah = rawget(data, "ah")
+    local maxSlots = (lp and lp:GetAttribute("VIP") == true) and 2 or 1
+    if type(ah) == "table" then
+        local outTbl = rawget(ah, "out")
+        local activeCnt = (type(outTbl) == "table") and countTable(outTbl) or 0
+        if activeCnt >= maxSlots then
+            local sig = "slots:" .. tostring(activeCnt) .. "/" .. tostring(maxSlots)
+            if AUC_STATE.lastSkipSig ~= sig then
+                AUC_STATE.lastSkipSig = sig
+                logBot("Auction slots penuh (" .. tostring(activeCnt) .. "/" .. tostring(maxSlots) .. ") -> menunggu selesai/laku")
+            end
+            return
+        end
+        local cdTs = tonumber(rawget(ah, "cd")) or 0
+        if cdTs > os.time() then
+            local rem = cdTs - os.time()
+            local sig = "cd:" .. tostring(math.floor(rem / 60))
+            if AUC_STATE.lastSkipSig ~= sig then
+                AUC_STATE.lastSkipSig = sig
+                logBot("Auction cooldown tersisa " .. tostring(rem) .. "s")
+            end
+            return
+        end
+    end
+
+    -- 3) Parse user category, rarity, stack & keyword filters
+    local catPref = tostring(O.auctionCategory or "All Matching")
+    local allowGear = (catPref == "All Matching" or catPref:find("Gear") ~= nil)
+    local allowPet = (catPref == "All Matching" or catPref:find("Pet") ~= nil)
+    local allowUnit = (catPref == "All Matching" or catPref:find("Unit") ~= nil or catPref:find("Fighter") ~= nil)
+    local allowStack = (catPref == "All Matching" or catPref:find("Item") ~= nil or catPref:find("Stack") ~= nil)
+
+    local gearPref = tostring(O.auctionGearMinRarity or "Mythic+")
+    local gearMinR = 5
+    if gearPref:find("Off") then allowGear = false
+    elseif gearPref:find("Divine") then gearMinR = 8
+    elseif gearPref:find("Secret") then gearMinR = 7
+    elseif gearPref:find("Limited") then gearMinR = 6
+    else gearMinR = 5 end
+
+    local petPref = tostring(O.auctionPetMinRarity or "Mythic+")
+    local petMinR = 5
+    if petPref:find("Off") then allowPet = false
+    elseif petPref:find("Divine") then petMinR = 6
+    elseif petPref:find("Mythic") then petMinR = 5
+    elseif petPref:find("Legendary") then petMinR = 4
+    elseif petPref:find("Epic") then petMinR = 3
+    else petMinR = 5 end
+
+    local allowedStacks = {}
+    for tok in string.gmatch(tostring(O.auctionStackKinds or "mtoken, ekey, beast"), "[^,%s]+") do
+        allowedStacks[tok:lower()] = true
+    end
+
+    local filters = {}
+    for tok in string.gmatch(tostring(O.auctionItemFilter or ""), "[^,]+") do
+        local clean = tok:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if #clean > 0 then table.insert(filters, clean) end
+    end
+    local function matchesFilter(idStr, labelStr)
+        if #filters == 0 then return true end
+        local hay = (tostring(idStr or "") .. " " .. tostring(labelStr or "")):lower()
+        for _, kw in ipairs(filters) do
+            if hay:find(kw, 1, true) then return true end
+        end
+        return false
+    end
+
+    local cands = {}
+
+    -- 3a) Unequipped, unlocked Mythic+ Gear
+    if allowGear then
+        local gearTbl = rawget(data, "gear")
+        local equipTbl = rawget(data, "equip") or {}
+        local pendingGid = rawget(data, "smithPending")
+        local wornSet = {}
+        if type(equipTbl) == "table" then
+            for _, slots in pairs(equipTbl) do
+                if type(slots) == "table" then
+                    for _, gid in pairs(slots) do
+                        if type(gid) == "string" then wornSet[gid] = true end
+                    end
+                end
+            end
+        end
+        if type(gearTbl) == "table" then
+            for gid, gv in pairs(gearTbl) do
+                if type(gv) == "table" and not wornSet[gid] and not gv.lk and gid ~= pendingGid then
+                    local gr = tonumber(gv.r) or 1
+                    if gr >= math.max(5, gearMinR) then
+                        local tid = tostring(gv.t or gid)
+                        local lbl = prettyName(tid)
+                        if matchesFilter(gid .. " " .. tid, lbl) then
+                            local pr = AUC_CFG.gearPrice[gr] or AUC_CFG.gearPrice[5]
+                            local fee = (gr >= 7) and AUC_CFG.fees.secret or ((gr == 6) and AUC_CFG.fees.limited or AUC_CFG.fees.mythic)
+                            table.insert(cands, {
+                                prio = 2000 + gr * 100 + (tonumber(gv.l) or 0),
+                                k = "gear", id = gid, n = 1, label = lbl .. " (r=" .. gr .. ")",
+                                minP = pr[1], maxP = pr[2], baseFee = fee,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3b) Unequipped, unlocked Pets
+    if allowPet then
+        local pBag = rawget(data, "petBag")
+        local curPetId = rawget(data, "petId")
+        local skipShiny = (F.auctionSkipShinyPets ~= false)
+        if type(pBag) == "table" then
+            for pid, pv in pairs(pBag) do
+                if pid ~= curPetId and type(pv) == "table" and type(pv.k) == "string" and not pv.lk then
+                    local prNum = PET_RARITY_NUM[pv.k] or 1
+                    local isShiny = (tonumber(pv.sh) or 0) > 0
+                    if prNum >= petMinR and not (skipShiny and isShiny) then
+                        local lbl = prettyName(pv.k)
+                        if matchesFilter(pid .. " " .. pv.k, lbl) then
+                            local pr = AUC_CFG.petPrice[prNum] or AUC_CFG.petPrice[4]
+                            local fee = (prNum >= 6) and AUC_CFG.fees.unit or ((prNum == 5) and AUC_CFG.fees.mythic or AUC_CFG.fees.low)
+                            table.insert(cands, {
+                                prio = 1500 + prNum * 100 + (tonumber(pv.st) or 0) * 10,
+                                k = "pet", id = pid, n = 1, label = lbl .. " Pet",
+                                minP = pr[1], maxP = pr[2], baseFee = fee,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3c) Units / Fighters & Stackable Items in data.eggs
+    if allowUnit or allowStack then
+        local eggsTbl = rawget(data, "eggs")
+        local reqQty = math.floor(tonumber(T.auctionStackQty) or 1)
+        if type(eggsTbl) == "table" then
+            for skey, rawCnt in pairs(eggsTbl) do
+                local have = math.floor(tonumber(rawCnt) or 0)
+                local keyStr = tostring(skey)
+                local lowKey = keyStr:lower()
+                if have >= 1 then
+                    local isChar = lowKey:sub(1, 5) == "char:"
+                    local isFskin = lowKey:sub(1, 6) == "fskin:"
+                    local useThis = false
+                    local unitMin, unitMax, baseFee, prio = 100, 100000, AUC_CFG.fees.low, 500
+                    if isChar and allowUnit then
+                        useThis = true
+                        unitMin, unitMax = AUC_CFG.unitPrice[1], AUC_CFG.unitPrice[2]
+                        baseFee = AUC_CFG.fees.unit
+                        prio = 3000
+                    elseif (not isChar) and allowStack and (allowedStacks[lowKey] or (#filters > 0)) then
+                        useThis = true
+                        if isFskin then
+                            unitMin, unitMax = AUC_CFG.fskinPrice[1], AUC_CFG.fskinPrice[2]
+                            baseFee = AUC_CFG.fees.mythic
+                            prio = 1200
+                        else
+                            local sp = AUC_CFG.stackPrice[lowKey] or AUC_CFG.otherPrice
+                            unitMin, unitMax = sp[1], sp[2]
+                            baseFee = (lowKey == "mtoken") and AUC_CFG.fees.mythic or AUC_CFG.fees.low
+                            prio = 800 + math.min(have, 100)
+                        end
+                    end
+                    if useThis then
+                        local lbl = isChar and prettyName(keyStr:sub(6)) or prettyName(keyStr)
+                        if matchesFilter(keyStr, lbl) then
+                            local q = (reqQty <= 0) and math.min(have, 100) or math.clamp(reqQty, 1, math.min(have, 100))
+                            if isChar then q = 1 end
+                            table.insert(cands, {
+                                prio = prio,
+                                k = "stack", id = keyStr, n = q,
+                                label = lbl .. (q > 1 and (" x" .. tostring(q)) or ""),
+                                minP = unitMin * q, maxP = math.min(AUC_CFG.maxPrice, unitMax * q),
+                                baseFee = baseFee,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if #cands == 0 then
+        if AUC_STATE.lastSkipSig ~= "empty" then
+            AUC_STATE.lastSkipSig = "empty"
+            logBot("Auction Auto-List: belum ada item yang cocok dengan filter kategori/rarity")
+        end
+        return
+    end
+
+    table.sort(cands, function(a, b) return a.prio > b.prio end)
+    local pick = cands[1]
+
+    -- 4) Compute legal Starting Price, optional Buy Now, Duration & Listing Fee
+    local mode = tostring(O.auctionPriceMode or "Custom Fixed Price")
+    local customStart = math.floor(tonumber(T.auctionStartPrice) or 0)
+    local startPrice = pick.minP
+    if mode == "Custom Fixed Price" then
+        startPrice = (customStart > 0) and customStart or pick.minP
+    elseif mode == "Min Price x2" then
+        startPrice = pick.minP * 2
+    elseif mode == "Min Price x5" then
+        startPrice = pick.minP * 5
+    elseif mode:find("Mid") then
+        startPrice = math.floor(pick.minP + (pick.maxP - pick.minP) * 0.25)
+    end
+    startPrice = math.clamp(math.floor(startPrice), pick.minP, pick.maxP)
+
+    local rawBuyout = math.floor(tonumber(T.auctionBuyoutPrice) or 0)
+    local buyout = nil
+    if rawBuyout > 0 then
+        buyout = math.clamp(math.max(rawBuyout, startPrice + 1), startPrice + 1, AUC_CFG.maxPrice)
+    end
+
+    local durStr = tostring(O.auctionDuration or "1h")
+    local hours = AUC_CFG.hoursMap[durStr] or 1
+
+    local fee = math.max(pick.baseFee, math.floor(startPrice * 0.02), 10)
+    local gemBuf = math.max(0, math.floor(tonumber(T.auctionMinGemsForFee) or 0))
+    local curGems = tonumber(rawget(data, "gems")) or 0
+    if curGems < fee + gemBuf then
+        local sig = "gems:" .. tostring(fee + gemBuf)
+        if AUC_STATE.lastSkipSig ~= sig then
+            AUC_STATE.lastSkipSig = sig
+            logBot("Auction Auto-List butuh " .. tostring(fee + gemBuf) .. " Gems (Fee " .. tostring(fee) .. " + Buffer " .. tostring(gemBuf) .. ", punya " .. tostring(curGems) .. ")")
+        end
+        return
+    end
+
+    AUC_STATE.lastListAt = now
+    local payload = { k = pick.k, id = pick.id, p = startPrice, h = hours }
+    if pick.k == "stack" then payload.n = pick.n end
+    if buyout then payload.b = buyout end
+
+    local ok, res = safeInvoke("Auction", "list", payload)
+    if not (ok and type(res) == "table" and res.ok == true) then
+        local errMsg = (type(res) == "table" and res.msg) and tostring(res.msg):lower() or ""
+        local hardStop = errMsg:find("slot") or errMsg:find("cooldown") or errMsg:find("fee") or errMsg:find("gem") or errMsg:find("level") or errMsg:find("lock") or errMsg:find("equip") or errMsg:find("region") or errMsg:find("closed") or errMsg:find("mail")
+        if not hardStop then
+            -- Safe fallback: 2-arg form (refTable, optsTable)
+            local refTbl = { k = pick.k, id = pick.id, n = (pick.k == "stack") and pick.n or nil }
+            local optTbl = { p = startPrice, h = hours, b = buyout }
+            ok, res = safeInvoke("Auction", "list", refTbl, optTbl)
+        end
+    end
+
+    if ok and type(res) == "table" and res.ok == true then
+        AUC_STATE.lastSkipSig = ""
+        AUC_STATE.cooldownUntil = now + 60
+        local boInfo = buyout and (" | BuyNow=" .. tostring(buyout)) or ""
+        logBot("Auction LISTED: " .. pick.label .. " | Start=" .. tostring(startPrice) .. boInfo .. " | " .. durStr .. " | Fee=-" .. tostring(res.fee or fee))
+        currentActivity = "Auction Listed: " .. pick.label
+        task.wait(0.5)
+    else
+        local msg = (type(res) == "table" and res.msg) and tostring(res.msg) or serializeShort(res)
+        AUC_STATE.cooldownUntil = now + 60
+        if AUC_STATE.lastSkipSig ~= ("err:" .. msg) then
+            AUC_STATE.lastSkipSig = "err:" .. msg
+            logBot("Auction list (" .. pick.label .. ") ditolak -> " .. msg)
+        end
+    end
+end
+
 local codeState = {}
 local lastCodeCheckLv = -1
 
@@ -2666,7 +2995,7 @@ local function doBattleStep(data, now)
         local w = math.floor(tonumber(rawget(data, "wave")) or 1)
         local dlCount = countOwnedDarkLightLegPlus(data)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
-        local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
+        local kv2NeedStory = isKaitunV2 and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
         local inStoryFallback = now < BATTLE_STATE.storyFallbackUntil
 
         if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and inStoryFallback then
@@ -2854,6 +3183,7 @@ while true do
             doGearAndBlacksmith(data)
             doCrest(data)
             doPets(data)
+            doAuctionHouse(data)
             doRamen(data)
             doTavern(data)
             doBondFocus(data)

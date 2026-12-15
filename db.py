@@ -104,6 +104,9 @@ DEFAULT_GAME_SETTINGS = {
         "fightSecretBoss": False,
         "useSecretDivine": False,
         "keepSummonedSecretInBag": True,
+        "autoAuctionList": False,
+        "autoAuctionClaimMail": True,
+        "auctionSkipShinyPets": True,
     },
     "options": {
         "mode": "Auto Balanced",
@@ -130,6 +133,13 @@ DEFAULT_GAME_SETTINGS = {
         "tavernQuestHours": "Every quest",
         "ramenPreferredMeal": "Auto Best",
         "redeemCodes": "",
+        "auctionCategory": "All Matching",
+        "auctionGearMinRarity": "Mythic+",
+        "auctionPetMinRarity": "Mythic+",
+        "auctionStackKinds": "mtoken, ekey, beast",
+        "auctionItemFilter": "",
+        "auctionDuration": "1h",
+        "auctionPriceMode": "Custom Fixed Price",
     },
     "tuning": {
         "waveResetAt": 0,
@@ -145,6 +155,10 @@ DEFAULT_GAME_SETTINGS = {
         "oreToKeep": 10000,
         "crestTokensToKeep": 0,
         "actionDelaySec": 1.5,
+        "auctionStartPrice": 0,
+        "auctionBuyoutPrice": 0,
+        "auctionStackQty": 1,
+        "auctionMinGemsForFee": 50000,
     },
 }
 
