@@ -3038,7 +3038,7 @@ const GS_PRESETS = {
   kaitun_v2: {
     label: "Kaitun v2 (Fast Power + 5M Secret)",
     features: {
-      autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: false,
+      autoStory: false, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: false,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: true, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,

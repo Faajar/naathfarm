@@ -2012,8 +2012,8 @@ while true do
                 local kHard = getHighestCleared(rawget(data, "storyHard"))
                 local w = math.floor(tonumber(rawget(data, "wave")) or 1)
 
-                if kLv < 15 and kNorm < 65 and storyFailCount < 2 then
-                    -- PHASE 1: Quick Early Story Push (Lv 0 -> Lv 15) -> starter gear drops + first-clear Gems + unlock features
+                if not isKaitunV2 and kLv < 15 and kNorm < 65 and storyFailCount < 2 then
+                    -- PHASE 1 (Kaitun v1): Quick Early Story Push (Lv 0 -> Lv 15) -> starter gear drops + first-clear Gems + unlock features
                     if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started and tryStartStory(data) then
                         started = true
@@ -2022,8 +2022,14 @@ while true do
                         storyFailCount += 1
                     end
                 elseif kLv < 55 then
-                    -- PHASE 2: Fast Level Sprint in Infinity (Lv 15 -> Lv 55) -> unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
+                    -- PHASE 2: Fast Level Sprint in Infinity (Lv 0/15 -> Lv 55) -> unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
+                    -- Also slip in periodic Raid Boss runs (every 3m once Power >= 20K) to pick up Raid Legendary/Mythic Gear early!
                     if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
+                    if not started and kPwr >= 20000 and (now - lastRaidAt >= 180) and tryStartRaid(data) then
+                        started = true
+                        lastRaidAt = now
+                        currentActivity = "Kaitun · Early Raid Gear (Lv." .. kLv .. "/55)"
+                    end
                     if not started then
                         safeFire("Setting", "storyAuto", false)
                         if w ~= lastObservedWave then
@@ -2035,7 +2041,7 @@ while true do
                             logBot("Kaitun P2 stall at W" .. w .. " -> reset cap W" .. snap)
                             lastWaveAdvanceAt = now
                         end
-                        currentActivity = "Kaitun P2 · Leveling Lv." .. kLv .. "/55 (W" .. w .. ")"
+                        currentActivity = (isKaitunV2 and "Kaitun v2 · Infinity Lv." or "Kaitun P2 · Leveling Lv.") .. kLv .. "/55 (W" .. w .. ")"
                     end
                 elseif not isKaitunV2 and kHard < 65 and kPwr >= 60000 and storyFailCount < 2 then
                     -- PHASE 3 (Kaitun v1): Post-Code Story Push (Normal/Hard) + WB + Boss Rush + Arena
