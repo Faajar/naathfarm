@@ -920,75 +920,49 @@
           <div id="spCountryGrid" class="nf-country-grid"></div>
         </div>
 
-        <!-- Owner-Only URnetwork (ur.io) Provider Setup -->
+        <!-- Owner-Only Smart Proxy Residential Gateway Config -->
         <div class="card hidden" id="urOwnerPanel" style="margin-bottom:18px;border-color:rgba(16,185,129,0.32);">
           <div class="card-header">
             <div>
-              <h2 class="card-title">URnetwork (ur.io) SmartProxy Backend <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
-              <p class="card-subtitle">Hubungkan langganan <strong>ur.io</strong> kamu (HTTPS Free/Pro atau SOCKS5h UR Pro) agar otomatis jadi <strong>Smart Proxy Pool</strong> NaathFarm.</p>
+              <h2 class="card-title">Smart Proxy Gateway <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
+              <p class="card-subtitle" id="smartGwSub">1 baris URL sticky residential (FlameProxies / Evomi / DataImpulse) otomatis memberi <strong>1 IP unik per akun</strong> untuk semua folder <strong>Smart Proxy</strong>.</p>
             </div>
-            <div class="btn-group" id="urConnectedBtns">
-              <button class="btn btn-cyan btn-sm" onclick="syncUrnetwork()">Sync dari ur.io</button>
-              <button class="btn btn-danger-ghost btn-sm" onclick="disconnectUrnetwork()">Putuskan API</button>
+            <div class="btn-group">
+              <button class="btn btn-ghost btn-sm" id="btnTestSmartGw" onclick="testSmartGateway()">Test Gateway</button>
+              <button class="btn btn-danger-ghost btn-sm" onclick="deleteSmartGateway()">Reset</button>
             </div>
           </div>
 
-          <div class="two-col" style="margin-top:4px;">
-            <!-- Left: Connect API Key or Auth Code + Auto-Provision -->
-            <div class="form-stack">
-              <div id="urConnectForm" class="form-stack">
-                <div class="nf-sticky-banner">
-                  <strong>Cara paling gampang konek ur.io:</strong> Buka <code>ur.io/app/account/settings</code> → buat <strong>Auth Code</strong> (5 menit) ATAU <strong>API Key (<code>urn_...</code>)</strong>, lalu paste di bawah. Kunci disimpan terenkripsi AES-256-GCM.
-                </div>
-                <div class="field">
-                  <label>URnetwork API Key (<code>urn_...</code>) atau 5-Min Auth Code</label>
-                  <input type="password" id="urCredentialInput" class="mono" placeholder="urn_... atau 6-digit / auth code dari ur.io" />
-                </div>
-                <div class="form-actions">
-                  <button class="btn btn-cyan btn-sm" id="btnUrConnect" onclick="connectUrnetwork()">Connect &amp; Sync ur.io</button>
-                </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Provider Name</label>
+                <input type="text" id="smartGwNameInput" placeholder="FlameProxies Residential (SOCKS5h)" />
               </div>
-
-              <div id="urProvisionBox" class="form-stack hidden">
-                <div class="nf-sticky-banner" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.08);">
-                  <strong>URnetwork Terhubung!</strong> Kamu bisa langsung bikin proxy <strong>Sticky Residential</strong> otomatis ke Smart Pool tanpa buka dashboard ur.io.
-                </div>
-                <div class="form-row-2">
-                  <div class="field">
-                    <label>Negara Target (pisahkan koma, misal: <code>SG,JP,ID,US</code> atau <code>AUTO</code>)</label>
-                    <input type="text" id="urProvCountries" value="SG,JP,ID,US" class="mono" />
-                  </div>
-                  <div class="field">
-                    <label>Protokol &amp; Jumlah / Negara</label>
-                    <div style="display:flex;gap:8px;">
-                      <select id="urProvProto" style="flex:1;">
-                        <option value="socks5h">SOCKS5h (UR Pro · Terbaik)</option>
-                        <option value="https">HTTPS (Semua Paket)</option>
-                      </select>
-                      <input type="number" id="urProvCount" min="1" max="10" value="1" style="width:68px;" />
-                    </div>
-                  </div>
-                </div>
-                <div class="form-actions">
-                  <button class="btn btn-cyan btn-sm" id="btnUrProvision" onclick="provisionUrnetwork()">+ Auto-Create Sticky Residential Proxies</button>
-                </div>
+              <div class="field">
+                <label>Default Country / Region (<code>ID</code>, <code>ASIA</code>, <code>SG</code>, <code>US</code>)</label>
+                <input type="text" id="smartGwCountryInput" value="ID" maxlength="8" class="mono" />
               </div>
             </div>
-
-            <!-- Right: Quick Manual Paste ur.io URL directly to Smart Pool -->
-            <div class="form-stack">
+            <div class="field">
+              <label>Gateway URL Template (kosongkan jika hanya ubah Country/Quota; placeholders: <code>{session}</code>, <code>{country_lower}</code>, <code>{ttl}</code>)</label>
+              <input type="text" id="smartGwTemplateInput" class="mono" placeholder="socks5h://USER-country-{country_lower}-mode-static-session-{session}-time-{ttl}:PASS@proxy.flameproxies.com:1080" />
+            </div>
+            <div class="form-row-4">
               <div class="field">
-                <label>Atau Paste Langsung URL Proxy dari <code>ur.io/app/proxies</code> ke Smart Pool</label>
-                <textarea id="smartPoolPasteInput" rows="5" class="mono" placeholder="https://<token>.<host>:443&#10;socks5h://<token>:x@<host>:1080"></textarea>
+                <label>Sticky TTL (menit)</label>
+                <input type="number" id="smartGwTtlInput" min="10" max="1440" value="1440" />
               </div>
-              <div class="form-row-2">
-                <div class="field">
-                  <label>Kode Negara (Opsional, auto-deteksi saat Test)</label>
-                  <input type="text" id="smartPoolCountry" placeholder="SG / JP / ID / US" maxlength="4" class="mono" />
-                </div>
-                <div class="field" style="justify-content:flex-end;">
-                  <button class="btn btn-cyan btn-sm" onclick="bulkImportProxies('smart')" style="margin-top:auto;">+ Tambah ke Smart Pool</button>
-                </div>
+              <div class="field">
+                <label>Quota Limit (GB · 0=Unlim)</label>
+                <input type="number" id="smartGwQuotaInput" min="0" step="0.5" value="5" />
+              </div>
+              <div class="field">
+                <label>Rate / GB ($)</label>
+                <input type="number" id="smartGwCostInput" min="0" step="0.05" value="0.50" />
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <button class="btn btn-cyan btn-sm" onclick="saveSmartGateway()" style="margin-top:auto;">Save Smart Gateway</button>
               </div>
             </div>
           </div>
@@ -1877,6 +1851,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261216b"></script>
+  <script src="/static/app.js?v=20261216c"></script>
 </body>
 </html>

@@ -3455,6 +3455,7 @@ function renderVault() {
         .join("");
 
       let proxyHtml = `<span class="nf-proxy-badge direct">Direct</span>`;
+      const smGw = state?.smartproxy?.gateway;
       if (a.vault_proxy_mode === "premium") {
         proxyHtml = `<span class="nf-proxy-badge premium">Premium</span>`;
       } else if (a.proxy_display) {
@@ -3462,7 +3463,12 @@ function renderVault() {
         const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
         proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
       } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
-        proxyHtml = `<span class="nf-proxy-badge direct">Smart Auto</span>`;
+        if (smGw && smGw.configured) {
+          const ccLbl = smGw.default_country || "ID";
+          proxyHtml = `<span class="nf-proxy-badge" title="Smart Residential Sticky (1 IP/account)">Smart · ${escHtml(ccLbl)}</span>`;
+        } else {
+          proxyHtml = `<span class="nf-proxy-badge direct">Smart Auto</span>`;
+        }
       }
 
       const isRun = a.status === "running" || a.status === "joining";
@@ -5092,6 +5098,65 @@ function applyPremiumPreset(key) {
   if (cEl) cEl.value = String(p.cost);
 }
 
+async function saveSmartGateway() {
+  const payload = {
+    provider_name: document.getElementById("smartGwNameInput")?.value.trim() || "FlameProxies Residential",
+    template_url: document.getElementById("smartGwTemplateInput")?.value.trim() || "",
+    default_country: (document.getElementById("smartGwCountryInput")?.value || "ID").trim().toUpperCase(),
+    session_ttl_min: Number(document.getElementById("smartGwTtlInput")?.value) || 1440,
+    quota_gb: Number(document.getElementById("smartGwQuotaInput")?.value) || 0,
+    cost_per_gb: Number(document.getElementById("smartGwCostInput")?.value) || 0.5,
+    depletion_mode: "pause",
+  };
+  try {
+    const res = await api("/api/smart-proxy/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const tEl = document.getElementById("smartGwTemplateInput");
+    if (tEl) tEl.value = "";
+    showToast(`Smart Proxy Gateway saved (${res.display_host || "OK"})!`);
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function testSmartGateway() {
+  const btn = document.getElementById("btnTestSmartGw");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Testing...";
+  }
+  try {
+    const res = await api("/api/smart-proxy/test", { method: "POST" });
+    if (res.ok) {
+      showToast(`Smart Proxy OK! ${res.country || "?"} · ${Math.round(res.ping_ms)} ms (${res.exit_ip || ""})`);
+    } else {
+      showToast(`Smart Proxy failed: ${res.error}`, true);
+    }
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Test Gateway";
+    }
+  }
+}
+
+async function deleteSmartGateway() {
+  if (!confirm("Reset Smart Proxy Gateway config?")) return;
+  try {
+    await api("/api/smart-proxy/config", { method: "DELETE" });
+    showToast("Smart Proxy Gateway cleared.");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 async function savePremiumGateway() {
   const payload = {
     provider_name: document.getElementById("premProviderNameInput")?.value.trim() || "Residential Gateway",
@@ -5189,19 +5254,30 @@ function renderProxies() {
     if (el) el.textContent = val;
   };
 
+  const gw = sp.gateway || {};
+  const gwOn = !!gw.configured;
+
   setTxt("customProxyTabCnt", customList.length);
-  setTxt("spKpiPool", sp.smart_count || 0);
+  setTxt("spKpiPool", gwOn ? "Unlimited" : (sp.smart_count || 0));
   setTxt(
     "spKpiPoolSub",
-    isOwner ? `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}` : `${sp.smart_enabled || 0} nodes active`
+    gwOn
+      ? `Residential Sticky · ${gw.default_country || "ID"}${isOwner && gw.quota_gb > 0 ? ` · ${gw.left_gb.toFixed(2)}/${gw.quota_gb} GB` : ""}`
+      : isOwner
+      ? `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}`
+      : `${sp.smart_enabled || 0} nodes active`
   );
-  setTxt("spKpiHealthy", sp.healthy_count || 0);
+  setTxt("spKpiHealthy", gwOn ? "Active" : (sp.healthy_count || 0));
   setTxt(
     "spKpiUrStatus",
-    isOwner
+    gwOn
+      ? isOwner
+        ? `${gw.provider_name}${gw.last_ping_ms > 0 ? ` · ${Math.round(gw.last_ping_ms)}ms` : ""}`
+        : "Smart Pool: Online"
+      : isOwner
       ? sp.urnetwork_connected
         ? "URnetwork: Connected ✓"
-        : "URnetwork: Not connected"
+        : "Gateway: Not configured"
       : (sp.healthy_count || 0) > 0
       ? "Smart Pool: Online"
       : "Smart Pool: Standby"
@@ -5211,8 +5287,10 @@ function renderProxies() {
   setTxt(
     "spBridgePill",
     isOwner
-      ? sp.bridge_port
-        ? `Local Bridge :${sp.bridge_port} (HTTPS/SOCKS5h)`
+      ? gwOn
+        ? `${gw.display_host || "Smart Gateway"} · ${gw.session_ttl_min || 1440}m sticky`
+        : sp.bridge_port
+        ? `Local Bridge :${sp.bridge_port}`
         : "Bridge: starting..."
       : "Smart routing active"
   );
@@ -5221,30 +5299,47 @@ function renderProxies() {
   const cGrid = document.getElementById("spCountryGrid");
   if (cGrid) {
     const countries = sp.countries || [];
-    cGrid.innerHTML = countries
+    const cHtml = countries
       .map((c) => {
         const cls = (c.status || "None").toLowerCase();
         const pingTxt = c.avg_ping_ms > 0 ? ` · ${c.avg_ping_ms}ms` : "";
+        const subLbl = c.gateway ? "Residential pool" : `${c.count} node${pingTxt}`;
         return `
         <div class="nf-country-card ${c.count > 0 ? "has-nodes" : ""}">
           <div class="nf-country-left">
             <span class="nf-cc-badge">${escHtml(c.code)}</span>
             <div style="min-width:0;">
               <div class="nf-country-name">${escHtml(c.name)}</div>
-              <div class="muted-xs mono">${c.count} node${pingTxt}</div>
+              <div class="muted-xs mono">${subLbl}</div>
             </div>
           </div>
           <span class="nf-load-pill ${escHtml(cls)}">${escHtml(c.status)}</span>
         </div>`;
       })
       .join("");
+    patchHtmlKeepScroll(cGrid, cHtml, "spCountryGrid");
   }
 
-  // Owner-only URnetwork & Smart Pool Table
+  // Owner-only Smart Gateway & Smart Pool Table
   const urPanel = document.getElementById("urOwnerPanel");
   const spTableCard = document.getElementById("smartPoolTableCard");
   if (urPanel) urPanel.classList.toggle("hidden", !isOwner);
-  if (spTableCard) spTableCard.classList.toggle("hidden", !isOwner);
+  if (spTableCard) spTableCard.classList.toggle("hidden", !isOwner || (gwOn && smartList.length === 0));
+  if (isOwner && gwOn) {
+    const syncInp = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && document.activeElement !== el && !el.dataset.touched) el.value = String(val ?? "");
+    };
+    syncInp("smartGwNameInput", gw.provider_name || "FlameProxies Residential");
+    syncInp("smartGwCountryInput", gw.default_country || "ID");
+    syncInp("smartGwTtlInput", gw.session_ttl_min || 1440);
+    syncInp("smartGwQuotaInput", gw.quota_gb || 0);
+    syncInp("smartGwCostInput", gw.cost_per_gb || 0.5);
+    const subEl = document.getElementById("smartGwSub");
+    if (subEl) {
+      subEl.innerHTML = `<strong>Active:</strong> ${escHtml(gw.display_host)} · Country: <strong>${escHtml(gw.default_country)}</strong> · Sticky ${gw.session_ttl_min}m${gw.last_exit_ip ? ` · Last Exit: <code>${escHtml(gw.last_exit_ip)}</code> (${Math.round(gw.last_ping_ms)}ms)` : ""}`;
+    }
+  }
 
   // Render Premium Proxy sub-view
   const prem = sp.premium || {};

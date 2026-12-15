@@ -710,6 +710,14 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
 
     proxies_list = db.list_proxies(include_secret=False, user_id=uid)
     ur_cfg = db.get_provider_config("urnetwork")
+    smart_gw_cfg = db.get_provider_config("smart_gateway")
+    smart_gw_configured = smart_gw_cfg is not None and bool(smart_gw_cfg.get("encrypted_secret"))
+    smart_gw_meta = (smart_gw_cfg or {}).get("meta") or {}
+    smart_gw_bytes = int(smart_gw_meta.get("bytes_used") or 0)
+    smart_gw_used_gb = round(smart_gw_bytes / 1_000_000_000.0, 4)
+    smart_gw_quota_gb = float(smart_gw_meta.get("quota_gb") or 0.0)
+    smart_gw_left_gb = round(max(0.0, smart_gw_quota_gb - smart_gw_used_gb), 3) if smart_gw_quota_gb > 0 else 0.0
+
     smart_proxies = [p for p in proxies_list if p.get("pool_type") == "smart"]
     custom_proxies = [p for p in proxies_list if p.get("pool_type") != "smart"]
     visible_proxies = proxies_list if is_owner else custom_proxies
@@ -733,7 +741,11 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         pings = [float(p["ping_ms"]) for p in plist if float(p.get("ping_ms") or 0) > 0]
         avg_ping = round(sum(pings) / len(pings), 0) if pings else 0
         if not plist:
-            load_label = "None"
+            if smart_gw_configured:
+                load_label = "Quiet"
+                healthy_n = 1
+            else:
+                load_label = "None"
         elif unstable_n >= len(plist):
             load_label = "Unstable"
         elif assigned_n >= len(plist) * 15 or avg_ping >= 4500:
@@ -746,7 +758,8 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
             {
                 "code": cc,
                 "name": cinfo["name"],
-                "count": len(plist),
+                "count": len(plist) if plist else (1 if smart_gw_configured else 0),
+                "gateway": bool(smart_gw_configured and not plist),
                 "healthy": healthy_n,
                 "accounts": assigned_n,
                 "avg_ping_ms": avg_ping,
@@ -777,17 +790,43 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
     prem_accounts = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium")
     prem_running = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium" and a["status"] == "running")
 
+    smart_protected = sum(
+        1
+        for a in accounts
+        if a.get("assigned_proxy_id")
+        or a.get("vault_proxy_mode") == "premium"
+        or (smart_gw_configured and (a.get("vault_proxy_mode") or "smart") in ("smart", "countries"))
+    )
+
     smartproxy_summary = {
         "bridge_port": fleet.proxy_bridge.port if is_owner else 0,
         "smart_count": len(smart_proxies),
         "smart_enabled": sum(1 for p in smart_proxies if p["enabled"]),
         "custom_count": len(custom_proxies),
-        "healthy_count": sum(1 for p in proxies_list if p["enabled"] and p.get("health") in ("healthy", "untested")),
-        "accounts_assigned": sum(1 for a in accounts if a.get("assigned_proxy_id") or a.get("vault_proxy_mode") == "premium"),
-        "total_bytes": sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes,
+        "healthy_count": (
+            sum(1 for p in proxies_list if p["enabled"] and p.get("health") in ("healthy", "untested"))
+            + (1 if smart_gw_configured else 0)
+        ),
+        "accounts_assigned": smart_protected,
+        "total_bytes": sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes + smart_gw_bytes,
         "urnetwork_connected": (ur_cfg is not None) if is_owner else False,
         "urnetwork_meta": (ur_cfg or {}).get("meta", {}) if is_owner else {},
         "countries": countries_summary,
+        "gateway": {
+            "configured": smart_gw_configured,
+            "provider_name": (smart_gw_meta.get("provider_name") or "Smart Residential") if is_owner else "Smart Proxy",
+            "display_host": (smart_gw_meta.get("display_host") or "") if is_owner else "",
+            "default_country": smart_gw_meta.get("default_country") or "ID",
+            "session_ttl_min": int(smart_gw_meta.get("session_ttl_min") or 1440),
+            "quota_gb": smart_gw_quota_gb if is_owner else 0.0,
+            "bytes_used": smart_gw_bytes if is_owner else 0,
+            "used_gb": smart_gw_used_gb if is_owner else 0.0,
+            "left_gb": smart_gw_left_gb if is_owner else 0.0,
+            "cost_per_gb": float(smart_gw_meta.get("cost_per_gb") or 0.50) if is_owner else 0.0,
+            "last_ping_ms": float(smart_gw_meta.get("last_ping_ms") or 0.0),
+            "last_exit_ip": (smart_gw_meta.get("last_exit_ip") or "") if is_owner else "",
+            "last_country": smart_gw_meta.get("last_country") or "",
+        },
         "premium": {
             "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
             "provider_name": prem_meta.get("provider_name") or "Not configured",
@@ -1899,6 +1938,75 @@ async def delete_premium_gateway_api(request: Request):
     _require_owner(request)
     db.delete_provider_config("premium_gateway")
     fleet.push_event("info", "[Owner] Konfigurasi Premium Proxy Gateway dihapus.")
+    return {"ok": True}
+
+
+# ---------- Smart Proxy Residential Sticky Gateway Endpoints (Owner Only) ----------
+
+@app.post("/api/smart-proxy/config")
+async def save_smart_gateway_api(payload: PremiumGatewayPayload, request: Request):
+    _require_owner(request)
+    existing = db.get_provider_config("smart_gateway")
+    prev_meta = (existing or {}).get("meta") or {}
+    tpl = payload.template_url.strip()
+
+    if tpl:
+        sample = expand_gateway_template(tpl, 1, "t1", payload.default_country or "ID", payload.session_ttl_min)
+        try:
+            display_host, _ = mask_proxy_display(sample)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Format Gateway Template tidak valid: {exc}")
+        enc_secret = vault.encrypt(tpl)
+    elif existing and existing.get("encrypted_secret"):
+        enc_secret = existing["encrypted_secret"]
+        display_host = prev_meta.get("display_host", "")
+    else:
+        raise HTTPException(status_code=400, detail="Masukkan URL Smart Proxy Gateway Template dulu.")
+
+    meta = {
+        **prev_meta,
+        "provider_name": payload.provider_name.strip() or "FlameProxies Residential",
+        "display_host": display_host,
+        "default_country": (payload.default_country or "ID").strip().upper(),
+        "session_ttl_min": payload.session_ttl_min,
+        "quota_gb": payload.quota_gb,
+        "cost_per_gb": payload.cost_per_gb,
+        "depletion_mode": "pause",
+        "bytes_used": int(prev_meta.get("bytes_used") or 0),
+    }
+    db.save_provider_config("smart_gateway", enc_secret, meta)
+    fleet.push_event("success", f"[Owner] Smart Proxy Gateway '{meta['provider_name']}' disimpan ({meta['default_country']}).")
+    return {"ok": True, "display_host": display_host}
+
+
+@app.post("/api/smart-proxy/test")
+async def test_smart_gateway_api(request: Request):
+    _require_owner(request)
+    cfg = db.get_provider_config("smart_gateway")
+    if not cfg or not cfg.get("encrypted_secret"):
+        raise HTTPException(status_code=400, detail="Smart Proxy Gateway belum dikonfigurasi.")
+    meta = cfg.get("meta") or {}
+    tpl = vault.decrypt(cfg["encrypted_secret"])
+    cc = meta.get("default_country") or "ID"
+    ttl = int(meta.get("session_ttl_min") or 1440)
+    sample = expand_gateway_template(tpl, 999, secrets.token_hex(2), cc, ttl)
+    res = await test_proxy_health(sample, timeout=15.0)
+    if res["ok"]:
+        meta["last_ping_ms"] = res["ping_ms"]
+        meta["last_exit_ip"] = res["exit_ip"]
+        meta["last_country"] = res["country"] or cc
+        db.save_provider_config("smart_gateway", cfg["encrypted_secret"], meta)
+        fleet.push_event("success", f"Smart Proxy OK! {meta['last_country']} · {round(res['ping_ms'])} ms ({res['exit_ip']})")
+    else:
+        fleet.push_event("error", f"Smart Proxy test gagal: {res['error']}")
+    return res
+
+
+@app.delete("/api/smart-proxy/config")
+async def delete_smart_gateway_api(request: Request):
+    _require_owner(request)
+    db.delete_provider_config("smart_gateway")
+    fleet.push_event("info", "[Owner] Smart Proxy Gateway dihapus.")
     return {"ok": True}
 
 

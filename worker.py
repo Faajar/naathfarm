@@ -166,6 +166,8 @@ class FleetManager:
         try:
             if proxy_id == -999:
                 db.add_provider_bytes("premium_gateway", delta_bytes)
+            elif proxy_id == -998:
+                db.add_provider_bytes("smart_gateway", delta_bytes)
             elif proxy_id > 0:
                 db.add_proxy_bytes(proxy_id, delta_bytes)
         except Exception:
@@ -236,9 +238,11 @@ class FleetManager:
         ping = min(float(p.get("ping_ms") or 120.0), 6000.0) / 100.0
         return penalty + load + ping
 
-    def _resolve_premium_gateway(self, acc: dict[str, Any], vault_obj: dict[str, Any] | None) -> tuple[str, str | None]:
-        """Return (status, expanded_url) where status is 'ok' | 'fallback_standard' | 'pause'."""
-        cfg = db.get_provider_config("premium_gateway")
+    def _resolve_gateway_config(
+        self, provider_key: str, acc: dict[str, Any], vault_obj: dict[str, Any] | None
+    ) -> tuple[str, str | None]:
+        """Return (status, expanded_url) for 'smart_gateway' or 'premium_gateway'."""
+        cfg = db.get_provider_config(provider_key)
         if not cfg or not cfg.get("encrypted_secret"):
             return "fallback_standard", None
         meta = cfg.get("meta") or {}
@@ -254,10 +258,10 @@ class FleetManager:
         except Exception:
             return "fallback_standard", None
         countries = (vault_obj or {}).get("proxy_countries") or []
-        default_cc = meta.get("default_country") or "SG"
+        default_cc = meta.get("default_country") or "ID"
         cc = countries[acc["id"] % len(countries)] if countries else default_cc
         salt = acc.get("proxy_session_salt") or "s1"
-        ttl = int(meta.get("session_ttl_min") or 60)
+        ttl = int(meta.get("session_ttl_min") or 1440)
         expanded = expand_gateway_template(tpl, acc["id"], session_salt=salt, country=cc, session_ttl_min=ttl)
         return "ok", expanded
 
@@ -271,12 +275,19 @@ class FleetManager:
             return None, None
 
         if mode == "premium":
-            st, prem_url = self._resolve_premium_gateway(acc, vault_obj)
+            st, prem_url = self._resolve_gateway_config("premium_gateway", acc, vault_obj)
             if st == "ok" and prem_url:
                 return -999, prem_url
             if st == "pause":
                 return None, None
-            # Else fall through gracefully to Standard Smart Proxy Pool
+            # Else fall through gracefully to Smart Proxy
+
+        if mode in ("smart", "countries", "premium"):
+            st_sm, sm_url = self._resolve_gateway_config("smart_gateway", acc, vault_obj)
+            if st_sm == "ok" and sm_url:
+                return -998, sm_url
+            if st_sm == "pause" and mode in ("smart", "countries"):
+                return None, None
 
         all_proxies = db.list_proxies(include_secret=True)
         candidates = self._candidates_for_vault(vault_obj, all_proxies)
