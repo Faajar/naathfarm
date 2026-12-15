@@ -106,6 +106,7 @@ DEFAULT_GAME_SETTINGS = {
         "keepSummonedSecretInBag": True,
         "autoAuctionList": False,
         "autoAuctionClaimMail": True,
+        "auctionSpamWhenFull": True,
         "auctionSkipShinyPets": True,
     },
     "options": {

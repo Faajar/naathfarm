@@ -4049,6 +4049,7 @@ const GS_SCHEMA = {
   auction: [
     { kind: "header", title: "Auction House Auto-Listing (Player Lv 50+)" },
     { sec: "features", key: "autoAuctionList", type: "toggle", title: "Auto List Items on Auction", desc: "Automatically list matching unequipped, unlocked items whenever an Auction slot is free (Lv 50+ required; 1 slot normal / 2 slots VIP)." },
+    { sec: "features", key: "auctionSpamWhenFull", type: "toggle", title: "Auto-Spam Retry When Auction Full", desc: "When the global Auction House (2,000 cap) is full, automatically spam-retry listing every ~2.2s (official ListGap) until you grab a slot!" },
     { sec: "features", key: "autoAuctionClaimMail", type: "toggle", title: "Auto Claim Auction Mail", desc: "Automatically claim sold Gems, won items, and expired returns from Auction Mail so slots stay clear." },
     {
       sec: "options", key: "auctionCategory", type: "select", title: "What To List (Category)",
@@ -4191,6 +4192,7 @@ const GS_CLIENT_FALLBACK_DEFAULTS = {
     keepSummonedSecretInBag: true,
     autoAuctionList: false,
     autoAuctionClaimMail: true,
+    auctionSpamWhenFull: true,
     auctionSkipShinyPets: true,
   },
   options: {
