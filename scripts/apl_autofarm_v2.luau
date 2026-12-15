@@ -2012,17 +2012,17 @@ while true do
                 local kHard = getHighestCleared(rawget(data, "storyHard"))
                 local w = math.floor(tonumber(rawget(data, "wave")) or 1)
 
-                if kLv < 30 and kNorm < 65 and storyFailCount < 2 then
-                    -- PHASE 1: Early Story Push (Normal 1-1..7-5) -> gear drops + first-clear Gems + unlock features
+                if kLv < 15 and kNorm < 65 and storyFailCount < 2 then
+                    -- PHASE 1: Quick Early Story Push (Lv 0 -> Lv 15) -> starter gear drops + first-clear Gems + unlock features
                     if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started and tryStartStory(data) then
                         started = true
-                        currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. ")"
+                        currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
                     else
                         storyFailCount += 1
                     end
                 elseif kLv < 55 then
-                    -- PHASE 2: Fast Level Sprint in Infinity -> Lv 30/40/50/55 unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
+                    -- PHASE 2: Fast Level Sprint in Infinity (Lv 15 -> Lv 55) -> unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
                     if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started then
                         safeFire("Setting", "storyAuto", false)
