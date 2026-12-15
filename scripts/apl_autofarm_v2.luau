@@ -147,27 +147,11 @@ local RAID_BOSS_ELEM = {
 local HERO_ELEM = {
     ashknight = "light", bald = "light", despair = "light", herohunter = "light", herox = "light", knight = "light", soulking = "light",
     goddess = "light", light = "light", limitless = "light", paladin = "light", redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
-    antimagic = "dark", archdevil = "dark", avenger = "dark", curse = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark", tyrant = "dark", valkyrie = "dark", wolf = "dark",
+    antimagic = "dark", archdevil = "dark", avenger = "dark", curse = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark", tyrant = "dark", valkyrie = "dark", warlord = "dark", wolf = "dark",
     checker = "fire", firefoot = "fire", flamemask = "fire", flamepillar = "fire", lioness = "fire", pride = "fire", sunblade = "fire",
     frost = "water", namek = "water", slayer = "water", tempest = "water", watergod = "water",
     blossom = "nature", captain = "nature", chise = "nature", elias = "nature", reindeer = "nature", windspirit = "nature",
 }
--- Dynamically load ALL 70+ official hero elements straight from RS.Shared.Elements when available
-local function loadOfficialElements()
-    local shared = RS:FindFirstChild("Shared")
-    local mod = shared and shared:FindFirstChild("Elements")
-    if mod then
-        local ok, tbl = pcall(require, mod)
-        if ok and type(tbl) == "table" and type(tbl.Chars) == "table" then
-            for hid, el in pairs(tbl.Chars) do
-                if type(hid) == "string" and type(el) == "string" then
-                    HERO_ELEM[hid:lower()] = el:lower()
-                end
-            end
-        end
-    end
-end
-pcall(loadOfficialElements)
 
 local function isDarkLightElem(hid)
     local el = HERO_ELEM[tostring(hid or ""):lower()]
@@ -1081,6 +1065,7 @@ local function scoreGear(gv)
     return r * 10000 + setBonus + l * 100 + statSum * 10
 end
 
+local reforgedDoneCache = {}
 local function doGearAndBlacksmith(data)
     local gearTbl = rawget(data, "gear")
     if type(gearTbl) ~= "table" then return end
@@ -1191,29 +1176,35 @@ local function doGearAndBlacksmith(data)
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
-            if type(gv) == "table" and gr >= refMinR and gr <= gearCap then
-                local curLetter = getGearGradeLetter(gv)
-                local curGradeRank = (curLetter and GRADE_RANK[curLetter]) or 2
-                if curGradeRank < targetRank then
-                    -- Try official one-shot server Auto-Reforge first: Gear("autoreforge", gid, "A")
+            local cacheKey = tostring(gid) .. ":" .. targetGrade
+            if type(gv) == "table" and gr >= refMinR and gr <= gearCap and not reforgedDoneCache[cacheKey] then
+                local curLetter = type(gv.grade) == "string" and gv.grade:upper() or nil
+                local curGradeRank = (curLetter and GRADE_RANK[curLetter]) or 0
+                if curGradeRank >= targetRank then
+                    reforgedDoneCache[cacheKey] = true
+                else
+                    -- Pure-Remote server Auto-Reforge: Gear("autoreforge", gid, "A") — zero require() RAM overhead!
                     local ok, res = safeInvoke("Gear", "autoreforge", gid, targetGrade)
                     if ok and type(res) == "table" and res.ok == true then
+                        reforgedDoneCache[cacheKey] = true
                         logBot("Gear autoreforge(" .. gid .. " -> >=" .. targetGrade .. ") OK: " .. serializeShort(res))
                         task.wait(0.4)
                     else
-                        -- Fallback: single reforge roll + Equip.Grade comparison -> take/keep
-                        local rok, rres = safeInvoke("Gear", "reforge", gid)
-                        if rok and type(rres) == "table" and rres.ok == true then
-                            local rolledObj = type(rres.s) == "table" and { t = gv.t, r = gv.r, l = gv.l, s = rres.s } or rres
-                            local newLetter = getGearGradeLetter(rolledObj)
-                            local newRank = (newLetter and GRADE_RANK[newLetter]) or 0
-                            if newRank >= curGradeRank or rres.better == true then
-                                safeInvoke("Gear", "take")
-                                logBot("Gear reforge(" .. gid .. ") took " .. tostring(newLetter or "better"))
-                            else
-                                safeInvoke("Gear", "keep")
+                        local rmsg = (type(res) == "table" and res.msg) and tostring(res.msg):lower() or ""
+                        if rmsg:find("already") or rmsg:find("reach") or rmsg:find("max") or rmsg:find("target") or rmsg:find("grade") then
+                            reforgedDoneCache[cacheKey] = true
+                        else
+                            -- Fallback: single reforge roll -> take if better, keep otherwise
+                            local rok, rres = safeInvoke("Gear", "reforge", gid)
+                            if rok and type(rres) == "table" and rres.ok == true then
+                                if rres.better == true then
+                                    safeInvoke("Gear", "take")
+                                    logBot("Gear reforge(" .. gid .. ") took better roll")
+                                else
+                                    safeInvoke("Gear", "keep")
+                                end
+                                task.wait(0.35)
                             end
-                            task.wait(0.35)
                         end
                     end
                     break
@@ -1587,44 +1578,6 @@ local function doAutoRedeemCodes(data)
     end
 end
 
-local officialMeta = nil
-local officialEquip = nil
-local function loadOfficialMeta()
-    local shared = RS:FindFirstChild("Shared")
-    if not officialMeta and shared then
-        local mod = shared:FindFirstChild("Meta")
-        if mod then
-            local ok, tbl = pcall(require, mod)
-            if ok and type(tbl) == "table" then officialMeta = tbl end
-        end
-    end
-    if not officialEquip and shared then
-        local emod = shared:FindFirstChild("Equip")
-        if emod then
-            local ok, tbl = pcall(require, emod)
-            if ok and type(tbl) == "table" then officialEquip = tbl end
-        end
-    end
-    return officialMeta
-end
-pcall(loadOfficialMeta)
-
-local function getGearGradeLetter(gv)
-    if type(gv) ~= "table" then return nil end
-    if type(gv.grade) == "string" and #gv.grade > 0 then return gv.grade:upper() end
-    if not officialEquip then pcall(loadOfficialMeta) end
-    if officialEquip and type(officialEquip.Grade) == "function" then
-        local ok, g = pcall(officialEquip.Grade, gv)
-        if ok then
-            if type(g) == "string" and #g > 0 then return g:upper() end
-            if type(g) == "table" and type(g.id or g.name or g.letter) == "string" then
-                return tostring(g.id or g.name or g.letter):upper()
-            end
-        end
-    end
-    return nil
-end
-
 local claimedLocalCache = {}
 local lastMailClaimAt = 0
 
@@ -1638,7 +1591,7 @@ local function doClaimsAndDaily(data)
     end
 
     if F.autoClaim or F.autoMissions then
-        -- 1) Bulk Mission + Bonus claims
+        -- 1) Pure-Remote bulk Mission + Achievement + Milestone + Bonus claims (zero require() RAM!)
         local ok, res = safeInvoke("Claim", "all")
         if ok and type(res) == "table" and res.ok == true then logBot("Claim(all) OK") end
         local q = rawget(data, "quest")
@@ -1647,88 +1600,8 @@ local function doClaimsAndDaily(data)
             if bok and type(bres) == "table" and bres.ok == true then logBot("Claim(bonus) OK") end
         end
 
-        -- 2) Dynamic ALL Milestones & Achievements from official RS.Shared.Meta (covers Summon/5M Secret, Kill, Wave, Level, Raid, Index!)
-        local meta = loadOfficialMeta()
+        -- 2) Claim Index Collection Milestones (own8..own80 -> +33,000+ free Gems & Eggs!)
         local claimedMs = rawget(data, "milestones")
-        local claimedAch = rawget(data, "achievements") or rawget(data, "ach")
-        local claimedAny = 0
-
-        local function isMsDone(ms)
-            if type(ms) ~= "table" or type(ms.id) ~= "string" then return false end
-            if claimedLocalCache["ms:" .. ms.id] then return false end
-            if type(claimedMs) == "table" and claimedMs[ms.id] == true then return false end
-            if type(claimedAch) == "table" and claimedAch[ms.id] == true then return false end
-            if meta and type(meta.MilestoneProgress) == "function" then
-                local pok, cur, goal = pcall(meta.MilestoneProgress, data, ms)
-                if pok and type(cur) == "number" and type(goal) == "number" and goal > 0 then
-                    return cur >= goal
-                end
-            end
-            return false
-        end
-
-        if meta then
-            -- Scan Meta.Milestones (array or keyed table)
-            if type(meta.Milestones) == "table" then
-                for _, ms in pairs(meta.Milestones) do
-                    if isMsDone(ms) then
-                        local mok, mres = safeInvoke("Claim", "milestone", ms.id)
-                        if not (mok and type(mres) == "table" and mres.ok == true) then
-                            mok, mres = safeInvoke("Claim", "ach", ms.id)
-                        end
-                        if mok and type(mres) == "table" and mres.ok == true then
-                            claimedLocalCache["ms:" .. ms.id] = true
-                            claimedAny += 1
-                            logBot("Claim Milestone(" .. tostring(ms.id) .. ") OK!")
-                            if claimedAny >= 10 then break end
-                        end
-                        task.wait(0.2)
-                    end
-                end
-            end
-            -- Scan Meta.Achievements
-            if type(meta.Achievements) == "table" and claimedAny < 12 then
-                for _, ach in pairs(meta.Achievements) do
-                    if isMsDone(ach) then
-                        local aok, ares = safeInvoke("Claim", "ach", ach.id)
-                        if not (aok and type(ares) == "table" and ares.ok == true) then
-                            aok, ares = safeInvoke("Claim", "milestone", ach.id)
-                        end
-                        if not (aok and type(ares) == "table" and ares.ok == true) then
-                            aok, ares = safeInvoke("Claim", "achievement", ach.id)
-                        end
-                        if aok and type(ares) == "table" and ares.ok == true then
-                            claimedLocalCache["ms:" .. ach.id] = true
-                            claimedAny += 1
-                            logBot("Claim Achievement(" .. tostring(ach.id) .. ") OK!")
-                            if claimedAny >= 12 then break end
-                        end
-                        task.wait(0.2)
-                    end
-                end
-            end
-            -- Scan Meta.IndexRewards
-            if type(meta.IndexRewards) == "table" and claimedAny < 15 then
-                local ownedCnt = countTable(rawget(data, "owned"))
-                for _, idxR in pairs(meta.IndexRewards) do
-                    if type(idxR) == "table" and type(idxR.id) == "string" then
-                        local goal = tonumber(idxR.goal) or 999
-                        local already = claimedLocalCache["ms:" .. idxR.id] or (type(claimedMs) == "table" and claimedMs[idxR.id] == true)
-                        if not already and ownedCnt >= goal then
-                            local iok, ires = safeInvoke("Claim", "milestone", idxR.id)
-                            if iok and type(ires) == "table" and ires.ok == true then
-                                claimedLocalCache["ms:" .. idxR.id] = true
-                                claimedAny += 1
-                                logBot("Claim Index(" .. tostring(idxR.id) .. ") OK!")
-                            end
-                            task.wait(0.2)
-                        end
-                    end
-                end
-            end
-        end
-
-        -- 3) Fallback Index Collection Milestones (own8..own80) when Shared.Meta isn't replicated
         local ownedCnt = countTable(rawget(data, "owned"))
         for _, mid in ipairs(INDEX_MILESTONES) do
             local reqN = tonumber(mid:match("%d+")) or 999
@@ -1743,7 +1616,7 @@ local function doClaimsAndDaily(data)
             end
         end
 
-        -- 4) Claim Mailbox rewards every 3 minutes (WB rank, Guild rewards, event gifts)
+        -- 3) Claim Mailbox rewards every 3 minutes (WB rank, Guild rewards, event gifts)
         if os.clock() - lastMailClaimAt >= 180 then
             lastMailClaimAt = os.clock()
             local mlok, mlres = safeInvoke("Mail", "claimall")
@@ -2052,8 +1925,6 @@ end
 -- ============================================================================
 report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
-pcall(loadOfficialElements)
-pcall(loadOfficialMeta)
 local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
