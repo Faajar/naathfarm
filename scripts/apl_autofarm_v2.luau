@@ -739,15 +739,27 @@ local function collectUnopenedUnits(data)
         end
     end
 
+local UNOPENED_DIAG_DONE = false
     -- 2) Pure-Remote PlayerData scan (works even with ROVE_NO_GAME_SCRIPTS=1!)
+    local diagHits = {}
     for k, v in pairs(data) do
         local ks = tostring(k)
         if not KNOWN_NON_UNOPENED_KEYS[ks] then
             if type(v) == "number" and v >= 1 then
+                local lowK = ks:lower()
                 local hid = extractUnopenedHeroId(ks, true)
-                if hid then addUnit(hid, v, ks) end
+                if not hid and (HERO_RARITY[lowK] == "Secret" or HERO_RARITY[lowK] == "Divine" or HERO_RARITY[lowK] == "Mythic") then
+                    hid = lowK
+                end
+                if hid then
+                    addUnit(hid, v, ks)
+                elseif not UNOPENED_DIAG_DONE and (lowK:find("soul") or lowK:find("sec") or lowK:find("div") or lowK:find("unit") or lowK:find("char") or lowK:find("bag") or lowK:find("stack") or lowK:find("unopen") or lowK:find("pack")) then
+                    table.insert(diagHits, ks .. "=" .. tostring(v))
+                end
             elseif type(v) == "table" then
+                local tblCnt = 0
                 for sk, sv in pairs(v) do
+                    tblCnt += 1
                     if type(sv) == "number" and sv >= 1 then
                         local hid = extractUnopenedHeroId(tostring(sk), false)
                         if hid then addUnit(hid, sv, ks .. "." .. tostring(sk)) end
@@ -760,8 +772,18 @@ local function collectUnopenedUnits(data)
                         end
                     end
                 end
+                if not UNOPENED_DIAG_DONE and tblCnt > 0 then
+                    local lowK = ks:lower()
+                    if lowK:find("soul") or lowK:find("sec") or lowK:find("div") or lowK:find("unit") or lowK:find("char") or lowK:find("bag") or lowK:find("stack") or lowK:find("unopen") or lowK:find("pack") or lowK:find("gift") or lowK:find("inv") or lowK:find("item") or lowK:find("egg") then
+                        table.insert(diagHits, ks .. "=" .. serializeShort(v))
+                    end
+                end
             end
         end
+    end
+    if not UNOPENED_DIAG_DONE and #diagHits > 0 then
+        UNOPENED_DIAG_DONE = true
+        logBot("Bag/Stack fields: " .. table.concat(diagHits, " | "))
     end
     return out
 end
