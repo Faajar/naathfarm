@@ -4376,6 +4376,7 @@ const GS_SCHEMA = {
       desc: "Choose which category of unequipped, unlocked items can be listed automatically.",
       choices: [
         "All Matching",
+        "Gear (Mythic Only — Keep Secret+)",
         "Gear (Mythic+)",
         "Pets",
         "Units / Fighters (Secret+)",
@@ -4383,10 +4384,18 @@ const GS_SCHEMA = {
       ],
     },
     {
-      sec: "options", key: "auctionGearMinRarity", type: "select", title: "Min Gear Rarity to List",
-      desc: "Game allows Mythic+ gear only. Equipped & locked gear are NEVER listed.",
-      choices: ["Mythic+", "Limited+", "Secret+", "Divine Only", "Off (No Gear)"],
+      sec: "options", key: "auctionGearMinRarity", type: "select", title: "Gear Rarity to List",
+      desc: "Mythic Only lists unequipped Mythic gear (2,000–500,000 Gems, 2,500 fee) while keeping Limited/Secret/Divine gear safe for Trade!",
+      choices: [
+        "Mythic Only (Keep Secret/Divine Safe)",
+        "Mythic+ (Mythic, Limited, Secret, Divine)",
+        "Limited+",
+        "Secret+",
+        "Divine Only",
+        "Off (No Gear)",
+      ],
     },
+    { sec: "features", key: "auctionSkipUpgradedGear", type: "toggle", title: "Skip Enhanced Gear (+1+)", desc: "Only list fresh +0 gear drops so your upgraded +5/+10 Mythic pieces are never listed by accident." },
     {
       sec: "options", key: "auctionPetMinRarity", type: "select", title: "Min Pet Rarity to List",
       desc: "Lowest unequipped, unlocked pet rarity to auto-list.",
@@ -4513,11 +4522,12 @@ const GS_CLIENT_FALLBACK_DEFAULTS = {
     autoAuctionList: false,
     autoAuctionClaimMail: true,
     auctionSpamWhenFull: true,
+    auctionSkipUpgradedGear: true,
     auctionSkipShinyPets: true,
   },
   options: {
     auctionCategory: "All Matching",
-    auctionGearMinRarity: "Mythic+",
+    auctionGearMinRarity: "Mythic Only (Keep Secret/Divine Safe)",
     auctionPetMinRarity: "Mythic+",
     auctionStackKinds: "mtoken, ekey, beast",
     auctionItemFilter: "",
@@ -4528,7 +4538,7 @@ const GS_CLIENT_FALLBACK_DEFAULTS = {
     auctionStartPrice: 0,
     auctionBuyoutPrice: 0,
     auctionStackQty: 1,
-    auctionMinGemsForFee: 50000,
+    auctionMinGemsForFee: 0,
   },
 };
 

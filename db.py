@@ -107,6 +107,7 @@ DEFAULT_GAME_SETTINGS = {
         "autoAuctionList": False,
         "autoAuctionClaimMail": True,
         "auctionSpamWhenFull": True,
+        "auctionSkipUpgradedGear": True,
         "auctionSkipShinyPets": True,
     },
     "options": {
@@ -135,7 +136,7 @@ DEFAULT_GAME_SETTINGS = {
         "ramenPreferredMeal": "Auto Best",
         "redeemCodes": "",
         "auctionCategory": "All Matching",
-        "auctionGearMinRarity": "Mythic+",
+        "auctionGearMinRarity": "Mythic Only (Keep Secret/Divine Safe)",
         "auctionPetMinRarity": "Mythic+",
         "auctionStackKinds": "mtoken, ekey, beast",
         "auctionItemFilter": "",
@@ -159,7 +160,7 @@ DEFAULT_GAME_SETTINGS = {
         "auctionStartPrice": 0,
         "auctionBuyoutPrice": 0,
         "auctionStackQty": 1,
-        "auctionMinGemsForFee": 50000,
+        "auctionMinGemsForFee": 0,
     },
 }
 

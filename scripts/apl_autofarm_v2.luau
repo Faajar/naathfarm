@@ -2148,13 +2148,21 @@ local function doAuctionHouse(data)
     local allowUnit = (catPref == "All Matching" or catPref:find("Unit") ~= nil or catPref:find("Fighter") ~= nil)
     local allowStack = (catPref == "All Matching" or catPref:find("Item") ~= nil or catPref:find("Stack") ~= nil)
 
-    local gearPref = tostring(O.auctionGearMinRarity or "Mythic+")
-    local gearMinR = 5
-    if gearPref:find("Off") then allowGear = false
-    elseif gearPref:find("Divine") then gearMinR = 8
-    elseif gearPref:find("Secret") then gearMinR = 7
-    elseif gearPref:find("Limited") then gearMinR = 6
-    else gearMinR = 5 end
+    local gearPref = tostring(O.auctionGearMinRarity or "Mythic Only (Keep Secret/Divine Safe)")
+    local gearMinR, gearMaxR = 5, 8
+    if catPref:find("Mythic Only") or gearPref:find("Mythic Only") then
+        gearMinR, gearMaxR = 5, 5
+    elseif gearPref:find("Off") then
+        allowGear = false
+    elseif gearPref:find("Divine") then
+        gearMinR, gearMaxR = 8, 8
+    elseif gearPref:find("Secret") then
+        gearMinR, gearMaxR = 7, 8
+    elseif gearPref:find("Limited") then
+        gearMinR, gearMaxR = 6, 8
+    else
+        gearMinR, gearMaxR = 5, 8
+    end
 
     local petPref = tostring(O.auctionPetMinRarity or "Mythic+")
     local petMinR = 5
@@ -2201,18 +2209,20 @@ local function doAuctionHouse(data)
                 end
             end
         end
+        local skipUpgraded = (F.auctionSkipUpgradedGear ~= false)
         if type(gearTbl) == "table" then
             for gid, gv in pairs(gearTbl) do
                 if type(gv) == "table" and not wornSet[gid] and not gv.lk and gid ~= pendingGid then
                     local gr = tonumber(gv.r) or 1
-                    if gr >= math.max(5, gearMinR) then
+                    local glv = tonumber(gv.l) or 0
+                    if gr >= math.max(5, gearMinR) and gr <= gearMaxR and not (skipUpgraded and glv > 0) then
                         local tid = tostring(gv.t or gid)
                         local lbl = prettyName(tid)
                         if matchesFilter(gid .. " " .. tid, lbl) then
                             local pr = AUC_CFG.gearPrice[gr] or AUC_CFG.gearPrice[5]
                             local fee = (gr >= 7) and AUC_CFG.fees.secret or ((gr == 6) and AUC_CFG.fees.limited or AUC_CFG.fees.mythic)
                             table.insert(cands, {
-                                prio = 2000 + gr * 100 + (tonumber(gv.l) or 0),
+                                prio = 2000 + gr * 100 + glv,
                                 k = "gear", id = gid, n = 1, label = lbl .. " (r=" .. gr .. ")",
                                 minP = pr[1], maxP = pr[2], baseFee = fee,
                             })
