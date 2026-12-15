@@ -2195,6 +2195,7 @@ local AUC_STATE = {
     cooldownUntil = 0,
     snipingFull = false,
     snipeTries = 0,
+    waitStreak = 0,
 }
 
 local function doAuctionHouse(data)
@@ -2223,8 +2224,8 @@ local function doAuctionHouse(data)
 
     local now = os.clock()
 
-    -- 1) Auto-Claim Auction Mail (sold Gems, won items, expired returns) so mail never blocks listings
-    if wantMail and (now - AUC_STATE.lastClaimAt >= 120) then
+    -- 1) Auto-Claim Auction Mail (run on its own tick & wait 4s before any list call so server never says "Wait a moment"!)
+    if wantMail and (now - AUC_STATE.lastClaimAt >= 180) and not AUC_STATE.snipingFull then
         AUC_STATE.lastClaimAt = now
         local ok, res = safeInvoke("Auction", "claim", "all")
         if ok and type(res) == "table" and res.ok == true then
@@ -2234,17 +2235,20 @@ local function doAuctionHouse(data)
                 logBot("Auction Mail claimed: +" .. tostring(g) .. " Gems, " .. tostring(n) .. " item(s)")
             end
         end
+        AUC_STATE.cooldownUntil = math.max(AUC_STATE.cooldownUntil, now + 4)
+        return
     end
 
     if not wantList then return end
-    local minGap = (AUC_STATE.snipingFull and F.auctionSpamWhenFull ~= false) and 2.2 or 30
+    local minGap = (AUC_STATE.snipingFull and F.auctionSpamWhenFull ~= false) and 2.5 or 20
     if now < AUC_STATE.cooldownUntil or (now - AUC_STATE.lastListAt < minGap) then return end
 
-    -- 2) Refresh Auction state & verify free slot + cooldown
-    local mineInterval = AUC_STATE.snipingFull and 60 or 45
-    if now - AUC_STATE.lastMineAt >= mineInterval then
+    -- 2) Only refresh Auction("mine") if we actually have active listings (and on its own tick, never right before list!)
+    if hasActiveListings and (now - AUC_STATE.lastMineAt >= 90) then
         AUC_STATE.lastMineAt = now
         safeInvoke("Auction", "mine")
+        AUC_STATE.cooldownUntil = math.max(AUC_STATE.cooldownUntil, now + 4)
+        return
     end
 
     local ah = rawget(data, "ah")
@@ -2544,6 +2548,7 @@ local function doAuctionHouse(data)
         AUC_STATE.lastSkipSig = ""
         AUC_STATE.snipingFull = false
         AUC_STATE.snipeTries = 0
+        AUC_STATE.waitStreak = 0
         AUC_STATE.cooldownUntil = now + 30
         local boInfo = buyout and (" | BuyNow=" .. tostring(buyout)) or ""
         local snipeInfo = (tries > 1) and (" (snipe #" .. tostring(tries) .. "!)") or ""
@@ -2555,29 +2560,43 @@ local function doAuctionHouse(data)
         local low = msg:lower()
         local isPersonalBlock = low:find("no free") or low:find("your auction") or low:find("cooldown") or low:find("next auction") or low:find("fee") or low:find("gem") or low:find("level") or low:find("region") or low:find("closed") or low:find("lock") or low:find("equip") or low:find("take it off")
         local isMailFull = low:find("mail") ~= nil
-        local isGlobalFull = (not isPersonalBlock and not isMailFull) and (low:find("full") or low:find("cap") or low:find("2000") or low:find("shard") or low:find("busy") or low:find("space") or low:find("try again") or low:find("fast") or low:find("wait") or low:find("slot") or low:find("limit"))
+        local isWaitThrottle = (not isPersonalBlock and not isMailFull) and (low:find("wait") or low:find("moment") or low:find("fast") or low:find("second"))
+        local isGlobalFull = (not isPersonalBlock and not isMailFull and not isWaitThrottle) and (low:find("full") or low:find("cap") or low:find("2000") or low:find("shard") or low:find("busy") or low:find("space") or low:find("try again") or low:find("slot") or low:find("limit"))
         if isMailFull and wantMail then
             safeInvoke("Auction", "claim", "all")
             AUC_STATE.lastClaimAt = now
-            AUC_STATE.cooldownUntil = now + 3
+            AUC_STATE.cooldownUntil = now + 5
             logBot("Auction Mail penuh -> auto claim all & retry list!")
+        elseif isWaitThrottle and F.auctionSpamWhenFull ~= false then
+            AUC_STATE.snipingFull = true
+            AUC_STATE.snipeTries += 1
+            AUC_STATE.waitStreak += 1
+            local retrySec = (type(res) == "table" and tonumber(res.retryAfter)) or nil
+            local waitSec = retrySec and math.clamp(retrySec + 0.5, 3, 20)
+                or (AUC_STATE.waitStreak == 1 and 4.0 or (AUC_STATE.waitStreak == 2 and 7.5 or 11.0))
+            AUC_STATE.cooldownUntil = now + waitSec
+            if AUC_STATE.snipeTries <= 2 or AUC_STATE.snipeTries % 15 == 0 then
+                logBot("Auction rate-wait (" .. msg .. ", res=" .. serializeShort(res) .. ") -> retry #" .. tostring(AUC_STATE.snipeTries) .. " in " .. tostring(waitSec) .. "s untuk " .. pick.label)
+            end
         elseif isGlobalFull and F.auctionSpamWhenFull ~= false then
             AUC_STATE.snipingFull = true
             AUC_STATE.snipeTries += 1
-            -- Respect official ListGap = 2s (use 2.2s to avoid rate-limit while sniping the very next free slot!)
-            AUC_STATE.cooldownUntil = now + 2.2
+            AUC_STATE.waitStreak = 0
+            -- Respect official ListGap = 2s (use 2.6s to avoid rate-limit while sniping the very next free slot!)
+            AUC_STATE.cooldownUntil = now + 2.6
             if AUC_STATE.snipeTries == 1 then
-                logBot("Auction Global FULL (" .. msg .. ") -> auto-spam snipe slot tiap 2.2s untuk " .. pick.label .. "!")
+                logBot("Auction Global FULL (" .. msg .. ") -> auto-spam snipe slot tiap 2.6s untuk " .. pick.label .. "!")
             elseif AUC_STATE.snipeTries % 25 == 0 then
                 logBot("Auction spam snipe #" .. tostring(AUC_STATE.snipeTries) .. " (" .. pick.label .. ") masih full, lanjut spam...")
             end
         else
             AUC_STATE.snipingFull = false
             AUC_STATE.snipeTries = 0
+            AUC_STATE.waitStreak = 0
             AUC_STATE.cooldownUntil = now + 60
             if AUC_STATE.lastSkipSig ~= ("err:" .. msg) then
                 AUC_STATE.lastSkipSig = "err:" .. msg
-                logBot("Auction list (" .. pick.label .. ") ditolak -> " .. msg)
+                logBot("Auction list (" .. pick.label .. ") ditolak -> " .. msg .. " | res=" .. serializeShort(res))
             end
         end
     end
