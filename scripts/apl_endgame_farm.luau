@@ -697,12 +697,42 @@ if battleRE and battleRE.OnClientEvent then
     end)
 end
 
+local GEMS_TRACKER = {
+    startAt = 0,
+    lastGems = nil,
+    earnedTotal = 0,
+    samples = {},
+}
+
 local function pushStats(data)
     if not data then
         report("Waiting Data...", "-", currentActivity)
         return
     end
     local gems = math.floor(tonumber(rawget(data, "gems")) or 0)
+    local nowCk = os.clock()
+    if GEMS_TRACKER.lastGems == nil then
+        GEMS_TRACKER.startAt = nowCk
+        GEMS_TRACKER.lastGems = gems
+    else
+        local dg = gems - GEMS_TRACKER.lastGems
+        if dg > 0 then
+            GEMS_TRACKER.earnedTotal += dg
+            table.insert(GEMS_TRACKER.samples, { t = nowCk, d = dg })
+        end
+        GEMS_TRACKER.lastGems = gems
+    end
+    -- Rolling 15-minute gross Gems/hour window (ignores Summon/Upgrade spending!)
+    local winCut = nowCk - 900
+    while #GEMS_TRACKER.samples > 0 and GEMS_TRACKER.samples[1].t < winCut do
+        table.remove(GEMS_TRACKER.samples, 1)
+    end
+    local winEarned = 0
+    for _, smp in ipairs(GEMS_TRACKER.samples) do
+        winEarned += smp.d
+    end
+    local winElapsed = math.min(900, math.max(15, nowCk - GEMS_TRACKER.startAt))
+    local gemsPerHour = (winEarned > 0) and math.floor((winEarned * 3600) / winElapsed) or 0
     local ore = math.floor(tonumber(rawget(data, "ore")) or 0)
     local ownedTbl = rawget(data, "owned")
     local heroesCount = countTable(ownedTbl)
@@ -831,8 +861,8 @@ local function pushStats(data)
         or string.format("%d gems | W%d | %d kills", gems, wave, kills)
 
     local extraJson = string.format(
-        '{"gems":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s]}',
-        gems, ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus,
+        '{"gems":%d,"gems_per_hour":%d,"gems_earned":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s]}',
+        gems, gemsPerHour, math.floor(GEMS_TRACKER.earnedTotal), ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus,
         table.concat(heroParts, ","),
         table.concat(gearParts, ","),
         table.concat(petParts, ","),

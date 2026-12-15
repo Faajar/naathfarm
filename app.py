@@ -512,7 +512,17 @@ def _compute_gain(aid: int, cur_gems: int, cur_story: int, cur_wave: int, cur_my
         else:
             break
     elapsed_h = max(1.0 / 3600.0, (now - base[0]) / 3600.0)
-    dg = max(0, cur_gems - base[1])
+    # Gross positive gem gains across rolling window (so Auto-Summon spending never zeroes Gems/h!)
+    gross_dg = 0
+    prev_g = base[1]
+    for pt in hist:
+        if pt[0] > base[0]:
+            if pt[1] > prev_g:
+                gross_dg += pt[1] - prev_g
+            prev_g = pt[1]
+    if cur_gems > prev_g:
+        gross_dg += cur_gems - prev_g
+    dg = max(gross_dg, cur_gems - base[1], 0)
     ds = max(0, cur_story - base[2])
     dw = max(0, cur_wave - base[3])
     dm = max(0, cur_mythic - base[4])
@@ -598,10 +608,14 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         gain_24h["story"] += g24[1]
         gain_24h["wave"] += g24[2]
         gain_24h["mythic"] += g24[3]
-        if g1[4] > 0:
-            gph_sum += g1[4]
+        acc_gph = int(ex.get("gems_per_hour") or 0)
+        if acc_gph <= 0 and g1[4] > 0:
+            acc_gph = round(g1[4])
+            ex["gems_per_hour"] = acc_gph
+        if acc_gph > 0:
+            gph_sum += acc_gph
             gph_cnt += 1
-            best_gph = max(best_gph, g1[4])
+            best_gph = max(best_gph, acc_gph)
 
         total_gems += gems_v
         total_ore += ore_v

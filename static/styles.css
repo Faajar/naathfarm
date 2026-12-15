@@ -1718,7 +1718,7 @@ input.ws-gw-search {
 }
 .ws-prog-act-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.3fr) 74px 110px minmax(180px, 2fr);
+  grid-template-columns: minmax(135px, 1.25fr) 68px 104px 106px minmax(160px, 1.8fr);
   align-items: center;
   gap: 10px;
   padding: 8px 10px;

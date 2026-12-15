@@ -582,6 +582,7 @@
             <input type="text" id="tsSearchInput" class="input-sm" placeholder="Search by Label..." oninput="renderTrackStatsView()" />
             <select id="tsSortSelect" class="input-sm" onchange="renderTrackStatsView()">
               <option value="gems">Sort: Gems ↓</option>
+              <option value="gph">Sort: Gems/h ↓</option>
               <option value="power">Sort: Power ↓</option>
               <option value="level">Sort: Level ↓</option>
               <option value="story">Sort: Story ↓</option>
@@ -598,7 +599,7 @@
             <thead>
               <tr>
                 <th>Account</th>
-                <th>Gems</th>
+                <th>Gems &amp; Rate</th>
                 <th>Story</th>
                 <th>Best Wave</th>
                 <th>Mythic+</th>
@@ -675,6 +676,7 @@
             <div class="ws-seg-toggle" id="avgModalMetricTabs">
               <button class="ws-seg-btn" data-metric="level" onclick="switchAvgBreakdownMetric('level')">Level</button>
               <button class="ws-seg-btn" data-metric="power" onclick="switchAvgBreakdownMetric('power')">Power</button>
+              <button class="ws-seg-btn" data-metric="gph" onclick="switchAvgBreakdownMetric('gph')">Gems/h</button>
               <button class="ws-seg-btn" data-metric="story" onclick="switchAvgBreakdownMetric('story')">Story</button>
               <button class="ws-seg-btn" data-metric="wave" onclick="switchAvgBreakdownMetric('wave')">Best Wave</button>
             </div>
@@ -689,6 +691,7 @@
                   <th>Account</th>
                   <th>Level</th>
                   <th>Power</th>
+                  <th>Gems/h</th>
                   <th>Story / Wave</th>
                   <th>Activity</th>
                 </tr>
@@ -1845,6 +1848,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215zb"></script>
+  <script src="/static/app.js?v=20261215zc"></script>
 </body>
 </html>
