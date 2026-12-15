@@ -1003,6 +1003,9 @@ local function doLevelAndAwaken(data)
 
     if F.autoLevelTeam then
         -- Prioritize Mythic heroes in the active team first for XP Scrolls & Dupes, then active Legendaries!
+        -- In Kaitun v2: Legendary (and below) units ONLY consume XP Scrolls up to Lv 60 (and stop once >= 60 or Evolved),
+        -- saving all remaining XP Scrolls 100% for Mythic units!
+        local kv2 = isKaitunV2Mode()
         local orderedTeam = { table.unpack(team) }
         table.sort(orderedTeam, function(a, b)
             local ra = RARITY_RANK[getHeroRarity(a)] or 3
@@ -1012,21 +1015,27 @@ local function doLevelAndAwaken(data)
         end)
         for _, hid in ipairs(orderedTeam) do
             local curLv = tonumber(lvTbl[hid]) or 1
+            local hRank = RARITY_RANK[getHeroRarity(hid)] or 3
+            local isEvo = (evoTbl[hid] == true)
             if curLv < 100 then
                 if (tonumber(dupesTbl[hid]) or 0) > 0 then
                     local ok, res = safeInvoke("Level", "dupe", hid)
                     if ok and type(res) == "table" and res.ok == true then
-                        logBot("Level(dupe," .. hid .. ") -> Lv." .. tostring(res.lv or "?"))
+                        curLv = tonumber(res.lv) or curLv
+                        logBot("Level(dupe," .. hid .. ") -> Lv." .. tostring(curLv))
                         task.wait(0.3)
                     end
                 end
-                for _, stier in ipairs({ "l", "m", "s" }) do
-                    if (tonumber(scrollsTbl[stier]) or 0) > 0 then
-                        local ok, res = safeInvoke("Level", "scroll", hid, stier)
-                        if ok and type(res) == "table" and res.ok == true then
-                            logBot("Level(scroll," .. hid .. "," .. stier .. ") -> " .. hid)
-                            task.wait(0.3)
-                            break
+                local allowScroll = (not kv2) or (hRank >= RARITY_RANK.Mythic) or (curLv < 60 and not isEvo)
+                if allowScroll then
+                    for _, stier in ipairs({ "l", "m", "s" }) do
+                        if (tonumber(scrollsTbl[stier]) or 0) > 0 then
+                            local ok, res = safeInvoke("Level", "scroll", hid, stier)
+                            if ok and type(res) == "table" and res.ok == true then
+                                logBot("Level(scroll," .. hid .. "," .. stier .. ") -> " .. hid)
+                                task.wait(0.3)
+                                break
+                            end
                         end
                     end
                 end
