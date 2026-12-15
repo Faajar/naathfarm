@@ -2996,7 +2996,7 @@ const GS_PRESETS = {
       autoStory: true, autoHardNightmare: true, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: true, autoUpgradeGear: true, autoLimitBreakGear: true,
-      autoReforgeGear: false, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
+      autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
       autoPets: true, autoHatchEggs: false, autoFusePets: true, autoSellCommonPets: true, smartSellLegendPets: true, keepShinyPets: true,
       autoClaim: true, autoMissions: true, autoDaily: true, autoOfflineClaim: true,
       autoWorldBoss: true, autoOpenWbBags: false, autoRaid: true, raidAutoRepeat: true,

@@ -1170,10 +1170,7 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2) Balanced Upgrade of worn gear (Lv 1-5 uses Gems/DM; Ore is used for Limit Break & Reforge!)
-    -- In Kaitun v2:
-    --   - Before 4 Dark/Light Legend+: hold gear upgrades so 100% of early Gems go into getting 4 Dark/Light Legendaries first!
-    --   - Once 4 Dark/Light Legend+ owned: upgrade Epic (r=3) up to +5 ONLY, and Legendary+ (r>=4) up to maxLv!
+    -- 1.5) Reforge worn Legendary+ gear FIRST up to target grade (default >= A) via official Equip.Grade + autoreforge!
     local kv2 = isKaitunV2Mode()
     local has4DL = (not kv2) or (countOwnedDarkLightLegPlus(data) >= 4)
     local ore = tonumber(rawget(data, "ore")) or 0
@@ -1182,6 +1179,50 @@ local function doGearAndBlacksmith(data)
     local gemsKeep = tonumber(T.gemsToKeep) or 0
     local minUpR = getGearUpgradeMinR()
     local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
+
+    if F.autoReforgeGear and ore > oreKeep + 2000 then
+        local targetGrade = tostring(O.reforgeTargetGrade or "A"):upper()
+        local targetRank = GRADE_RANK[targetGrade] or 4
+        -- Only reforge Legendary+ (r >= 4) so Ore is never wasted on Epic/Rare pieces
+        local refMinR = math.max(minUpR, 4)
+        for _, gid in ipairs(wornList) do
+            local gv = gearTbl[gid]
+            local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
+            if type(gv) == "table" and gr >= refMinR and gr <= gearCap then
+                local curLetter = getGearGradeLetter(gv)
+                local curGradeRank = (curLetter and GRADE_RANK[curLetter]) or 2
+                if curGradeRank < targetRank then
+                    -- Try official one-shot server Auto-Reforge first: Gear("autoreforge", gid, "A")
+                    local ok, res = safeInvoke("Gear", "autoreforge", gid, targetGrade)
+                    if ok and type(res) == "table" and res.ok == true then
+                        logBot("Gear autoreforge(" .. gid .. " -> >=" .. targetGrade .. ") OK: " .. serializeShort(res))
+                        task.wait(0.4)
+                    else
+                        -- Fallback: single reforge roll + Equip.Grade comparison -> take/keep
+                        local rok, rres = safeInvoke("Gear", "reforge", gid)
+                        if rok and type(rres) == "table" and rres.ok == true then
+                            local rolledObj = type(rres.s) == "table" and { t = gv.t, r = gv.r, l = gv.l, s = rres.s } or rres
+                            local newLetter = getGearGradeLetter(rolledObj)
+                            local newRank = (newLetter and GRADE_RANK[newLetter]) or 0
+                            if newRank >= curGradeRank or rres.better == true then
+                                safeInvoke("Gear", "take")
+                                logBot("Gear reforge(" .. gid .. ") took " .. tostring(newLetter or "better"))
+                            else
+                                safeInvoke("Gear", "keep")
+                            end
+                            task.wait(0.35)
+                        end
+                    end
+                    break
+                end
+            end
+        end
+    end
+
+    -- 2) Balanced Upgrade of worn gear (Lv 1-5 uses Gems/DM; after Limit Break continues +6 -> +10!)
+    -- In Kaitun v2:
+    --   - Before 4 Dark/Light Legend+: hold gear upgrades so 100% of early Gems go into getting 4 Dark/Light Legendaries first!
+    --   - Once 4 Dark/Light Legend+ owned: upgrade Epic (r=3) up to +5 ONLY, and Legendary+ (r>=4) up to maxLv (+10)!
     if F.autoUpgradeGear and has4DL and (gems > gemsKeep or ore > oreKeep) then
         local upCands = {}
         for _, gid in ipairs(wornList) do
@@ -1211,66 +1252,64 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2b) Auto Limit Break / Star-Up worn gear once it hits Meta.GearMaxLevel (5+) — costs 0 Gems!
-    -- In Kaitun v2: do NOT Limit Break Epic (r=3) gear (cap Epic strictly at +5); only Limit Break Legendary+ (r>=4).
+    -- 2b) Auto Limit Break worn Legendary+ gear using matching unworn Dupe (+5 -> +10, costs 0 Gems!)
+    -- Strictly skips Epic (r=3) gear so Epic stays capped at +5.
     if F.autoLimitBreakGear ~= false and ore > oreKeep then
         local maxStars = math.max(1, math.floor(tonumber(T.maxGearStars) or 5))
-        local lbMinR = kv2 and math.max(minUpR, 4) or minUpR
+        local lbMinR = math.max(minUpR, 4)
         local lbCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             if type(gv) == "table" then
                 local gr = tonumber(gv.r) or 1
                 local gl = tonumber(gv.l) or 0
-                local gst = tonumber(gv.st or gv.stars or 0) or 0
-                -- Official Meta.GearMaxLevel = 5 per tier; trigger star-up at >= 5 (or maxLv if lower)
-                if gr >= lbMinR and gr <= gearCap and gl >= math.min(maxLv, 5) and gst < maxStars then
-                    table.insert(lbCands, { id = gid, st = gst, r = gr })
+                local gst = tonumber(gv.b or gv.brk or gv.st or gv.stars or 0) or 0
+                local gCapNow = 5 + gst
+                -- Trigger Limit Break when piece hits its current cap (>=5) and is still below maxLv (+10) & maxStars
+                if gr >= lbMinR and gr <= gearCap and gl >= 5 and gl >= gCapNow and gl < maxLv and gst < maxStars then
+                    -- Find an unworn, unlocked matching dupe gear (same template & same rarity)
+                    local dupeId = nil
+                    for did, dv in pairs(gearTbl) do
+                        if did ~= gid and not wornSet[did] and type(dv) == "table" and not dv.lk then
+                            if dv.t == gv.t and (tonumber(dv.r) or 1) == gr then
+                                dupeId = did
+                                break
+                            end
+                        end
+                    end
+                    if dupeId then
+                        table.insert(lbCands, { id = gid, dupe = dupeId, st = gst, l = gl, r = gr })
+                    end
                 end
             end
         end
         table.sort(lbCands, function(a, b)
-            if a.st ~= b.st then return a.st < b.st end
+            if a.l ~= b.l then return a.l < b.l end
             return a.r > b.r
         end)
         if #lbCands > 0 then
             local cand = lbCands[1]
-            local ok, res = safeInvoke("Gear", "star", cand.id)
+            local ok, res = safeInvoke("Gear", "break", cand.id, cand.dupe)
+            if not (ok and type(res) == "table" and res.ok == true) then
+                ok, res = safeInvoke("Gear", "break", cand.id)
+            end
+            if not (ok and type(res) == "table" and res.ok == true) then
+                ok, res = safeInvoke("Gear", "star", cand.id, cand.dupe)
+            end
+            if not (ok and type(res) == "table" and res.ok == true) then
+                ok, res = safeInvoke("Gear", "star", cand.id)
+            end
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Gear Limit Break " .. cand.id .. " -> " .. tostring(res.st or res.stars or (cand.st + 1)) .. "*")
+                wornSet[cand.dupe] = true -- mark consumed dupe so salvage won't touch it
+                logBot("Gear Limit Break " .. cand.id .. " (dupe=" .. tostring(cand.dupe) .. ") -> cap +" .. tostring(math.min(maxLv, cand.l + 1)))
                 task.wait(0.3)
             end
         end
     end
 
-    -- 3) Reforge worn gear up to target grade (S/A/B) within allowed rarity cap (in Kaitun v2, save Ore: only Reforge Legendary+!)
-    if F.autoReforgeGear and ore > oreKeep + 5000 then
-        local targetRank = GRADE_RANK[tostring(O.reforgeTargetGrade or "A")] or 4
-        local refMinR = kv2 and math.max(minUpR, 4) or minUpR
-        for _, gid in ipairs(wornList) do
-            local gv = gearTbl[gid]
-            local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
-            if type(gv) == "table" and gr >= refMinR and gr <= gearCap then
-                local curGradeRank = GRADE_RANK[tostring(gv.grade or "")] or 2
-                if curGradeRank < targetRank then
-                    local ok, res = safeInvoke("Gear", "reforge", gid)
-                    if ok and type(res) == "table" and res.ok == true then
-                        local newRank = GRADE_RANK[tostring(res.grade or "")] or 0
-                        if newRank >= curGradeRank or res.better == true then
-                            safeInvoke("Gear", "take")
-                            logBot("Gear reforge(" .. gid .. ") took roll")
-                        else
-                            safeInvoke("Gear", "keep")
-                        end
-                        task.wait(0.35)
-                    end
-                    break
-                end
-            end
-        end
-    end
-
-    -- 4) Bulk Salvage low-rarity unequipped gear (auto-escalates to <=Legendary once team is full Legendary+ maxed OR bag >= 85/100!)
+    -- 4) Bulk Salvage low-rarity unequipped gear
+    -- Protects unworn Legendary dupes while worn Legendary+ gears are still < +10!
+    -- Escalates to <=Legendary ONLY once all 8 worn slots (4 heroes x 2 slots) hit +10 OR bag >= 90/100!
     if F.autoSalvage then
         local maxRarName = tostring(O.salvageUpTo or "Epic")
         local maxRar = GEAR_RAR_NUM[maxRarName] or 3
@@ -1291,15 +1330,15 @@ local function doGearAndBlacksmith(data)
                 if type(slots) == "table" then
                     for _, gid in pairs(slots) do
                         local gv = gearTbl[gid]
-                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 and (tonumber(gv.l) or 0) >= math.min(maxLv, 5) then
+                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 and (tonumber(gv.l) or 0) >= maxLv then
                             wornLegMaxed += 1
                         end
                     end
                 end
             end
-            if wornLegMaxed >= teamSlotsNeeded or totalBag >= 85 then
+            if wornLegMaxed >= teamSlotsNeeded or totalBag >= 90 then
                 maxRar = 4
-                maxRarName = "Legendary (Smart)"
+                maxRarName = "Legendary (Smart +10)"
             end
         end
         local toSalvage = 0
@@ -1537,19 +1576,42 @@ local function doAutoRedeemCodes(data)
 end
 
 local officialMeta = nil
+local officialEquip = nil
 local function loadOfficialMeta()
-    if officialMeta then return officialMeta end
     local shared = RS:FindFirstChild("Shared")
-    local mod = shared and shared:FindFirstChild("Meta")
-    if mod then
-        local ok, tbl = pcall(require, mod)
-        if ok and type(tbl) == "table" then
-            officialMeta = tbl
+    if not officialMeta and shared then
+        local mod = shared:FindFirstChild("Meta")
+        if mod then
+            local ok, tbl = pcall(require, mod)
+            if ok and type(tbl) == "table" then officialMeta = tbl end
+        end
+    end
+    if not officialEquip and shared then
+        local emod = shared:FindFirstChild("Equip")
+        if emod then
+            local ok, tbl = pcall(require, emod)
+            if ok and type(tbl) == "table" then officialEquip = tbl end
         end
     end
     return officialMeta
 end
 pcall(loadOfficialMeta)
+
+local function getGearGradeLetter(gv)
+    if type(gv) ~= "table" then return nil end
+    if type(gv.grade) == "string" and #gv.grade > 0 then return gv.grade:upper() end
+    if not officialEquip then pcall(loadOfficialMeta) end
+    if officialEquip and type(officialEquip.Grade) == "function" then
+        local ok, g = pcall(officialEquip.Grade, gv)
+        if ok then
+            if type(g) == "string" and #g > 0 then return g:upper() end
+            if type(g) == "table" and type(g.id or g.name or g.letter) == "string" then
+                return tostring(g.id or g.name or g.letter):upper()
+            end
+        end
+    end
+    return nil
+end
 
 local claimedLocalCache = {}
 local lastMailClaimAt = 0
