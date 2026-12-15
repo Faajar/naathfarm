@@ -120,6 +120,114 @@ pub(crate) fn omitted(name: &str) -> bool {
         label="24-hour session duration cap (join_cli.rs)",
     )
 
+    # 5. Roblox Dec-2026 Globals (0x81) packet adds a 4-byte u32 after scope before container count
+    patch_file(
+        root / "client-core" / "src" / "replication.rs",
+        old="""        let scope = r.varuint(32)?;
+        if scope == 0 {
+            return Err(WireError::new("Invalid client scope"));
+        }
+        let count = r.count(1000)?;
+        let mut ids = HashSet::with_capacity(count);
+        let mut actions = Vec::with_capacity(count);
+        // Parsing is all local until the trailing-byte and duplicate checks pass.
+        for _ in 0..count {
+            let key = read_key(&mut r)?.ok_or_else(|| WireError::new("Null top-container reference"))?;
+            let class_id = usize::from(r.u16()?);
+            let first = r.u8()?;
+            let second = r.u8()?;
+            let class = self
+                .schema
+                .classes
+                .get(class_id)
+                .ok_or_else(|| WireError::new("Invalid top container class"))?;
+            if !ids.insert(key) || first > 1 || second > 1 {
+                return Err(WireError::new("Invalid or duplicate top container"));
+            }
+            let id = format_key_string(key.0, key.1);
+            let mut node = Map::with_capacity(6);
+            node.insert("id".to_owned(), Value::String(id.clone()));
+            node.insert("class_name".to_owned(), Value::String(class.name.clone()));
+            node.insert("parent".to_owned(), Value::Null);
+            node.insert("properties".to_owned(), Value::Object(Map::new()));
+            node.insert(
+                "top_container_flags".to_owned(),
+                Value::Array(vec![Value::Bool(first != 0), Value::Bool(second != 0)]),
+            );
+            node.insert("constructor_defaults_known".to_owned(), Value::Bool(false));
+            let seq = self
+                .sequence
+                .checked_add(actions.len() as u64 + 1)
+                .ok_or_else(|| WireError::new("Replication sequence overflow"))?;
+            let mut action = Map::with_capacity(4);
+            action.insert("sequence".to_owned(), Value::from(seq));
+            action.insert("kind".to_owned(), Value::String("create".to_owned()));
+            action.insert("id".to_owned(), Value::String(id));
+            action.insert("node".to_owned(), Value::Object(node));
+            actions.push(Value::Object(action));
+        }
+        r.finish()?;""",
+        new="""        let scope = r.varuint(32)?;
+        if scope == 0 {
+            return Err(WireError::new("Invalid client scope"));
+        }
+        let tail = &payload[r.position()..];
+        let parse_containers = |slice: &[u8]| -> Result<Vec<Value>, WireError> {
+            let mut cr = Reader::new(slice);
+            let count = cr.count(1000)?;
+            let mut ids = HashSet::with_capacity(count);
+            let mut actions = Vec::with_capacity(count);
+            // Parsing is all local until the trailing-byte and duplicate checks pass.
+            for _ in 0..count {
+                let key = read_key(&mut cr)?
+                    .ok_or_else(|| WireError::new("Null top-container reference"))?;
+                let class_id = usize::from(cr.u16()?);
+                let first = cr.u8()?;
+                let second = cr.u8()?;
+                let class = self
+                    .schema
+                    .classes
+                    .get(class_id)
+                    .ok_or_else(|| WireError::new("Invalid top container class"))?;
+                if !ids.insert(key) || first > 1 || second > 1 {
+                    return Err(WireError::new("Invalid or duplicate top container"));
+                }
+                let id = format_key_string(key.0, key.1);
+                let mut node = Map::with_capacity(6);
+                node.insert("id".to_owned(), Value::String(id.clone()));
+                node.insert("class_name".to_owned(), Value::String(class.name.clone()));
+                node.insert("parent".to_owned(), Value::Null);
+                node.insert("properties".to_owned(), Value::Object(Map::new()));
+                node.insert(
+                    "top_container_flags".to_owned(),
+                    Value::Array(vec![Value::Bool(first != 0), Value::Bool(second != 0)]),
+                );
+                node.insert("constructor_defaults_known".to_owned(), Value::Bool(false));
+                let seq = self
+                    .sequence
+                    .checked_add(actions.len() as u64 + 1)
+                    .ok_or_else(|| WireError::new("Replication sequence overflow"))?;
+                let mut action = Map::with_capacity(4);
+                action.insert("sequence".to_owned(), Value::from(seq));
+                action.insert("kind".to_owned(), Value::String("create".to_owned()));
+                action.insert("id".to_owned(), Value::String(id));
+                action.insert("node".to_owned(), Value::Object(node));
+                actions.push(Value::Object(action));
+            }
+            cr.finish()?;
+            Ok(actions)
+        };
+        let actions = match parse_containers(tail) {
+            Ok(a) => a,
+            Err(first_err) if tail.len() >= 5 => {
+                // Roblox Dec-2026 Globals (0x81) adds a 4-byte u32 after scope (varuint32) before container count.
+                parse_containers(&tail[4..]).map_err(|_| first_err)?
+            }
+            Err(first_err) => return Err(first_err),
+        };""",
+        label="Roblox Dec-2026 Packet 129 Globals 4-byte header support (replication.rs)",
+    )
+
     print("\nAll rove-slim patches applied cleanly! Ready to compile.")
 
 

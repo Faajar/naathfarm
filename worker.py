@@ -1513,6 +1513,29 @@ end
                     er_err = er.get("error")
                     if isinstance(er_err, str) and er_err.strip():
                         err_parts.append(f"VM: {er_err.strip()}")
+                    sr = er.get("script_result")
+                    if isinstance(sr, dict):
+                        sr_err = sr.get("error")
+                        if isinstance(sr_err, str) and sr_err.strip() and worker is not None:
+                            worker.append_log(f"[SCRIPT_ERR] {sr_err.strip()[:260]}")
+                        sr_out = sr.get("output")
+                        if isinstance(sr_out, str) and sr_out:
+                            _process_output_blob(sr_out)
+                    ev_raw = er.get("events")
+                    ev_list = ev_raw.get("events") if isinstance(ev_raw, dict) else ev_raw
+                    if isinstance(ev_list, list):
+                        for ev_item in ev_list:
+                            if isinstance(ev_item, str):
+                                _process_output_blob(ev_item)
+                            elif isinstance(ev_item, dict):
+                                for ek in ("output", "message", "text", "line"):
+                                    ev_s = ev_item.get(ek)
+                                    if isinstance(ev_s, str) and ev_s:
+                                        _process_output_blob(ev_s)
+                                te_list = ev_item.get("task_errors")
+                                if isinstance(te_list, list) and worker is not None:
+                                    for te in te_list[:5]:
+                                        worker.append_log(f"[LUA_TASK_ERR] {str(te)[:220]}")
                 for key in ("error", "disconnect_reason", "close_reason", "script_error"):
                     val = live.get(key)
                     if isinstance(val, str) and val.strip():
@@ -1548,11 +1571,29 @@ end
                         _process_output_blob(out_val)
 
         if worker is not None:
+            try:
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                (LOGS_DIR / f"acc_{account_id}_summary.json").write_text(
+                    json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+            except OSError:
+                pass
             ls_dbg = data.get("live_session") or data.get("live")
-            ls_keys = list(ls_dbg.keys())[:10] if isinstance(ls_dbg, dict) else []
-            worker.append_log(
-                f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)} live_keys={ls_keys}"
-            )
+            if isinstance(ls_dbg, dict):
+                er_dbg = ls_dbg.get("engine_runtime") if isinstance(ls_dbg.get("engine_runtime"), dict) else {}
+                rej = ls_dbg.get("world_packet_reject_reasons")
+                ms = ls_dbg.get("join_milestones_unix_ms")
+                worker.append_log(
+                    f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)} "
+                    f"players={ls_dbg.get('announced_players_service')} vm_init={er_dbg.get('initialized')} "
+                    f"src_sub={er_dbg.get('source_submitted')} init_repl={er_dbg.get('initial_replication_complete')} "
+                    f"lp_bound={er_dbg.get('local_player_bound')} tp={ls_dbg.get('teleport_requested')} "
+                    f"rej={rej} milestones={ms}"
+                )
+            else:
+                worker.append_log(
+                    f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)}"
+                )
         if err_parts:
             return ok, " | ".join(err_parts)[:220], stage
         if ok is False:
