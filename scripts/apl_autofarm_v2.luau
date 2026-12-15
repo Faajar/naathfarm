@@ -3030,7 +3030,7 @@ local function doBattleStep(data, now)
         local w = math.floor(tonumber(rawget(data, "wave")) or 1)
         local dlCount = countOwnedDarkLightLegPlus(data)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
-        local kv2NeedStory = isKaitunV2 and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
+        local kv2NeedStory = isKaitunV2 and not (isEndgame and kLv >= 55) and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
         local inStoryFallback = now < BATTLE_STATE.storyFallbackUntil
 
         if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and inStoryFallback then

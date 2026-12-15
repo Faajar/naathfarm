@@ -3706,7 +3706,7 @@ const GS_PRESETS = {
   endgame_farm: {
     label: "Endgame Farm (Secret Team · Keep Summon Secret)",
     features: {
-      autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
+      autoStory: true, autoHardNightmare: false, autoSummon: false, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: false, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,

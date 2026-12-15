@@ -31,9 +31,7 @@ O.heroMaxEquipRarity = "Any (All Rarities)"
 if not _wasEndgameConfigured then
     F.autoStory = true
     F.autoHardNightmare = false
-    F.autoSummon = true
-    F.autoFreeSummon = true
-    F.smartBannerSniper = true
+    -- Auto Summon & Banner settings are 100% controlled by the user in Game Settings -> Summon & Team!
     F.autoBestTeam = true
     F.autoLevelTeam = true
     F.autoGear = true
@@ -75,17 +73,12 @@ if not _wasEndgameConfigured then
     O.storyTargetMode = "Push Next Stage"
     O.raidBosses = "Siege Golem, Arsenal Horror, Twin Devils"
     O.raidDifficulty = "Auto Highest"
-    O.summonBanner = "standard"
-    O.summonSize = "x50"
-    O.targetMythicCombo = "dark_light_any"
     O.gearMaxEquipRarity = "Max Mythic (Keep Secret/Divine Free)"
     O.gearUpgradeMinRarity = "Epic+"
     O.salvageUpTo = "Epic"
     O.reforgeTargetGrade = "A"
     O.crestMinTier = "Legendary+"
     O.equipPet = "Max Mythic (Keep Divine Free)"
-    T.summonUntilPower = 0
-    T.gemsToKeep = 0
     T.maxGearLevel = 10
     T.maxGearStars = 5
 end
@@ -3105,7 +3098,7 @@ local function doBattleStep(data, now)
         local w = math.floor(tonumber(rawget(data, "wave")) or 1)
         local dlCount = countOwnedDarkLightLegPlus(data)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
-        local kv2NeedStory = isKaitunV2 and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
+        local kv2NeedStory = isKaitunV2 and not (isEndgame and kLv >= 55) and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
         local inStoryFallback = now < BATTLE_STATE.storyFallbackUntil
 
         if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and inStoryFallback then
