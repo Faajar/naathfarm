@@ -4521,9 +4521,16 @@ const GS_SCHEMA = {
     },
     { sec: "features", key: "auctionSkipUpgradedGear", type: "toggle", title: "Skip Enhanced Gear (+1+)", desc: "Only list fresh +0 gear drops so your upgraded +5/+10 Mythic pieces are never listed by accident." },
     {
-      sec: "options", key: "auctionPetMinRarity", type: "select", title: "Min Pet Rarity to List",
-      desc: "Lowest unequipped, unlocked pet rarity to auto-list.",
-      choices: ["Mythic+", "Divine Only", "Legendary+", "Epic+", "Off (No Pets)"],
+      sec: "options", key: "auctionPetMinRarity", type: "select", title: "Pet Rarity to List",
+      desc: "Choose which unequipped, unlocked pet rarities to list. 'Keep Secret/Divine Safe' caps at Mythic so Secret/Divine pets are NEVER listed.",
+      choices: [
+        "Mythic Only (Keep Secret/Divine Safe)",
+        "Legendary–Mythic Only (Keep Secret/Divine Safe)",
+        "Epic–Mythic Only (Keep Secret/Divine Safe)",
+        "Mythic+ (All incl. Divine)",
+        "Divine Only",
+        "Off (No Pets)",
+      ],
     },
     { sec: "features", key: "auctionSkipShinyPets", type: "toggle", title: "Skip Shiny Pets", desc: "Keep Shiny pets in your storage instead of listing them on Auction." },
     {
@@ -4652,7 +4659,7 @@ const GS_CLIENT_FALLBACK_DEFAULTS = {
   options: {
     auctionCategory: "All Matching",
     auctionGearMinRarity: "Mythic Only (Keep Secret/Divine Safe)",
-    auctionPetMinRarity: "Mythic+",
+    auctionPetMinRarity: "Mythic Only (Keep Secret/Divine Safe)",
     auctionStackKinds: "mtoken, ekey, beast",
     auctionItemFilter: "",
     auctionDuration: "1h",

@@ -137,7 +137,7 @@ DEFAULT_GAME_SETTINGS = {
         "redeemCodes": "",
         "auctionCategory": "All Matching",
         "auctionGearMinRarity": "Mythic Only (Keep Secret/Divine Safe)",
-        "auctionPetMinRarity": "Mythic+",
+        "auctionPetMinRarity": "Mythic Only (Keep Secret/Divine Safe)",
         "auctionStackKinds": "mtoken, ekey, beast",
         "auctionItemFilter": "",
         "auctionDuration": "1h",

@@ -2299,14 +2299,24 @@ local function doAuctionHouse(data)
         gearMinR, gearMaxR = 5, 8
     end
 
-    local petPref = tostring(O.auctionPetMinRarity or "Mythic+")
-    local petMinR = 5
-    if petPref:find("Off") then allowPet = false
-    elseif petPref:find("Divine") then petMinR = 6
-    elseif petPref:find("Mythic") then petMinR = 5
-    elseif petPref:find("Legendary") then petMinR = 4
-    elseif petPref:find("Epic") then petMinR = 3
-    else petMinR = 5 end
+    local petPref = tostring(O.auctionPetMinRarity or "Mythic Only (Keep Secret/Divine Safe)")
+    local petMinR, petMaxR = 5, 5
+    if petPref:find("Off") then
+        allowPet = false
+    elseif petPref:find("Keep Secret") then
+        petMaxR = 5
+        if petPref:find("Epic") then petMinR = 3
+        elseif petPref:find("Legendary") then petMinR = 4
+        else petMinR = 5 end
+    elseif petPref:find("Divine Only") then
+        petMinR, petMaxR = 6, 99
+    elseif petPref:find("Legendary") then
+        petMinR, petMaxR = 4, 5 -- backward-compatible: keep Divine safe by default
+    elseif petPref:find("Epic") then
+        petMinR, petMaxR = 3, 5
+    else
+        petMinR, petMaxR = 5, 99
+    end
 
     local allowedStacks = {}
     for tok in string.gmatch(tostring(O.auctionStackKinds or "mtoken, ekey, beast"), "[^,%s]+") do
@@ -2378,7 +2388,7 @@ local function doAuctionHouse(data)
                 if pid ~= curPetId and type(pv) == "table" and type(pv.k) == "string" and not pv.lk then
                     local prNum = PET_RARITY_NUM[pv.k] or 1
                     local isShiny = (tonumber(pv.sh) or 0) > 0
-                    if prNum >= petMinR and not (skipShiny and isShiny) then
+                    if prNum >= petMinR and prNum <= petMaxR and not (skipShiny and isShiny) then
                         local lbl = prettyName(pv.k)
                         if matchesFilter(pid .. " " .. pv.k, lbl) then
                             local pr = AUC_CFG.petPrice[prNum] or AUC_CFG.petPrice[4]
