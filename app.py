@@ -2117,12 +2117,13 @@ async def start_fleet(payload: FleetStartRequest, request: Request):
         raise HTTPException(status_code=400, detail="Tidak ada akun aktif (non-spare) untuk dijalankan.")
 
     # Enforce per-user Tab Quota & Subscription Expiry for Members
-    if not user.get("is_owner") and not payload.dry_run:
+    is_owner = bool(user.get("is_owner"))
+    if not is_owner and not payload.dry_run:
         if user.get("is_expired"):
-            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah berakhir. Redeem License Key untuk memperpanjang.")
+            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah berakhir. Hubungi Owner untuk perpanjang.")
         max_tabs = int(user.get("max_tabs") or 0)
         if max_tabs <= 0:
-            raise HTTPException(status_code=403, detail="Kuota tab kamu 0. Klik 'Redeem Key' di sidebar atau hubungi Owner.")
+            raise HTTPException(status_code=403, detail="Kuota tab kamu masih 0. Hubungi Owner untuk mengaktifkan paket tab.")
         currently_active = sum(
             1 for a in accounts if a["status"] in ("running", "joining", "waiting") and a["id"] not in target_ids
         )
@@ -2132,19 +2133,22 @@ async def start_fleet(payload: FleetStartRequest, request: Request):
         if len(target_ids) > allowed_new:
             target_ids = target_ids[:allowed_new]
 
+    # Members always auto-route to online VPS Cluster workers (never exposing or overloading Master when workers exist)
+    effective_target = payload.target if is_owner else ("remote" if fleet.has_online_remote_node() else "local")
+
     try:
-        if not payload.dry_run and payload.target == "naath-engine":
+        if not payload.dry_run and effective_target == "naath-engine":
             return await fleet.launch_naath_engine_fleet(target_ids, payload.profile_id)
         use_remote = (
             not payload.dry_run
             and (
-                payload.target == "remote"
-                or (payload.target == "auto" and fleet.has_online_remote_node())
+                effective_target == "remote"
+                or (effective_target == "auto" and fleet.has_online_remote_node())
             )
         )
         if use_remote:
             return fleet.enqueue_remote_launch(target_ids, payload.profile_id)
-        if not payload.dry_run and payload.target == "auto" and detect_naath_engine_binary() is not None:
+        if not payload.dry_run and effective_target == "auto" and detect_naath_engine_binary() is not None:
             return await fleet.launch_naath_engine_fleet(target_ids, payload.profile_id)
         return await fleet.launch_accounts(target_ids, payload.profile_id, dry_run=payload.dry_run)
     except ValueError as exc:
