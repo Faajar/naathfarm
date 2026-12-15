@@ -25,6 +25,7 @@ from proxy_bridge import SmartProxyBridge, expand_gateway_template, test_proxy_h
 from vault import CookieVault
 
 TRACKSTATS_PREFIX = "[TRACKSTATS]"
+LOGS_DIR = SCRIPTS_DIR.parent / "logs"
 FATAL_ERROR_MARKERS = (
     "401",
     "403",
@@ -60,9 +61,8 @@ class ManagedWorker:
         entry = f"[{ts}] {line[:600]}"
         self.logs.append(entry)
         try:
-            log_dir = SCRIPTS_DIR.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            lf = log_dir / f"acc_{self.account_id}.log"
+            LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            lf = LOGS_DIR / f"acc_{self.account_id}.log"
             with lf.open("a", encoding="utf-8", errors="replace") as fh:
                 fh.write(entry + "\n")
         except Exception:
