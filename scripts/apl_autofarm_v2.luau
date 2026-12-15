@@ -2111,9 +2111,14 @@ local function doPets(data)
     if F.autoSellCommonPets then
         local maxRar = PET_SELL_NUM[tostring(O.sellPetsUpTo or "Common")] or 1
         local sellLabel = tostring(O.sellPetsUpTo or "Common")
-        if F.smartSellLegendPets and hasMythicEquipped and maxRar < 4 then
+        local aucSellingPets = (F.autoAuctionList == true) and (tostring(O.auctionCategory or ""):find("Pet") ~= nil or tostring(O.auctionCategory or "") == "All Eligible")
+        if F.smartSellLegendPets and hasMythicEquipped and maxRar < 4 and not aucSellingPets then
             maxRar = 4
             sellLabel = "Legendary (Smart — Mythic Equipped)"
+        end
+        if aucSellingPets and maxRar >= 4 then
+            maxRar = 3
+            sellLabel = "Epic (Keeping Legend+ for Auction)"
         end
         local keepShiny = (F.keepShinyPets ~= false)
         local sellIds = {}
@@ -2561,6 +2566,11 @@ local function doAuctionHouse(data)
                 logBot("Auction rate-wait (" .. msg .. ") -> retry #" .. tostring(AUC_STATE.snipeTries) .. " in " .. tostring(waitSec) .. "s untuk " .. pick.label)
             end
         elseif isGlobalFull and F.auctionSpamWhenFull ~= false then
+            -- On rollback ("nothing was put up"), server moves item to a fresh gearSeq/petSeq ID: evict old ID so next snipe uses the new ID!
+            if low:find("nothing was put up") or low:find("try again later") then
+                if pick.k == "gear" and type(data.gear) == "table" then data.gear[pick.id] = nil end
+                if pick.k == "pet" and type(data.petBag) == "table" then data.petBag[pick.id] = nil end
+            end
             AUC_STATE.snipingFull = true
             AUC_STATE.snipeTries += 1
             AUC_STATE.waitStreak = 0
@@ -2576,20 +2586,9 @@ local function doAuctionHouse(data)
             if isStaleItem then
                 if pick.k == "gear" and type(data.gear) == "table" then data.gear[pick.id] = nil end
                 if pick.k == "pet" and type(data.petBag) == "table" then data.petBag[pick.id] = nil end
-                AUC_STATE.snipingFull = false
                 AUC_STATE.lastSkipSig = ""
-                if wantMail then
-                    AUC_STATE.lastClaimAt = now
-                    local cok, cres = safeInvoke("Auction", "claim", "all")
-                    if cok and type(cres) == "table" and cres.ok == true then
-                        local g = tonumber(cres.gems) or 0
-                        local n = (type(cres.things) == "table") and #cres.things or (tonumber(cres.n) or 0)
-                        if g > 0 or n > 0 then
-                            logBot("Auction Mail claimed (rollback): +" .. tostring(g) .. " Gems, " .. tostring(n) .. " item(s)")
-                        end
-                    end
-                end
-                AUC_STATE.cooldownUntil = now + 3.0
+                AUC_STATE.lastListAt = 0
+                AUC_STATE.cooldownUntil = now + 0.6
                 logBot("Auction: hapus ghost ID " .. tostring(pick.id) .. " (" .. pick.label .. ") dari cache -> lanjut item berikutnya!")
             else
                 AUC_STATE.snipingFull = false
