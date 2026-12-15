@@ -2241,6 +2241,8 @@ else
     AUC_STATE.lastSkipSig = ""
     AUC_STATE.waitStreak = 0
     AUC_STATE.snipeTries = 0
+    AUC_STATE.snipingFull = false
+    AUC_STATE.lastClaimAt = 0
     AUC_STATE.cooldownUntil = 0
     AUC_STATE.diagDone = false
 end
@@ -2389,6 +2391,7 @@ local function doAuctionHouse(data)
     end
 
     local cands = {}
+    local gearDbg = { tot = 0, worn = 0, up = 0, lk = 0 }
 
     -- 3a) Unequipped, unlocked Mythic+ Gear
     if allowGear then
@@ -2408,20 +2411,29 @@ local function doAuctionHouse(data)
         local skipUpgraded = (F.auctionSkipUpgradedGear ~= false)
         if type(gearTbl) == "table" then
             for gid, gv in pairs(gearTbl) do
-                if type(gv) == "table" and not wornSet[gid] and not gv.lk and gid ~= pendingGid then
+                if type(gv) == "table" then
                     local gr = tonumber(gv.r) or 1
                     local glv = tonumber(gv.l) or 0
-                    if gr >= math.max(5, gearMinR) and gr <= gearMaxR and not (skipUpgraded and glv > 0) then
-                        local tid = tostring(gv.t or gid)
-                        local lbl = prettyName(tid)
-                        if matchesFilter(gid .. " " .. tid, lbl) then
-                            local pr = AUC_CFG.gearPrice[gr] or AUC_CFG.gearPrice[5]
-                            local fee = (gr >= 7) and AUC_CFG.fees.secret or ((gr == 6) and AUC_CFG.fees.limited or AUC_CFG.fees.mythic)
-                            table.insert(cands, {
-                                prio = 2000 + gr * 100 + glv,
-                                k = "gear", id = gid, n = 1, label = lbl .. " (r=" .. gr .. ")",
-                                minP = pr[1], maxP = pr[2], baseFee = fee,
-                            })
+                    if gr >= math.max(5, gearMinR) and gr <= gearMaxR then
+                        gearDbg.tot += 1
+                        if wornSet[gid] then
+                            gearDbg.worn += 1
+                        elseif gv.lk or gid == pendingGid then
+                            gearDbg.lk += 1
+                        elseif skipUpgraded and glv > 0 then
+                            gearDbg.up += 1
+                        else
+                            local tid = tostring(gv.t or gid)
+                            local lbl = prettyName(tid)
+                            if matchesFilter(gid .. " " .. tid, lbl) then
+                                local pr = AUC_CFG.gearPrice[gr] or AUC_CFG.gearPrice[5]
+                                local fee = (gr >= 7) and AUC_CFG.fees.secret or ((gr == 6) and AUC_CFG.fees.limited or AUC_CFG.fees.mythic)
+                                table.insert(cands, {
+                                    prio = 2000 + gr * 100 + glv,
+                                    k = "gear", id = gid, n = 1, label = lbl .. " (r=" .. gr .. ")",
+                                    minP = pr[1], maxP = pr[2], baseFee = fee,
+                                })
+                            end
                         end
                     end
                 end
@@ -2527,9 +2539,11 @@ local function doAuctionHouse(data)
     end
 
     if #cands == 0 then
+        AUC_STATE.snipingFull = false
         if AUC_STATE.lastSkipSig ~= "empty" then
             AUC_STATE.lastSkipSig = "empty"
-            logBot("Auction Auto-List: belum ada item yang cocok dengan filter kategori/rarity")
+            local info = allowGear and (" (Gear sesuai rarity: total=" .. gearDbg.tot .. ", dipakai=" .. gearDbg.worn .. ", +1+=" .. gearDbg.up .. ", locked=" .. gearDbg.lk .. ")") or ""
+            logBot("Auction Auto-List: belum ada item yang cocok dengan filter kategori/rarity" .. info)
         end
         return
     end
@@ -2633,8 +2647,20 @@ local function doAuctionHouse(data)
             if isStaleItem then
                 if pick.k == "gear" and type(data.gear) == "table" then data.gear[pick.id] = nil end
                 if pick.k == "pet" and type(data.petBag) == "table" then data.petBag[pick.id] = nil end
+                AUC_STATE.snipingFull = false
                 AUC_STATE.lastSkipSig = ""
-                AUC_STATE.cooldownUntil = now + 2.4
+                if wantMail then
+                    AUC_STATE.lastClaimAt = now
+                    local cok, cres = safeInvoke("Auction", "claim", "all")
+                    if cok and type(cres) == "table" and cres.ok == true then
+                        local g = tonumber(cres.gems) or 0
+                        local n = (type(cres.things) == "table") and #cres.things or (tonumber(cres.n) or 0)
+                        if g > 0 or n > 0 then
+                            logBot("Auction Mail claimed (rollback): +" .. tostring(g) .. " Gems, " .. tostring(n) .. " item(s)")
+                        end
+                    end
+                end
+                AUC_STATE.cooldownUntil = now + 3.0
                 logBot("Auction: hapus ghost ID " .. tostring(pick.id) .. " (" .. pick.label .. ") dari cache -> lanjut item berikutnya!")
             else
                 AUC_STATE.snipingFull = false
