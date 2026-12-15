@@ -466,6 +466,7 @@ local currentActivity = "Starting v2.7"
 local raidDiffCap = 3
 local raidFallbackUntil = 0
 local lastRaidDiffUsed = 1
+local BATTLE_STATE = { inSpecial = false, untilAt = 0, storyRetryAfter = 0, storyAuto = false }
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
@@ -473,6 +474,16 @@ if battleRE and battleRE.OnClientEvent then
         lastBattleEventAt = os.clock()
         battleCount += 1
         if type(payload) == "table" then
+            -- Detect instanced battle completion (Story / Raid / WB / BossRush / Arena)
+            if payload.win ~= nil or payload.op == "end" or payload.op == "result" or payload.done == true then
+                if BATTLE_STATE.inSpecial then
+                    BATTLE_STATE.inSpecial = false
+                end
+                if payload.win == false and (payload.kind == "story" or payload.mode == "story" or currentActivity:find("Story")) then
+                    BATTLE_STATE.storyRetryAfter = os.clock() + 45
+                    logBot("Story loss -> farm Infinity/upgrade 45s lalu retry Story")
+                end
+            end
             -- Auto step-down Raid difficulty on loss (e.g. Abyss wipe -> Nightmare for 30m)
             if payload.win == false and (payload.kind == "raid" or payload.raid == true or currentActivity:sub(1, 5) == "Raid:") then
                 if lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
@@ -2233,18 +2244,21 @@ local function doSummonStep(data)
 end
 
 local function doBattleStep(data, now)
-    local idleFor = now - lastBattleEventAt
-    local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 12 or 20
-    local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - LOOP.lastBattleStartAt >= minGap)
+    local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 8 or 14
+    local readyForBattle = (not BATTLE_STATE.inSpecial) or (now >= BATTLE_STATE.untilAt)
+    local canStart = (now - joinedAt >= 8) and readyForBattle and (now - LOOP.lastBattleStartAt >= minGap)
 
     if not canStart then
-        if idleFor < 15 then
-            if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
-                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-                currentActivity = "Fighting Wave " .. tostring(w)
-            end
+        if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
+            local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+            currentActivity = "Fighting Wave " .. tostring(w)
         end
         return
+    end
+
+    -- Reset storyFailCount automatically after cooldown so growing accounts retry Story
+    if LOOP.storyFailCount >= 3 and now >= BATTLE_STATE.storyRetryAfter then
+        LOOP.storyFailCount = 0
     end
 
     local started = false
@@ -2259,19 +2273,31 @@ local function doBattleStep(data, now)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
         local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
 
-        if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 then
+        if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 and now >= BATTLE_STATE.storyRetryAfter then
+            if not BATTLE_STATE.storyAuto then
+                safeFire("Setting", "storyAuto", true)
+                BATTLE_STATE.storyAuto = true
+            end
             if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
             if not started and tryStartStory(data) then
                 started = true
+                LOOP.storyFailCount = 0
                 if isKaitunV2 then
-                    currentActivity = "Kaitun v2 P1 · Story (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
+                    currentActivity = "Kaitun v2 P1 · Story " .. stageLabel(math.min(65, kNorm + 1)) .. " (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
                 else
                     currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
                 end
             else
                 LOOP.storyFailCount += 1
+                if LOOP.storyFailCount >= 3 then
+                    BATTLE_STATE.storyRetryAfter = now + 45
+                end
             end
         elseif kLv < 55 then
+            if BATTLE_STATE.storyAuto then
+                safeFire("Setting", "storyAuto", false)
+                BATTLE_STATE.storyAuto = false
+            end
             if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
             if not started and kPwr >= 20000 and (now - LOOP.lastRaidAt >= 180) and tryStartRaid(data) then
                 started = true
@@ -2279,7 +2305,6 @@ local function doBattleStep(data, now)
                 currentActivity = "Kaitun · Early Raid Gear (Lv." .. kLv .. "/55)"
             end
             if not started then
-                safeFire("Setting", "storyAuto", false)
                 if w ~= LOOP.lastObservedWave then
                     LOOP.lastObservedWave = w
                     LOOP.lastWaveAdvanceAt = now
@@ -2369,7 +2394,11 @@ local function doBattleStep(data, now)
         if not started and tryStartStory(data) then started = true end
     end
 
-    if started then LOOP.lastBattleStartAt = now end
+    if started then
+        LOOP.lastBattleStartAt = now
+        BATTLE_STATE.inSpecial = true
+        BATTLE_STATE.untilAt = now + 45
+    end
 end
 
 -- ============================================================================
