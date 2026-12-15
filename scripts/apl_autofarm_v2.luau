@@ -1979,272 +1979,411 @@ if data then
 end
 
 -- ============================================================================
--- MAIN LOOP (Mode-Aware Battle Priority + Non-Blocking Maintenance)
+-- MAIN LOOP HELPERS (Extracted into functions to keep main-chunk registers low!)
 -- ============================================================================
-local lastClaimAt = 0
-local lastMaintAt = 0
-local lastSideAt = 0
-local lastBattleStartAt = 0
-local lastGuildBossAt = 0
-local lastArenaAt = 0
-local lastRaidAt = 0
-local spentGems = 0
-local lastObservedWave = 0
-local lastWaveAdvanceAt = os.clock()
-local storyFailCount = 0
+local LOOP = {
+    lastClaimAt = 0,
+    lastMaintAt = 0,
+    lastSideAt = 0,
+    lastBattleStartAt = 0,
+    lastGuildBossAt = 0,
+    lastArenaAt = 0,
+    lastRaidAt = 0,
+    spentGems = 0,
+    lastObservedWave = 0,
+    lastWaveAdvanceAt = os.clock(),
+    storyFailCount = 0,
+}
 
+local function doSummonStep(data)
+    if F.autoFreeSummon ~= false then
+        local daily = rawget(data, "daily")
+        if type(daily) == "table" and tonumber(daily.freeAt) and os.time() >= tonumber(daily.freeAt) then
+            local ok, res = safeInvoke("Roll", "free")
+            if ok and type(res) == "table" and res.ok == true then
+                logBot("Free x10 Summon claimed!")
+                task.wait(1)
+                syncBestTeam(data)
+            end
+        end
+    end
+    if not F.autoSummon then return end
+
+    local gems = tonumber(rawget(data, "gems")) or 0
+    local keep = tonumber(T.gemsToKeep) or 0
+    local targetPwr = tonumber(T.summonUntilPower) or 0
+    local budget = tonumber(T.summonBudget) or 0
+    local curPwr = getCurrentPower(data)
+    local banner = tostring(O.summonBanner or "standard")
+    local sniperOn = (F.smartBannerSniper == true)
+
+    if sniperOn and tostring(O.targetMythicCombo or "") == "dark_light_any" then
+        local dlCount = countOwnedDarkLightLegPlus(data)
+        if dlCount < 4 then
+            local pullSize = (gems - keep >= 5000) and 50 or 10
+            local minCost = (pullSize == 50) and 5000 or 1000
+            if gems - keep >= minCost and (budget <= 0 or LOOP.spentGems < budget) then
+                currentActivity = "Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)"
+                local ok, res = safeInvoke("Roll", pullSize)
+                logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) -> " .. serializeShort(res))
+                if ok and type(res) == "table" and res.ok ~= false then
+                    LOOP.spentGems += minCost
+                    task.wait(1.15)
+                    syncBestTeam(data)
+                end
+            end
+            return
+        end
+
+        -- Ensure worn Epic+ gears get upgraded to +5 with Gems FIRST before dumping Gems into Dark/Light banner!
+        local needsGearUp5 = false
+        if F.autoUpgradeGear then
+            local gTbl = rawget(data, "gear")
+            local eTbl = rawget(data, "equip")
+            if type(gTbl) == "table" and type(eTbl) == "table" then
+                for _, hid in ipairs(getTeamArray(data)) do
+                    local slots = eTbl[hid]
+                    if type(slots) == "table" then
+                        for _, gid in pairs(slots) do
+                            local gv = gTbl[gid]
+                            if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 and (tonumber(gv.l) or 0) < 5 then
+                                needsGearUp5 = true
+                                break
+                            end
+                        end
+                    end
+                    if needsGearUp5 then break end
+                end
+            end
+        end
+        if needsGearUp5 then
+            doGearAndBlacksmith(data)
+            gems = tonumber(rawget(data, "gems")) or gems
+        end
+
+        local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+        local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
+        if #feat > 0 and isDarkLightElem(feat) then
+            if gems - keep >= 1000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or LOOP.spentGems < budget) then
+                local didAny = false
+                for burst = 1, 12 do
+                    local curGems = tonumber(rawget(data, "gems")) or gems
+                    local avail = curGems - keep
+                    if avail < 1000 then break end
+                    if budget > 0 and LOOP.spentGems >= budget then break end
+                    local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                    if liveFeat ~= feat then break end
+                    local pSize = (avail >= 5000) and 50 or 10
+                    local pCost = (pSize == 50) and 5000 or 1000
+                    currentActivity = "DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")"
+                    local ok, res = safeInvoke("Roll", pSize)
+                    if not (ok and type(res) == "table" and res.ok ~= false) then
+                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") stopped -> " .. serializeShort(res))
+                        break
+                    end
+                    LOOP.spentGems += pCost
+                    gems = curGems - pCost
+                    didAny = true
+                    if burst == 1 or burst % 5 == 0 then
+                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
+                    end
+                    task.wait(1.15)
+                end
+                if didAny then
+                    syncBestTeam(data)
+                    doLevelAndAwaken(data)
+                end
+            end
+        else
+            local holdSig = "DL|" .. feat .. "|" .. featNext
+            if lastSniperHoldSig ~= holdSig then
+                lastSniperHoldSig = holdSig
+                logBot("Dark/Light Banner Filter: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ")")
+            end
+        end
+        return
+    end
+
+    if sniperOn then
+        local comboKey = tostring(O.targetMythicCombo or "brothers_nazarick")
+        local targets = SNIPER_TARGETS[comboKey] or SNIPER_TARGETS.brothers_nazarick
+        local missing, missingSet, ownedTargetCount = {}, {}, 0
+        for _, hid in ipairs(targets) do
+            if isHeroOwned(data, hid) then
+                ownedTargetCount += 1
+            else
+                table.insert(missing, hid)
+                missingSet[hid] = true
+            end
+        end
+        local needGoal = (comboKey == "any_missing") and 4 or #targets
+        local legPlusCount = countOwnedLegPlus(data)
+
+        if ownedTargetCount >= needGoal then
+            local doneSig = "DONE:" .. comboKey
+            if lastSniperHoldSig ~= doneSig then
+                lastSniperHoldSig = doneSig
+                logBot("Banner Sniper COMPLETE (" .. ownedTargetCount .. "/" .. needGoal .. " target Mythics owned) -> holding all Gems!")
+            end
+        elseif curPwr < 20000 and legPlusCount < 4 then
+            local pullSize = (gems - keep >= 5000) and 50 or 10
+            local minCost = (pullSize == 50) and 5000 or 1000
+            if gems - keep >= minCost and (budget <= 0 or LOOP.spentGems < budget) then
+                currentActivity = "Early Summon x" .. pullSize
+                local ok, res = safeInvoke("Roll", pullSize)
+                logBot("Early Roll(" .. pullSize .. ", standard) -> " .. serializeShort(res))
+                if ok and type(res) == "table" and res.ok ~= false then
+                    LOOP.spentGems += minCost
+                    task.wait(1.15)
+                    syncBestTeam(data)
+                end
+            end
+        else
+            local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+            local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
+            local useBanner, activeTarget = nil, nil
+            if #feat > 0 and missingSet[feat] then
+                useBanner = "standard"
+                activeTarget = feat
+            elseif comboKey == "clover_brothers" and (missingSet["antimagic"] or missingSet["windspirit"]) then
+                useBanner = "cloverrivals"
+                activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
+            end
+            if useBanner and gems - keep >= 1000 and (budget <= 0 or LOOP.spentGems < budget) then
+                for burst = 1, 12 do
+                    local curGems = tonumber(rawget(data, "gems")) or gems
+                    local avail = curGems - keep
+                    if avail < 1000 then break end
+                    if budget > 0 and LOOP.spentGems >= budget then break end
+                    if activeTarget and isHeroOwned(data, activeTarget) then break end
+                    if useBanner == "standard" then
+                        local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                        if liveFeat ~= feat then break end
+                    end
+                    local pSize = (avail >= 5000) and 50 or 10
+                    local pCost = (pSize == 50) and 5000 or 1000
+                    currentActivity = "Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")"
+                    local ok, res
+                    if useBanner ~= "standard" then
+                        ok, res = safeInvoke("Roll", pSize, useBanner)
+                    else
+                        ok, res = safeInvoke("Roll", pSize)
+                    end
+                    if not (ok and type(res) == "table" and res.ok ~= false) then
+                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") stopped -> " .. serializeShort(res))
+                        break
+                    end
+                    LOOP.spentGems += pCost
+                    gems = curGems - pCost
+                    if burst == 1 or burst % 5 == 0 then
+                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
+                    end
+                    task.wait(1.15)
+                    if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
+                        logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
+                        syncBestTeam(data)
+                        break
+                    end
+                end
+            elseif not useBanner then
+                local holdSig = feat .. "|" .. featNext .. "|" .. table.concat(missing, ",")
+                if lastSniperHoldSig ~= holdSig then
+                    lastSniperHoldSig = holdSig
+                    logBot("Banner Sniper: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ", Need=" .. table.concat(missing, ",") .. ")")
+                end
+            end
+        end
+        return
+    end
+
+    -- Standard non-sniper mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
+    local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
+    local minCost = (pullSize == 50) and 5000 or 1000
+    local maxBurst = (isKaitunV2 and pullSize == 50) and 10 or 1
+    local didAnyPull = false
+    for burst = 1, maxBurst do
+        local curGems = tonumber(rawget(data, "gems")) or gems
+        local livePwr = getCurrentPower(data)
+        if curGems - keep < minCost then break end
+        if targetPwr > 0 and livePwr >= targetPwr then break end
+        if budget > 0 and LOOP.spentGems >= budget then break end
+        currentActivity = (isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
+        local ok, res
+        if banner ~= "standard" and #banner > 0 then
+            ok, res = safeInvoke("Roll", pullSize, banner)
+        else
+            ok, res = safeInvoke("Roll", pullSize)
+        end
+        if not (ok and type(res) == "table" and res.ok ~= false) then
+            logBot("Roll(" .. pullSize .. "," .. banner .. ") stopped -> " .. serializeShort(res))
+            break
+        end
+        LOOP.spentGems += minCost
+        gems = curGems - minCost
+        didAnyPull = true
+        if burst == 1 or burst % 5 == 0 then
+            logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
+        end
+        task.wait(1.15)
+    end
+    if didAnyPull then
+        syncBestTeam(data)
+        if isKaitunV2 then doLevelAndAwaken(data) end
+    end
+end
+
+local function doBattleStep(data, now)
+    local idleFor = now - lastBattleEventAt
+    local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 12 or 20
+    local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - LOOP.lastBattleStartAt >= minGap)
+
+    if not canStart then
+        if idleFor < 15 then
+            if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
+                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+                currentActivity = "Fighting Wave " .. tostring(w)
+            end
+        end
+        return
+    end
+
+    local started = false
+
+    if isKaitun then
+        local kLv = getPlayerLevel(data)
+        local kPwr = getCurrentPower(data)
+        local kNorm = getHighestCleared(rawget(data, "story"))
+        local kHard = getHighestCleared(rawget(data, "storyHard"))
+        local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+        local dlCount = countOwnedDarkLightLegPlus(data)
+        local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
+        local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
+
+        if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 then
+            if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and tryStartStory(data) then
+                started = true
+                if isKaitunV2 then
+                    currentActivity = "Kaitun v2 P1 · Story (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
+                else
+                    currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
+                end
+            else
+                LOOP.storyFailCount += 1
+            end
+        elseif kLv < 55 then
+            if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and kPwr >= 20000 and (now - LOOP.lastRaidAt >= 180) and tryStartRaid(data) then
+                started = true
+                LOOP.lastRaidAt = now
+                currentActivity = "Kaitun · Early Raid Gear (Lv." .. kLv .. "/55)"
+            end
+            if not started then
+                safeFire("Setting", "storyAuto", false)
+                if w ~= LOOP.lastObservedWave then
+                    LOOP.lastObservedWave = w
+                    LOOP.lastWaveAdvanceAt = now
+                elseif F.autoWaveStallReset ~= false and w > 10 and (now - LOOP.lastWaveAdvanceAt) >= 90 then
+                    local snap = math.max(20, w - 5)
+                    safeFire("Setting", "opt", "waveReset", snap)
+                    logBot("Kaitun P2 stall at W" .. w .. " -> reset cap W" .. snap)
+                    LOOP.lastWaveAdvanceAt = now
+                end
+                currentActivity = (isKaitunV2 and "Kaitun v2 · Infinity Lv." or "Kaitun P2 · Leveling Lv.") .. kLv .. "/55 (W" .. w .. ")"
+            end
+        elseif not isKaitunV2 and kHard < 65 and kPwr >= 60000 and LOOP.storyFailCount < 2 then
+            if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and tryStartBossRush(data) then started = true end
+            if not started and (now - LOOP.lastArenaAt >= 150) and tryStartArena() then started = true; LOOP.lastArenaAt = now end
+            if not started and tryStartStory(data) then
+                started = true
+                currentActivity = "Kaitun P3 · Story Push (Lv." .. kLv .. ")"
+            else
+                LOOP.storyFailCount += 1
+            end
+        elseif isKaitunV2 then
+            if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+            if not started then
+                currentActivity = "Kaitun v2 · Spam Raid + 5M Summon (Lv." .. kLv .. ")"
+            end
+        else
+            if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and (now - LOOP.lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; LOOP.lastGuildBossAt = now end
+            if not started and tryStartBossRush(data) then started = true end
+            if not started and (now - LOOP.lastArenaAt >= 150) and tryStartArena() then started = true; LOOP.lastArenaAt = now end
+            if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+            if not started then
+                currentActivity = "Kaitun P4 · Endgame Raid/Gems (W" .. w .. ")"
+            end
+        end
+    elseif primaryMode == "Raid Focus" then
+        if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+        if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+        if not started and tryStartStory(data) then started = true end
+    elseif primaryMode == "Fast Gems" then
+        if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+        if not started and (now - LOOP.lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; LOOP.lastGuildBossAt = now end
+        if not started and tryStartBossRush(data) then started = true end
+        if not started and (now - LOOP.lastArenaAt >= 150) and tryStartArena() then started = true; LOOP.lastArenaAt = now end
+        if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+        if not started and LOOP.storyFailCount < 2 then
+            if tryStartStory(data) then started = true else LOOP.storyFailCount += 1 end
+        end
+        if not started then
+            local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+            currentActivity = "Fast Gems · Infinity W" .. tostring(w)
+        end
+    elseif primaryMode == "Story Push" then
+        if not started and tryStartStory(data) then started = true end
+    elseif primaryMode == "Fast Level (Infinity)" or primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
+        local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+        if w ~= LOOP.lastObservedWave then
+            LOOP.lastObservedWave = w
+            LOOP.lastWaveAdvanceAt = now
+        elseif F.autoWaveStallReset ~= false and w > 10 and (now - LOOP.lastWaveAdvanceAt) >= 90 then
+            local snap = math.max(20, w - 5)
+            safeFire("Setting", "opt", "waveReset", snap)
+            logBot("Wave stall detected at W" .. tostring(w) .. " (>90s) -> reset cap set to W" .. tostring(snap))
+            LOOP.lastWaveAdvanceAt = now
+        end
+        local tag = primaryMode == "Fast Level (Infinity)" and "Fast Level · W"
+            or (primaryMode == "Secret Hunt" and "Secret Hunt · W" or "Infinite Wave · W")
+        currentActivity = tag .. tostring(w)
+    elseif primaryMode == "Events & Rush" then
+        if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+        if not started and (now - LOOP.lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; LOOP.lastGuildBossAt = now end
+        if not started and tryStartBossRush(data) then started = true end
+        if not started and (now - LOOP.lastSideAt >= 35) and tryStartElemRush(data) then started = true; LOOP.lastSideAt = now end
+        if not started and (now - LOOP.lastArenaAt >= 150) and tryStartArena() then started = true; LOOP.lastArenaAt = now end
+        if not started and (now - LOOP.lastRaidAt >= 45) and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+        if not started and tryStartStory(data) then started = true end
+    else
+        local raidInt = math.max(15, tonumber(T.raidIntervalSec) or 60)
+        if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+        if not started and (now - LOOP.lastGuildBossAt >= 300) and tryStartGuildBoss(data) then started = true; LOOP.lastGuildBossAt = now end
+        if not started and tryStartBossRush(data) then started = true end
+        if not started and (now - LOOP.lastSideAt >= 40) and tryStartElemRush(data) then started = true; LOOP.lastSideAt = now end
+        if not started and (now - LOOP.lastArenaAt >= 180) and tryStartArena() then started = true; LOOP.lastArenaAt = now end
+        if not started and (now - LOOP.lastRaidAt >= raidInt) and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
+        if not started and tryStartStory(data) then started = true end
+    end
+
+    if started then LOOP.lastBattleStartAt = now end
+end
+
+-- ============================================================================
+-- MAIN LOOP
+-- ============================================================================
 while true do
     if not data then data = getData() end
     local now = os.clock()
 
     if data then
-        -- 1) AUTO SUMMON (Free daily pull + Banner pull respecting Keep/Power/Budget)
-        if F.autoFreeSummon ~= false then
-            local daily = rawget(data, "daily")
-            if type(daily) == "table" and tonumber(daily.freeAt) and os.time() >= tonumber(daily.freeAt) then
-                local ok, res = safeInvoke("Roll", "free")
-                if ok and type(res) == "table" and res.ok == true then
-                    logBot("Free x10 Summon claimed!")
-                    task.wait(1)
-                    syncBestTeam(data)
-                end
-            end
-        end
+        doSummonStep(data)
 
-        if F.autoSummon then
-            local gems = tonumber(rawget(data, "gems")) or 0
-            local keep = tonumber(T.gemsToKeep) or 0
-            local targetPwr = tonumber(T.summonUntilPower) or 0
-            local budget = tonumber(T.summonBudget) or 0
-            local curPwr = getCurrentPower(data)
-            local banner = tostring(O.summonBanner or "standard")
-            local sniperOn = (F.smartBannerSniper == true)
-
-            if sniperOn and tostring(O.targetMythicCombo or "") == "dark_light_any" then
-                -- Kaitun v2 Dark/Light Mode:
-                --   Early (< 4 Dark/Light Legend+): summon immediately (NO banner filter — Legendaries drop fast!)
-                --   After 4 Dark/Light Legend+: ONLY burst Normal x50 when FeaturedMythic is Dark or Light (NO combo lock, unlimited toward 5M Secret!)
-                local dlCount = countOwnedDarkLightLegPlus(data)
-                if dlCount < 4 then
-                    local pullSize = (gems - keep >= 5000) and 50 or 10
-                    local minCost = (pullSize == 50) and 5000 or 1000
-                    if gems - keep >= minCost and (budget <= 0 or spentGems < budget) then
-                        currentActivity = "Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)"
-                        local ok, res = safeInvoke("Roll", pullSize)
-                        logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) -> " .. serializeShort(res))
-                        if ok and type(res) == "table" and res.ok ~= false then
-                            spentGems += minCost
-                            task.wait(1.15)
-                            syncBestTeam(data)
-                        end
-                    end
-                else
-                    -- Ensure worn Epic+ gears get upgraded to +5 with Gems FIRST before dumping Gems into Dark/Light banner!
-                    local needsGearUp5 = false
-                    if F.autoUpgradeGear then
-                        local gTbl = rawget(data, "gear")
-                        local eTbl = rawget(data, "equip")
-                        if type(gTbl) == "table" and type(eTbl) == "table" then
-                            for _, hid in ipairs(getTeamArray(data)) do
-                                local slots = eTbl[hid]
-                                if type(slots) == "table" then
-                                    for _, gid in pairs(slots) do
-                                        local gv = gTbl[gid]
-                                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 and (tonumber(gv.l) or 0) < 5 then
-                                            needsGearUp5 = true
-                                            break
-                                        end
-                                    end
-                                end
-                                if needsGearUp5 then break end
-                            end
-                        end
-                    end
-                    if needsGearUp5 then
-                        doGearAndBlacksmith(data)
-                        gems = tonumber(rawget(data, "gems")) or gems
-                    end
-                    local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
-                    local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
-                    if #feat > 0 and isDarkLightElem(feat) then
-                        if gems - keep >= 1000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
-                            local didAny = false
-                            for burst = 1, 12 do
-                                local curGems = tonumber(rawget(data, "gems")) or gems
-                                local avail = curGems - keep
-                                if avail < 1000 then break end
-                                if budget > 0 and spentGems >= budget then break end
-                                local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
-                                if liveFeat ~= feat then break end
-                                local pSize = (avail >= 5000) and 50 or 10
-                                local pCost = (pSize == 50) and 5000 or 1000
-                                currentActivity = "DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")"
-                                local ok, res = safeInvoke("Roll", pSize)
-                                if not (ok and type(res) == "table" and res.ok ~= false) then
-                                    logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") stopped -> " .. serializeShort(res))
-                                    break
-                                end
-                                spentGems += pCost
-                                gems = curGems - pCost
-                                didAny = true
-                                if burst == 1 or burst % 5 == 0 then
-                                    logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
-                                end
-                                task.wait(1.15)
-                            end
-                            if didAny then
-                                syncBestTeam(data)
-                                doLevelAndAwaken(data)
-                            end
-                        end
-                    else
-                        local holdSig = "DL|" .. feat .. "|" .. featNext
-                        if lastSniperHoldSig ~= holdSig then
-                            lastSniperHoldSig = holdSig
-                            logBot("Dark/Light Banner Filter: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ")")
-                        end
-                    end
-                end
-            elseif sniperOn then
-                local comboKey = tostring(O.targetMythicCombo or "brothers_nazarick")
-                local targets = SNIPER_TARGETS[comboKey] or SNIPER_TARGETS.brothers_nazarick
-                local missing = {}
-                local missingSet = {}
-                local ownedTargetCount = 0
-                for _, hid in ipairs(targets) do
-                    if isHeroOwned(data, hid) then
-                        ownedTargetCount += 1
-                    else
-                        table.insert(missing, hid)
-                        missingSet[hid] = true
-                    end
-                end
-                local needGoal = (comboKey == "any_missing") and 4 or #targets
-                local legPlusCount = countOwnedLegPlus(data)
-
-                if ownedTargetCount >= needGoal then
-                    -- All target combo Mythics already owned -> save 100% of Gems!
-                    local doneSig = "DONE:" .. comboKey
-                    if lastSniperHoldSig ~= doneSig then
-                        lastSniperHoldSig = doneSig
-                        logBot("Banner Sniper COMPLETE (" .. ownedTargetCount .. "/" .. needGoal .. " target Mythics owned) -> holding all Gems!")
-                    end
-                elseif curPwr < 20000 and legPlusCount < 4 then
-                    -- Stage A: Early Lv 0 bootstrap (don't stall waiting for banner before having a 4-hero starter team)
-                    local pullSize = (gems - keep >= 5000) and 50 or 10
-                    local minCost = (pullSize == 50) and 5000 or 1000
-                    if gems - keep >= minCost and (budget <= 0 or spentGems < budget) then
-                        currentActivity = "Early Summon x" .. pullSize
-                        local ok, res = safeInvoke("Roll", pullSize)
-                        logBot("Early Roll(" .. pullSize .. ", standard) -> " .. serializeShort(res))
-                        if ok and type(res) == "table" and res.ok ~= false then
-                            spentGems += minCost
-                            task.wait(1.15)
-                            syncBestTeam(data)
-                        end
-                    end
-                else
-                    -- Stage B: Smart Banner Sniper (Normal 100-Gem x50 = 5,000 Gems ONLY when FeaturedMythic is a missing target!)
-                    local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
-                    local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
-                    local useBanner = nil
-                    local activeTarget = nil
-                    if #feat > 0 and missingSet[feat] then
-                        useBanner = "standard"
-                        activeTarget = feat
-                    elseif comboKey == "clover_brothers" and (missingSet["antimagic"] or missingSet["windspirit"]) then
-                        useBanner = "cloverrivals"
-                        activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
-                    end
-
-                    if useBanner and gems - keep >= 1000 and (budget <= 0 or spentGems < budget) then
-                        -- Burst Normal x50 (priority) with x10 fallback so even 1K-4.9K leftover Gems roll cleanly inside the 20m window
-                        for burst = 1, 12 do
-                            local curGems = tonumber(rawget(data, "gems")) or gems
-                            local avail = curGems - keep
-                            if avail < 1000 then break end
-                            if budget > 0 and spentGems >= budget then break end
-                            if activeTarget and isHeroOwned(data, activeTarget) then break end
-                            if useBanner == "standard" then
-                                local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
-                                if liveFeat ~= feat then break end
-                            end
-                            local pSize = (avail >= 5000) and 50 or 10
-                            local pCost = (pSize == 50) and 5000 or 1000
-                            currentActivity = "Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")"
-                            local ok, res
-                            if useBanner ~= "standard" then
-                                ok, res = safeInvoke("Roll", pSize, useBanner)
-                            else
-                                ok, res = safeInvoke("Roll", pSize)
-                            end
-                            if not (ok and type(res) == "table" and res.ok ~= false) then
-                                logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") stopped -> " .. serializeShort(res))
-                                break
-                            end
-                            spentGems += pCost
-                            gems = curGems - pCost
-                            if burst == 1 or burst % 5 == 0 then
-                                logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
-                            end
-                            task.wait(1.15)
-                            if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
-                                logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
-                                syncBestTeam(data)
-                                break
-                            end
-                        end
-                    elseif not useBanner then
-                        local holdSig = feat .. "|" .. featNext .. "|" .. table.concat(missing, ",")
-                        if lastSniperHoldSig ~= holdSig then
-                            lastSniperHoldSig = holdSig
-                            logBot("Banner Sniper: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ", Need=" .. table.concat(missing, ",") .. ")")
-                        end
-                    end
-                end
-            else
-                -- Standard / Kaitun v2 Fast Power mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
-                local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
-                local minCost = (pullSize == 50) and 5000 or 1000
-                local maxBurst = (isKaitunV2 and pullSize == 50) and 10 or 1
-                local didAnyPull = false
-                for burst = 1, maxBurst do
-                    local curGems = tonumber(rawget(data, "gems")) or gems
-                    local livePwr = getCurrentPower(data)
-                    if curGems - keep < minCost then break end
-                    if targetPwr > 0 and livePwr >= targetPwr then break end
-                    if budget > 0 and spentGems >= budget then break end
-                    currentActivity = (isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
-                    local ok, res
-                    if banner ~= "standard" and #banner > 0 then
-                        ok, res = safeInvoke("Roll", pullSize, banner)
-                    else
-                        ok, res = safeInvoke("Roll", pullSize)
-                    end
-                    if not (ok and type(res) == "table" and res.ok ~= false) then
-                        logBot("Roll(" .. pullSize .. "," .. banner .. ") stopped -> " .. serializeShort(res))
-                        break
-                    end
-                    spentGems += minCost
-                    gems = curGems - minCost
-                    didAnyPull = true
-                    if burst == 1 or burst % 5 == 0 then
-                        logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
-                    end
-                    task.wait(1.15)
-                end
-                if didAnyPull then
-                    syncBestTeam(data)
-                    if isKaitunV2 then
-                        doLevelAndAwaken(data)
-                    end
-                end
-            end
-        end
-
-        -- 2) CLAIMS, CODES, DAILY & GUILD (every 60s)
-        if now - lastClaimAt >= 60 then
-            lastClaimAt = now
+        if now - LOOP.lastClaimAt >= 60 then
+            LOOP.lastClaimAt = now
             doAutoRedeemCodes(data)
             doClaimsAndDaily(data)
             if F.autoOpenWbBags ~= false and (tonumber(rawget(data, "wbBags")) or 0) > 0 then
@@ -2253,10 +2392,9 @@ while true do
             doGuildMaintenance(data)
         end
 
-        -- 3) UPGRADES, BLACKSMITH, CRESTS, PETS, RAMEN, TAVERN, BOND (45s in Kaitun v2 Power Rush, 90s otherwise)
         local maintInterval = (isKaitunV2 and getCurrentPower(data) < 200000) and 45 or 90
-        if now - lastMaintAt >= maintInterval then
-            lastMaintAt = now
+        if now - LOOP.lastMaintAt >= maintInterval then
+            LOOP.lastMaintAt = now
             syncBestTeam(data)
             doLevelAndAwaken(data)
             doGearAndBlacksmith(data)
@@ -2267,174 +2405,7 @@ while true do
             doBondFocus(data)
         end
 
-        -- 4) MODE-AWARE BATTLE SCHEDULER (only starts when idle >= 15s so active fights never interrupt!)
-        local idleFor = now - lastBattleEventAt
-        local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 12 or 20
-        local canStart = (now - joinedAt >= 12) and (idleFor >= 15) and (now - lastBattleStartAt >= minGap)
-
-        if canStart then
-            local started = false
-
-            if isKaitun then
-                -- ================================================================
-                -- KAITUN 4-PHASE FULL PROGRESSION (Lv 0 -> Lv 55 Codes -> Raid Meta)
-                -- ================================================================
-                local kLv = getPlayerLevel(data)
-                local kPwr = getCurrentPower(data)
-                local kNorm = getHighestCleared(rawget(data, "story"))
-                local kHard = getHighestCleared(rawget(data, "storyHard"))
-                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-
-                local dlCount = countOwnedDarkLightLegPlus(data)
-                local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
-                local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
-
-                if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and storyFailCount < 3 then
-                    -- PHASE 1:
-                    --   Kaitun v2: Push Story Normal until 4 Dark/Light Legend+ heroes AND >= 2 Epic (Ungu) gear on each team hero!
-                    --   Kaitun v1: Quick Early Story Push (Lv 0 -> Lv 15)
-                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                    if not started and tryStartStory(data) then
-                        started = true
-                        if isKaitunV2 then
-                            currentActivity = "Kaitun v2 P1 · Story (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
-                        else
-                            currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
-                        end
-                    else
-                        storyFailCount += 1
-                    end
-                elseif kLv < 55 then
-                    -- PHASE 2: Fast Level Sprint in Infinity (Lv 0/15 -> Lv 55) -> unlocks 1.4M FREE GEMS + 300K ORE + 3.5K CRESTS from codes!
-                    -- Also slip in periodic Raid Boss runs (every 3m once Power >= 20K) to pick up Raid Legendary/Mythic Gear early!
-                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                    if not started and kPwr >= 20000 and (now - lastRaidAt >= 180) and tryStartRaid(data) then
-                        started = true
-                        lastRaidAt = now
-                        currentActivity = "Kaitun · Early Raid Gear (Lv." .. kLv .. "/55)"
-                    end
-                    if not started then
-                        safeFire("Setting", "storyAuto", false)
-                        if w ~= lastObservedWave then
-                            lastObservedWave = w
-                            lastWaveAdvanceAt = now
-                        elseif F.autoWaveStallReset ~= false and w > 10 and (now - lastWaveAdvanceAt) >= 90 then
-                            local snap = math.max(20, w - 5)
-                            safeFire("Setting", "opt", "waveReset", snap)
-                            logBot("Kaitun P2 stall at W" .. w .. " -> reset cap W" .. snap)
-                            lastWaveAdvanceAt = now
-                        end
-                        currentActivity = (isKaitunV2 and "Kaitun v2 · Infinity Lv." or "Kaitun P2 · Leveling Lv.") .. kLv .. "/55 (W" .. w .. ")"
-                    end
-                elseif not isKaitunV2 and kHard < 65 and kPwr >= 60000 and storyFailCount < 2 then
-                    -- PHASE 3 (Kaitun v1): Post-Code Story Push (Normal/Hard) + WB + Boss Rush + Arena
-                    if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                    if not started and tryStartBossRush(data) then started = true end
-                    if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
-                    if not started and tryStartStory(data) then
-                        started = true
-                        currentActivity = "Kaitun P3 · Story Push (Lv." .. kLv .. ")"
-                    else
-                        storyFailCount += 1
-                    end
-                elseif isKaitunV2 then
-                    -- PHASE 3 (Kaitun v2 — 5M Secret Rush): Lv 55+ -> PURE SPAM RAID BOSS (Gems + Gear) + WB, zero wasted side detours!
-                    if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                    if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
-                    if not started then
-                        currentActivity = "Kaitun v2 · Spam Raid + 5M Summon (Lv." .. kLv .. ")"
-                    end
-                else
-                    -- PHASE 4 (Kaitun v1): Endgame Fast Gems Farmer (World Boss -> Raid Nightmare -> Boss Rush -> Guild Boss -> Arena -> Infinity)
-                    if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                    if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
-                    if not started and tryStartBossRush(data) then started = true end
-                    if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
-                    if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
-                    if not started then
-                        currentActivity = "Kaitun P4 · Endgame Raid/Gems (W" .. w .. ")"
-                    end
-                end
-
-            elseif primaryMode == "Raid Focus" then
-                -- Continuous Raid priority (selected bosses + difficulty + party mode)
-                if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then
-                    started = true; lastSideAt = now
-                end
-                if not started and tryStartRaid(data) then
-                    started = true; lastRaidAt = now
-                end
-                if not started and tryStartStory(data) then
-                    started = true
-                end
-
-            elseif primaryMode == "Fast Gems" then
-                -- Real F2P/Farmer Meta Gems engine: World Boss -> Raid (Nightmare/Auto-Safe, primary Gems/hr!) -> Boss Rush -> Guild Boss -> Arena -> Story Push -> Infinity
-                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
-                if not started and tryStartBossRush(data) then started = true end
-                if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
-                if not started and tryStartRaid(data) then started = true; lastRaidAt = now end
-                if not started and storyFailCount < 2 then
-                    if tryStartStory(data) then
-                        started = true
-                    else
-                        storyFailCount += 1
-                    end
-                end
-                if not started then
-                    local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-                    currentActivity = "Fast Gems · Infinity W" .. tostring(w)
-                end
-
-            elseif primaryMode == "Story Push" then
-                if not started and tryStartStory(data) then started = true end
-
-            elseif primaryMode == "Fast Level (Infinity)" or primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
-                -- Stay locked in Infinite Wave for maximum XP/kills per minute (zero Story/Raid lobby overhead!)
-                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-                if w ~= lastObservedWave then
-                    lastObservedWave = w
-                    lastWaveAdvanceAt = now
-                elseif F.autoWaveStallReset ~= false and w > 10 and (now - lastWaveAdvanceAt) >= 90 then
-                    -- Stuck on tanky wave >90s -> lower waveReset temporarily to snap back to fast one-shot waves
-                    local snap = math.max(20, w - 5)
-                    safeFire("Setting", "opt", "waveReset", snap)
-                    logBot("Wave stall detected at W" .. tostring(w) .. " (>90s) -> reset cap set to W" .. tostring(snap))
-                    lastWaveAdvanceAt = now
-                end
-                local tag = primaryMode == "Fast Level (Infinity)" and "Fast Level · W"
-                    or (primaryMode == "Secret Hunt" and "Secret Hunt · W" or "Infinite Wave · W")
-                currentActivity = tag .. tostring(w)
-
-            elseif primaryMode == "Events & Rush" then
-                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                if not started and (now - lastGuildBossAt >= 240) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
-                if not started and tryStartBossRush(data) then started = true end
-                if not started and (now - lastSideAt >= 35) and tryStartElemRush(data) then started = true; lastSideAt = now end
-                if not started and (now - lastArenaAt >= 150) and tryStartArena() then started = true; lastArenaAt = now end
-                if not started and (now - lastRaidAt >= 45) and tryStartRaid(data) then started = true; lastRaidAt = now end
-                if not started and tryStartStory(data) then started = true end
-
-            else
-                -- Auto Balanced (default smart rotation)
-                local raidInt = math.max(15, tonumber(T.raidIntervalSec) or 60)
-                if not started and (now - lastSideAt >= 45) and tryStartWorldBoss() then started = true; lastSideAt = now end
-                if not started and (now - lastGuildBossAt >= 300) and tryStartGuildBoss(data) then started = true; lastGuildBossAt = now end
-                if not started and tryStartBossRush(data) then started = true end
-                if not started and (now - lastSideAt >= 40) and tryStartElemRush(data) then started = true; lastSideAt = now end
-                if not started and (now - lastArenaAt >= 180) and tryStartArena() then started = true; lastArenaAt = now end
-                if not started and (now - lastRaidAt >= raidInt) and tryStartRaid(data) then started = true; lastRaidAt = now end
-                if not started and tryStartStory(data) then started = true end
-            end
-
-            if started then lastBattleStartAt = now end
-        elseif idleFor < 15 then
-            if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
-                local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-                currentActivity = "Fighting Wave " .. tostring(w)
-            end
-        end
+        doBattleStep(data, now)
     end
 
     task.wait(DELAY)
