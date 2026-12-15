@@ -3463,7 +3463,11 @@ function renderVault() {
         const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
         proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
       } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
-        if (smGw && smGw.configured) {
+        const vObj = vaults.find((v) => v.id === a.vault_id);
+        const vCcs = vObj?.proxy_countries || [];
+        if (a.vault_proxy_mode === "countries" && vCcs.length > 0) {
+          proxyHtml = `<span class="nf-proxy-badge" title="Smart Proxy (${escHtml(vCcs.join(", "))})">Smart · ${escHtml(vCcs.slice(0, 2).join(","))}</span>`;
+        } else if (smGw && smGw.configured) {
           const ccLbl = smGw.default_country || "ID";
           proxyHtml = `<span class="nf-proxy-badge" title="Smart Residential Sticky (1 IP/account)">Smart · ${escHtml(ccLbl)}</span>`;
         } else {
@@ -5098,6 +5102,56 @@ function applyPremiumPreset(key) {
   if (cEl) cEl.value = String(p.cost);
 }
 
+async function toggleSmartRegionCard(code) {
+  const cc = String(code || "").toUpperCase();
+  if (!cc) return;
+  const rfSel = document.getElementById("spRegionFolderSelect");
+  const selVal = rfSel?.value || "ALL";
+  const vaults = state?.vaults || [];
+  const targetVault = selVal === "ALL" ? vaults[0] || null : vaults.find((v) => String(v.id) === selVal) || null;
+  const curList =
+    targetVault && targetVault.proxy_mode === "countries"
+      ? (targetVault.proxy_countries || []).map((x) => String(x).toUpperCase())
+      : [];
+  const set = new Set(curList);
+  if (set.has(cc)) set.delete(cc);
+  else set.add(cc);
+  const next = [...set];
+  try {
+    await api("/api/smart-proxy/select-region", {
+      method: "POST",
+      body: JSON.stringify({
+        vault_id: selVal === "ALL" ? null : Number(selVal),
+        mode: next.length > 0 ? "countries" : "smart",
+        countries: next,
+      }),
+    });
+    showToast(next.length > 0 ? `Smart Proxy region: ${next.join(", ")}` : "Smart Proxy: Auto (Best)");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function setSmartRegionAuto() {
+  const rfSel = document.getElementById("spRegionFolderSelect");
+  const selVal = rfSel?.value || "ALL";
+  try {
+    await api("/api/smart-proxy/select-region", {
+      method: "POST",
+      body: JSON.stringify({
+        vault_id: selVal === "ALL" ? null : Number(selVal),
+        mode: "smart",
+        countries: [],
+      }),
+    });
+    showToast("Smart Proxy set to Auto (Best).");
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 async function saveSmartGateway() {
   const payload = {
     provider_name: document.getElementById("smartGwNameInput")?.value.trim() || "FlameProxies Residential",
@@ -5256,13 +5310,39 @@ function renderProxies() {
 
   const gw = sp.gateway || {};
   const gwOn = !!gw.configured;
+  const vaults = state.vaults || [];
+
+  // Sync Smart Proxy Region Folder selector
+  const rfSel = document.getElementById("spRegionFolderSelect");
+  if (rfSel) {
+    const prevRf = rfSel.value;
+    const rfOpts =
+      `<option value="ALL">All Folders (${vaults.length})</option>` +
+      vaults.map((v) => `<option value="${v.id}">${escHtml(v.name)}</option>`).join("");
+    if (rfSel.innerHTML !== rfOpts) {
+      rfSel.innerHTML = rfOpts;
+      if (prevRf && [...rfSel.options].some((o) => o.value === prevRf)) rfSel.value = prevRf;
+    }
+  }
+  const selFolderVal = rfSel?.value || "ALL";
+  const targetVault = selFolderVal === "ALL" ? vaults[0] || null : vaults.find((v) => String(v.id) === selFolderVal) || null;
+  const isCustomRegionMode = targetVault && targetVault.proxy_mode === "countries" && (targetVault.proxy_countries || []).length > 0;
+  const activeRegionSet = new Set(isCustomRegionMode ? (targetVault.proxy_countries || []).map((c) => String(c).toUpperCase()) : []);
+
+  const autoBtn = document.getElementById("btnSpAutoRegion");
+  if (autoBtn) {
+    autoBtn.classList.toggle("btn-cyan", !isCustomRegionMode);
+    autoBtn.classList.toggle("btn-ghost", isCustomRegionMode);
+  }
 
   setTxt("customProxyTabCnt", customList.length);
-  setTxt("spKpiPool", gwOn ? "Unlimited" : (sp.smart_count || 0));
+  setTxt("spKpiPool", gwOn ? (isOwner ? "Unlimited" : "Included") : (sp.smart_count || 0));
   setTxt(
     "spKpiPoolSub",
     gwOn
-      ? `Residential Sticky · ${gw.default_country || "ID"}${isOwner && gw.quota_gb > 0 ? ` · ${gw.left_gb.toFixed(2)}/${gw.quota_gb} GB` : ""}`
+      ? isOwner
+        ? `Residential Sticky · ${gw.default_country || "ID"}${gw.quota_gb > 0 ? ` · ${gw.left_gb.toFixed(2)}/${gw.quota_gb} GB` : ""}`
+        : "Free · 1 IP per account"
       : isOwner
       ? `${sp.smart_enabled || 0} enabled · bridge :${sp.bridge_port || "-"}`
       : `${sp.smart_enabled || 0} nodes active`
@@ -5283,7 +5363,21 @@ function renderProxies() {
       : "Smart Pool: Standby"
   );
   setTxt("spKpiAssigned", sp.accounts_assigned || 0);
-  setTxt("spKpiTraffic", fmtBytes(sp.total_bytes || 0));
+  if (isOwner) {
+    setTxt("spKpi4Label", "Quota & Traffic");
+    setTxt("spKpiTraffic", fmtBytes(sp.total_bytes || 0));
+    setTxt(
+      "spKpi4Sub",
+      gwOn && gw.quota_gb > 0
+        ? `${gw.left_gb.toFixed(2)} of ${gw.quota_gb} GB left (Owner only)`
+        : "sign-in & API only (game direct)"
+    );
+  } else {
+    setTxt("spKpi4Label", "Selected Region");
+    const regTxt = isCustomRegionMode ? [...activeRegionSet].join(", ") : `Auto (${gw.default_country || "ID"})`;
+    setTxt("spKpiTraffic", regTxt);
+    setTxt("spKpi4Sub", "Click any region or country below");
+  }
   setTxt(
     "spBridgePill",
     isOwner
@@ -5292,20 +5386,21 @@ function renderProxies() {
         : sp.bridge_port
         ? `Local Bridge :${sp.bridge_port}`
         : "Bridge: starting..."
-      : "Smart routing active"
+      : ""
   );
 
-  // Country Congestion Grid
+  // Interactive Region & Country Picker Grid
   const cGrid = document.getElementById("spCountryGrid");
   if (cGrid) {
     const countries = sp.countries || [];
     const cHtml = countries
       .map((c) => {
         const cls = (c.status || "None").toLowerCase();
+        const isSel = activeRegionSet.has(String(c.code).toUpperCase());
         const pingTxt = c.avg_ping_ms > 0 ? ` · ${c.avg_ping_ms}ms` : "";
-        const subLbl = c.gateway ? "Residential pool" : `${c.count} node${pingTxt}`;
+        const subLbl = c.gateway ? "Residential" : `${c.count} node${pingTxt}`;
         return `
-        <div class="nf-country-card ${c.count > 0 ? "has-nodes" : ""}">
+        <div class="nf-country-card clickable ${c.count > 0 ? "has-nodes" : ""} ${isSel ? "selected" : ""}" onclick="toggleSmartRegionCard('${escHtml(c.code)}')">
           <div class="nf-country-left">
             <span class="nf-cc-badge">${escHtml(c.code)}</span>
             <div style="min-width:0;">
@@ -5313,7 +5408,7 @@ function renderProxies() {
               <div class="muted-xs mono">${subLbl}</div>
             </div>
           </div>
-          <span class="nf-load-pill ${escHtml(cls)}">${escHtml(c.status)}</span>
+          <span class="nf-load-pill ${isSel ? "quiet" : escHtml(cls)}">${isSel ? "Selected" : escHtml(c.status)}</span>
         </div>`;
       })
       .join("");

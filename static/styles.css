@@ -2735,8 +2735,22 @@ body:not(.is-owner) .nf-owner-only {
   transition: border-color 0.15s ease;
 }
 .nf-country-card.has-nodes {
-  border-color: rgba(16, 185, 129, 0.28);
-  background: rgba(16, 185, 129, 0.04);
+  border-color: rgba(16, 185, 129, 0.24);
+  background: rgba(16, 185, 129, 0.035);
+}
+.nf-country-card.clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+.nf-country-card.clickable:hover {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.08);
+  transform: translateY(-1px);
+}
+.nf-country-card.selected {
+  border-color: #10b981 !important;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 182, 212, 0.1)) !important;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35);
 }
 .nf-country-left {
   display: flex;

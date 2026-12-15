@@ -808,25 +808,33 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
             + (1 if smart_gw_configured else 0)
         ),
         "accounts_assigned": smart_protected,
-        "total_bytes": sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes + smart_gw_bytes,
+        "total_bytes": (sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes + smart_gw_bytes) if is_owner else 0,
         "urnetwork_connected": (ur_cfg is not None) if is_owner else False,
         "urnetwork_meta": (ur_cfg or {}).get("meta", {}) if is_owner else {},
         "countries": countries_summary,
-        "gateway": {
-            "configured": smart_gw_configured,
-            "provider_name": (smart_gw_meta.get("provider_name") or "Smart Residential") if is_owner else "Smart Proxy",
-            "display_host": (smart_gw_meta.get("display_host") or "") if is_owner else "",
-            "default_country": smart_gw_meta.get("default_country") or "ID",
-            "session_ttl_min": int(smart_gw_meta.get("session_ttl_min") or 1440),
-            "quota_gb": smart_gw_quota_gb if is_owner else 0.0,
-            "bytes_used": smart_gw_bytes if is_owner else 0,
-            "used_gb": smart_gw_used_gb if is_owner else 0.0,
-            "left_gb": smart_gw_left_gb if is_owner else 0.0,
-            "cost_per_gb": float(smart_gw_meta.get("cost_per_gb") or 0.50) if is_owner else 0.0,
-            "last_ping_ms": float(smart_gw_meta.get("last_ping_ms") or 0.0),
-            "last_exit_ip": (smart_gw_meta.get("last_exit_ip") or "") if is_owner else "",
-            "last_country": smart_gw_meta.get("last_country") or "",
-        },
+        "gateway": (
+            {
+                "configured": smart_gw_configured,
+                "provider_name": smart_gw_meta.get("provider_name") or "Smart Residential",
+                "display_host": smart_gw_meta.get("display_host") or "",
+                "default_country": smart_gw_meta.get("default_country") or "ID",
+                "session_ttl_min": int(smart_gw_meta.get("session_ttl_min") or 1440),
+                "quota_gb": smart_gw_quota_gb,
+                "bytes_used": smart_gw_bytes,
+                "used_gb": smart_gw_used_gb,
+                "left_gb": smart_gw_left_gb,
+                "cost_per_gb": float(smart_gw_meta.get("cost_per_gb") or 0.50),
+                "last_ping_ms": float(smart_gw_meta.get("last_ping_ms") or 0.0),
+                "last_exit_ip": smart_gw_meta.get("last_exit_ip") or "",
+                "last_country": smart_gw_meta.get("last_country") or "",
+            }
+            if is_owner
+            else {
+                "configured": smart_gw_configured,
+                "default_country": smart_gw_meta.get("default_country") or "ID",
+                "included": True,
+            }
+        ),
         "premium": {
             "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
             "provider_name": prem_meta.get("provider_name") or "Not configured",
@@ -2008,6 +2016,33 @@ async def delete_smart_gateway_api(request: Request):
     db.delete_provider_config("smart_gateway")
     fleet.push_event("info", "[Owner] Smart Proxy Gateway dihapus.")
     return {"ok": True}
+
+
+@app.post("/api/smart-proxy/select-region")
+async def select_smart_region_api(payload: dict[str, Any], request: Request):
+    """Allow any user to pick Auto or specific Country/Region(s) for their own folder(s) on free Smart Proxy."""
+    user = _require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
+    vault_id = payload.get("vault_id")
+    mode = "countries" if payload.get("mode") == "countries" else "smart"
+    raw_cc = payload.get("countries") or []
+    countries = [str(c).strip().upper() for c in raw_cc if str(c).strip()][:12]
+    if mode == "countries" and not countries:
+        mode = "smart"
+
+    user_vaults = db.list_vaults(user_id=uid)
+    targets = [v for v in user_vaults if vault_id is None or int(v["id"]) == int(vault_id)]
+    if not targets:
+        raise HTTPException(status_code=404, detail="Folder tidak ditemukan.")
+
+    import json as _json
+    with db.get_conn() as conn:
+        for v in targets:
+            conn.execute(
+                "UPDATE vaults SET proxy_mode = ?, proxy_countries_json = ? WHERE id = ?",
+                (mode, _json.dumps(countries), int(v["id"])),
+            )
+    return {"ok": True, "updated": len(targets), "mode": mode, "countries": countries}
 
 
 def _validate_vault_scope(vault_id: int | None, uid: int | None) -> tuple[int | None, str]:

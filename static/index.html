@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216d" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -877,9 +877,9 @@
         <div class="ws-ts-header" style="margin-bottom:16px;">
           <div>
             <h1 class="ws-ts-title">Smart Proxy</h1>
-            <p class="ws-ts-sub">Automatic sticky proxy pool with health checks and failover per account.</p>
+            <p class="ws-ts-sub">Included free with your tabs — automatic 1-IP-per-account sticky residential routing. Pick any region or country below.</p>
           </div>
-          <div class="btn-group">
+          <div class="btn-group nf-owner-only">
             <button class="btn btn-ghost btn-sm" id="btnSpreadSmart" onclick="spreadAccountsProxies()">Spread Evenly</button>
             <button class="btn btn-cyan btn-sm" id="btnTestSmartProxies" onclick="testProxiesNow('smart')">Test Pool</button>
           </div>
@@ -887,14 +887,14 @@
 
         <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px;">
           <div class="ws-kpi-card active">
-            <div class="ws-kpi-label">Smart Pool</div>
-            <div class="ws-kpi-val mono text-emerald" id="spKpiPool">0</div>
-            <div class="ws-kpi-sub mono" id="spKpiPoolSub">0 enabled · bridge ready</div>
+            <div class="ws-kpi-label">Smart Proxy</div>
+            <div class="ws-kpi-val mono text-emerald" id="spKpiPool">Included</div>
+            <div class="ws-kpi-sub mono" id="spKpiPoolSub">Free · 1 IP per account</div>
           </div>
           <div class="ws-kpi-card">
-            <div class="ws-kpi-label">Healthy Proxies</div>
-            <div class="ws-kpi-val mono text-cyan" id="spKpiHealthy">0</div>
-            <div class="ws-kpi-sub mono" id="spKpiUrStatus">URnetwork: Not connected</div>
+            <div class="ws-kpi-label">Status</div>
+            <div class="ws-kpi-val mono text-cyan" id="spKpiHealthy">Active</div>
+            <div class="ws-kpi-sub mono" id="spKpiUrStatus">Smart Pool: Online</div>
           </div>
           <div class="ws-kpi-card">
             <div class="ws-kpi-label">Accounts Protected</div>
@@ -902,20 +902,24 @@
             <div class="ws-kpi-sub">sticky per-account binding</div>
           </div>
           <div class="ws-kpi-card">
-            <div class="ws-kpi-label">Web Traffic</div>
-            <div class="ws-kpi-val mono" id="spKpiTraffic">0 MB</div>
-            <div class="ws-kpi-sub">sign-in &amp; API only (game direct)</div>
+            <div class="ws-kpi-label" id="spKpi4Label">Region Mode</div>
+            <div class="ws-kpi-val mono" id="spKpiTraffic">Auto</div>
+            <div class="ws-kpi-sub" id="spKpi4Sub">Click any region below to switch</div>
           </div>
         </div>
 
-        <!-- Country Congestion / Availability Grid -->
+        <!-- Interactive Region & Country Picker Grid -->
         <div class="card" style="margin-bottom:18px;">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap;gap:10px;">
             <div>
-              <h2 class="card-title">Country Availability</h2>
-              <p class="card-subtitle">Live load per region. Choose Smart Proxy or specific countries in any folder's settings.</p>
+              <h2 class="card-title">Region &amp; Country</h2>
+              <p class="card-subtitle">Click any region or country below to route your folder through it. Select multiple to spread across them.</p>
             </div>
-            <span class="mono muted-xs" id="spBridgePill">Bridge: active</span>
+            <div class="btn-group" style="align-items:center;">
+              <select id="spRegionFolderSelect" class="input-sm" style="width:160px;" onchange="renderProxies()"></select>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnSpAutoRegion" onclick="setSmartRegionAuto()">Auto (Best)</button>
+              <span class="mono muted-xs nf-owner-only" id="spBridgePill">Active</span>
+            </div>
           </div>
           <div id="spCountryGrid" class="nf-country-grid"></div>
         </div>
@@ -1851,6 +1855,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261216c"></script>
+  <script src="/static/app.js?v=20261216d"></script>
 </body>
 </html>

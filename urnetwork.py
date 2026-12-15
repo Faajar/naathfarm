@@ -19,21 +19,24 @@ import urllib.request
 UR_API_BASE = "https://api.bringyour.com"
 
 POPULAR_COUNTRIES: list[dict[str, str]] = [
-    {"code": "SG", "name": "Singapore", "query": "Singapore"},
-    {"code": "JP", "name": "Japan", "query": "Japan"},
+    {"code": "ASIA", "name": "Asia (All)", "query": "Asia"},
     {"code": "ID", "name": "Indonesia", "query": "Indonesia"},
+    {"code": "SG", "name": "Singapore", "query": "Singapore"},
+    {"code": "MY", "name": "Malaysia", "query": "Malaysia"},
+    {"code": "JP", "name": "Japan", "query": "Japan"},
+    {"code": "KR", "name": "South Korea", "query": "South Korea"},
+    {"code": "TH", "name": "Thailand", "query": "Thailand"},
+    {"code": "VN", "name": "Vietnam", "query": "Vietnam"},
+    {"code": "PH", "name": "Philippines", "query": "Philippines"},
     {"code": "US", "name": "United States", "query": "United States"},
+    {"code": "EU", "name": "Europe (All)", "query": "Europe"},
     {"code": "NL", "name": "Netherlands", "query": "Netherlands"},
     {"code": "DE", "name": "Germany", "query": "Germany"},
     {"code": "GB", "name": "United Kingdom", "query": "United Kingdom"},
     {"code": "AU", "name": "Australia", "query": "Australia"},
-    {"code": "KR", "name": "South Korea", "query": "South Korea"},
     {"code": "CA", "name": "Canada", "query": "Canada"},
     {"code": "FR", "name": "France", "query": "France"},
     {"code": "BR", "name": "Brazil", "query": "Brazil"},
-    {"code": "TH", "name": "Thailand", "query": "Thailand"},
-    {"code": "VN", "name": "Vietnam", "query": "Vietnam"},
-    {"code": "PH", "name": "Philippines", "query": "Philippines"},
 ]
 
 
