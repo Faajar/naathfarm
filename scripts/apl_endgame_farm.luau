@@ -404,12 +404,16 @@ local function applyPatchOps(root)
                     cur = cur[seg]
                 end
                 local leaf = op[2][#op[2]]
-                if #op >= 4 and (type(cur[leaf]) == "table" or leaf == "story" or leaf == "storyHard" or leaf == "storyNight" or leaf == "storyAbyss" or leaf == "gear" or leaf == "equip" or leaf == "owned") then
+                local isMapLeaf = (leaf == "story" or leaf == "storyHard" or leaf == "storyNight" or leaf == "storyAbyss" or leaf == "gear" or leaf == "equip" or leaf == "owned" or leaf == "petBag" or leaf == "out" or leaf == "hold")
+                if #op >= 4 and (type(cur[leaf]) == "table" or isMapLeaf) then
                     if type(cur[leaf]) ~= "table" then cur[leaf] = {} end
                     cur[leaf][op[3]] = op[4]
+                elseif type(cur[leaf]) == "table" and isMapLeaf and type(op[3]) == "string" and op[4] == nil then
+                    -- Replicator map-key deletion (trailing nil makes #op == 3 in Luau!)
+                    cur[leaf][op[3]] = nil
                 else
                     -- Never overwrite a known table field with a scalar index by mistake
-                    if not (type(cur[leaf]) == "table" and type(op[3]) ~= "table" and (leaf == "story" or leaf == "storyHard" or leaf == "storyNight" or leaf == "storyAbyss" or leaf == "gear" or leaf == "equip" or leaf == "owned")) then
+                    if not (type(cur[leaf]) == "table" and type(op[3]) ~= "table" and isMapLeaf) then
                         cur[leaf] = op[3]
                     end
                 end
@@ -639,14 +643,9 @@ end
 
 local partyRE = Remotes and Remotes:FindFirstChild("Party")
 if partyRE and partyRE.OnClientEvent then
-    local _pDiag = 0
     table.insert(_HOT.conns, partyRE.OnClientEvent:Connect(function(a1, a2)
         if _G.__NAATH_GEN ~= _HOT.gen then return end
         local st, tbl = parseRemoteArgs(a1, a2)
-        if BATTLE_STATE.kind == "raid" and _pDiag < 3 then
-            _pDiag += 1
-            logBot("[RAID_EV] Party#" .. _pDiag .. " a1=" .. serializeShort(a1) .. " a2=" .. serializeShort(a2))
-        end
         local innerSt = (type(tbl) == "table") and tostring(tbl.state or tbl.op or ""):lower() or ""
         local winVal = (type(tbl) == "table") and tbl.win or nil
         if st == "fight" or innerSt == "fight" then
@@ -670,17 +669,11 @@ end
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
-    local _bDiag = 0
-    local _bSkip = { bstats = true, st = true, energy = true, gearcd = true, hit = true, dmg = true, atk = true, ult = true, hp = true, pos = true, anim = true, cast = true, buff = true, fx = true, proj = true, tick = true, move = true, cd = true, shield = true, heal = true, status = true, spawn = true, die = true, death = true }
     table.insert(_HOT.conns, battleRE.OnClientEvent:Connect(function(a1, a2)
         if _G.__NAATH_GEN ~= _HOT.gen then return end
         lastBattleEventAt = os.clock()
         battleCount += 1
         local opStr, tbl = parseRemoteArgs(a1, a2)
-        if BATTLE_STATE.kind == "raid" and not _bSkip[opStr] and _bDiag < 3 then
-            _bDiag += 1
-            logBot("[RAID_EV] Battle#" .. _bDiag .. " op=" .. tostring(opStr) .. " a2=" .. serializeShort(a2))
-        end
         local payload = type(tbl) == "table" and tbl or {}
         local ended = (
             payload.win ~= nil or payload.done == true or payload.drops ~= nil
@@ -2636,13 +2629,22 @@ local function doAuctionHouse(data)
                 logBot("Auction spam snipe #" .. tostring(AUC_STATE.snipeTries) .. " (" .. pick.label .. ") masih full, lanjut spam...")
             end
         else
-            AUC_STATE.snipingFull = false
-            AUC_STATE.snipeTries = 0
-            AUC_STATE.waitStreak = 0
-            AUC_STATE.cooldownUntil = now + 60
-            if AUC_STATE.lastSkipSig ~= ("err:" .. msg) then
-                AUC_STATE.lastSkipSig = "err:" .. msg
-                logBot("Auction list (" .. pick.label .. ") ditolak -> " .. msg .. " | res=" .. serializeShort(res))
+            local isStaleItem = low:find("don't have") or low:find("dont have") or low:find("not found")
+            if isStaleItem then
+                if pick.k == "gear" and type(data.gear) == "table" then data.gear[pick.id] = nil end
+                if pick.k == "pet" and type(data.petBag) == "table" then data.petBag[pick.id] = nil end
+                AUC_STATE.lastSkipSig = ""
+                AUC_STATE.cooldownUntil = now + 2.4
+                logBot("Auction: hapus ghost ID " .. tostring(pick.id) .. " (" .. pick.label .. ") dari cache -> lanjut item berikutnya!")
+            else
+                AUC_STATE.snipingFull = false
+                AUC_STATE.snipeTries = 0
+                AUC_STATE.waitStreak = 0
+                AUC_STATE.cooldownUntil = now + 60
+                if AUC_STATE.lastSkipSig ~= ("err:" .. msg) then
+                    AUC_STATE.lastSkipSig = "err:" .. msg
+                    logBot("Auction list (" .. pick.label .. ") ditolak -> " .. msg .. " | res=" .. serializeShort(res))
+                end
             end
         end
     end
