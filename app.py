@@ -835,24 +835,33 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
                 "included": True,
             }
         ),
-        "premium": {
-            "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
-            "provider_name": prem_meta.get("provider_name") or "Not configured",
-            "display_host": prem_meta.get("display_host") or "",
-            "default_country": prem_meta.get("default_country") or "SG",
-            "session_ttl_min": int(prem_meta.get("session_ttl_min") or 60),
-            "quota_gb": prem_quota_gb,
-            "bytes_used": prem_bytes,
-            "used_gb": prem_used_gb,
-            "left_gb": prem_left_gb,
-            "cost_per_gb": float(prem_meta.get("cost_per_gb") or 0.70),
-            "depletion_mode": prem_meta.get("depletion_mode") or "fallback_standard",
-            "last_ping_ms": float(prem_meta.get("last_ping_ms") or 0.0),
-            "last_exit_ip": prem_meta.get("last_exit_ip") or "",
-            "last_country": prem_meta.get("last_country") or "",
-            "accounts_total": prem_accounts,
-            "accounts_running": prem_running,
-        },
+        "premium": (
+            {
+                "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
+                "provider_name": prem_meta.get("provider_name") or "Not configured",
+                "display_host": prem_meta.get("display_host") or "",
+                "default_country": prem_meta.get("default_country") or "SG",
+                "session_ttl_min": int(prem_meta.get("session_ttl_min") or 60),
+                "quota_gb": prem_quota_gb,
+                "bytes_used": prem_bytes,
+                "used_gb": prem_used_gb,
+                "left_gb": prem_left_gb,
+                "cost_per_gb": float(prem_meta.get("cost_per_gb") or 0.70),
+                "depletion_mode": prem_meta.get("depletion_mode") or "fallback_standard",
+                "last_ping_ms": float(prem_meta.get("last_ping_ms") or 0.0),
+                "last_exit_ip": prem_meta.get("last_exit_ip") or "",
+                "last_country": prem_meta.get("last_country") or "",
+                "accounts_total": prem_accounts,
+                "accounts_running": prem_running,
+            }
+            if is_owner
+            else {
+                "configured": prem_cfg is not None and bool(prem_cfg.get("encrypted_secret")),
+                "default_country": prem_meta.get("default_country") or "SG",
+                "accounts_total": prem_accounts,
+                "accounts_running": prem_running,
+            }
+        ),
     }
 
     vaults_list = db.list_vaults(user_id=uid)
@@ -1132,7 +1141,7 @@ async def remove_issue_accounts(request: Request, vault_id: int | None = None):
             await fleet.stop_account(acc["id"], silent=True)
             if db.delete_account(acc["id"]):
                 removed += 1
-    fleet.push_event("info", f"Menghapus {removed} akun bermasalah dari Vault.")
+    fleet.push_event("info", f"Menghapus {removed} akun bermasalah dari Folder.")
     return {"removed": removed}
 
 
@@ -1404,7 +1413,7 @@ async def create_vault_api(payload: VaultPayload, request: Request):
             notes=payload.notes,
             user_id=user["id"] if user["id"] > 0 else None,
         )
-        fleet.push_event("success", f"Vault baru '{payload.name}' dibuat ({payload.proxy_mode} proxy).")
+        fleet.push_event("success", f"Folder baru '{payload.name}' dibuat ({payload.proxy_mode} proxy).")
         return {"id": vid}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1437,10 +1446,10 @@ async def delete_vault_api(vault_id: int, request: Request, delete_accounts: boo
     _check_vault_access(user, db.get_vault(vault_id))
     vaults = db.list_vaults(user_id=uid)
     if len(vaults) <= 1:
-        raise HTTPException(status_code=400, detail="Minimal harus tersisa 1 Vault.")
+        raise HTTPException(status_code=400, detail="Minimal harus tersisa 1 Folder.")
     if not db.delete_vault(vault_id, delete_accounts_inside=delete_accounts):
-        raise HTTPException(status_code=404, detail="Vault tidak ditemukan")
-    fleet.push_event("info", f"Vault #{vault_id} dihapus.")
+        raise HTTPException(status_code=404, detail="Folder tidak ditemukan")
+    fleet.push_event("info", f"Folder #{vault_id} dihapus.")
     return {"ok": True}
 
 
@@ -1469,11 +1478,19 @@ async def stop_single_account(account_id: int, request: Request):
 async def restart_single_account(account_id: int, request: Request):
     user = _require_user(request)
     acc = _check_account_access(user, db.get_account_with_secret(account_id))
-    if not user.get("is_owner"):
+    is_owner = bool(user.get("is_owner"))
+    if not is_owner:
         if user.get("is_expired"):
-            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah habis. Redeem License Key untuk lanjut.")
-        if int(user.get("max_tabs") or 0) <= 0:
-            raise HTTPException(status_code=403, detail="Kuota tab kamu 0. Redeem License Key dari Owner terlebih dahulu.")
+            raise HTTPException(status_code=403, detail="Masa sewa tab kamu sudah berakhir. Hubungi Owner untuk perpanjang.")
+        max_tabs = int(user.get("max_tabs") or 0)
+        if max_tabs <= 0:
+            raise HTTPException(status_code=403, detail="Kuota tab kamu masih 0. Hubungi Owner untuk mengaktifkan paket tab.")
+        own_accounts = db.list_accounts(user_id=user["id"])
+        currently_active = sum(
+            1 for a in own_accounts if a["status"] in ("running", "joining", "waiting") and a["id"] != account_id
+        )
+        if currently_active >= max_tabs:
+            raise HTTPException(status_code=403, detail=f"Kuota tab maksimal ({max_tabs} tabs) sudah terpakai semua.")
     profile_id = acc.get("profile_id")
     if not profile_id:
         profiles = db.list_profiles()
@@ -1482,7 +1499,7 @@ async def restart_single_account(account_id: int, request: Request):
         profile_id = profiles[0]["id"]
     dry_run = bool(acc.get("is_demo"))
     if not dry_run and fleet.has_online_remote_node() and (
-        account_id in fleet._remote_account_ids or detect_rove_binary() is None
+        not is_owner or account_id in fleet._remote_account_ids or detect_rove_binary() is None
     ):
         fleet.enqueue_remote_stop(account_id)
         fleet.enqueue_remote_launch([account_id], profile_id)
@@ -1932,7 +1949,8 @@ async def topup_premium_gateway_api(payload: PremiumTopupPayload, request: Reque
 
 
 @app.post("/api/premium-proxy/fallback")
-async def set_premium_fallback_api(payload: PremiumFallbackPayload):
+async def set_premium_fallback_api(payload: PremiumFallbackPayload, request: Request):
+    _require_owner(request)
     cfg = db.get_provider_config("premium_gateway")
     mode = "pause" if payload.depletion_mode == "pause" else "fallback_standard"
     if cfg:
@@ -2176,8 +2194,9 @@ async def stop_fleet(request: Request):
 
 
 @app.post("/api/fleet/demo")
-async def spawn_demo_fleet(payload: DemoSpawnRequest):
+async def spawn_demo_fleet(payload: DemoSpawnRequest, request: Request):
     """Create & optionally start simulated tabs to preview Dot-Matrix & TrackStats safely."""
+    _require_owner(request)
     profiles = db.list_profiles()
     if not profiles:
         raise HTTPException(status_code=400, detail="Tidak ada profile.")
@@ -2218,7 +2237,8 @@ async def spawn_demo_fleet(payload: DemoSpawnRequest):
 
 
 @app.delete("/api/fleet/demo")
-async def clear_demo_fleet():
+async def clear_demo_fleet(request: Request):
+    _require_owner(request)
     for acc in db.list_accounts():
         if acc["is_demo"]:
             await fleet.stop_account(acc["id"], silent=True)
@@ -2499,8 +2519,9 @@ async def poll_remote_node(
 
 
 @app.post("/api/system/bench-naath")
-async def bench_naath_engine(payload: BenchNaathRequest):
+async def bench_naath_engine(payload: BenchNaathRequest, request: Request):
     """Run the Pure-Rust single-process multi-session scale benchmark directly from the dashboard."""
+    _require_owner(request)
     try:
         return await fleet.run_naath_benchmark(sessions=payload.sessions, seconds=payload.seconds)
     except ValueError as exc:
@@ -2510,8 +2531,9 @@ async def bench_naath_engine(payload: BenchNaathRequest):
 
 
 @app.post("/api/system/download-rove")
-async def download_rove_binary():
-    """Download the official Rove CLI release binary for the current OS."""
+async def download_rove_binary(request: Request):
+    """Download the official worker release binary for the current OS."""
+    _require_owner(request)
     target_dir = DATA_DIR / "bin"
     target_dir.mkdir(parents=True, exist_ok=True)
 

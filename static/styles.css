@@ -2887,6 +2887,10 @@ input[type="password"] {
 input[type="password"]:focus {
   border-color: #10b981;
 }
+body.nf-auth-locked {
+  overflow: hidden;
+  height: 100vh;
+}
 .nf-auth-overlay {
   position: fixed;
   inset: 0;
@@ -2894,6 +2898,7 @@ input[type="password"]:focus {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow-y: auto;
   padding: 20px;
   background:
     radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.14), transparent 45%),

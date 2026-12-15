@@ -438,6 +438,7 @@ function fmtExpiry(ts) {
 }
 
 function showAuthOverlay(needsSetup) {
+  document.body.classList.add("nf-auth-locked");
   document.getElementById("authOverlay")?.classList.remove("hidden");
   document.getElementById("authSetupBox")?.classList.toggle("hidden", !needsSetup);
   document.getElementById("authNormalBox")?.classList.toggle("hidden", needsSetup);
@@ -446,6 +447,7 @@ function showAuthOverlay(needsSetup) {
 }
 
 function hideAuthOverlay() {
+  document.body.classList.remove("nf-auth-locked");
   document.getElementById("authOverlay")?.classList.add("hidden");
 }
 
@@ -665,7 +667,8 @@ async function submitRedeemKey() {
       body: JSON.stringify({ code }),
     });
     currentUser = res.user;
-    document.getElementById("redeemKeyInput").value = "";
+    const rkEl = document.getElementById("redeemKeyInput");
+    if (rkEl) rkEl.value = "";
     renderOwnerUi();
     await refreshOnce();
     showToast(`Berhasil! +${res.added_tabs} tabs (${res.duration_days} hari) aktif.`);
@@ -757,7 +760,8 @@ async function generateLicenseKeys() {
       method: "POST",
       body: JSON.stringify({ tabs, duration_days, count, note }),
     });
-    document.getElementById("genKeyNote").value = "";
+    const gnEl = document.getElementById("genKeyNote");
+    if (gnEl) gnEl.value = "";
     await fetchAdminUsersAndKeys();
     const first = res.keys?.[0]?.code || "";
     showToast(`${res.keys.length} License Key dibuat${first ? ` (${first})` : ""}!`);
@@ -5665,7 +5669,8 @@ async function connectUrnetwork() {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    document.getElementById("urCredentialInput").value = "";
+    const urEl = document.getElementById("urCredentialInput");
+    if (urEl) urEl.value = "";
     showToast(`URnetwork terhubung! ${res.synced} proxy disinkronkan ke Smart Pool.`);
     await refreshOnce();
   } catch (err) {
