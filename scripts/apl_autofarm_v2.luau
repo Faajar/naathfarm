@@ -1985,25 +1985,28 @@ while true do
                     local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                     local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
                     if #feat > 0 and isDarkLightElem(feat) then
-                        if gems - keep >= 5000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
+                        if gems - keep >= 1000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
                             local didAny = false
                             for burst = 1, 12 do
                                 local curGems = tonumber(rawget(data, "gems")) or gems
-                                if curGems - keep < 5000 then break end
+                                local avail = curGems - keep
+                                if avail < 1000 then break end
                                 if budget > 0 and spentGems >= budget then break end
                                 local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                                 if liveFeat ~= feat then break end
-                                currentActivity = "DL Banner x50 (" .. prettyName(feat) .. ")"
-                                local ok, res = safeInvoke("Roll", 50)
+                                local pSize = (avail >= 5000) and 50 or 10
+                                local pCost = (pSize == 50) and 5000 or 1000
+                                currentActivity = "DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")"
+                                local ok, res = safeInvoke("Roll", pSize)
                                 if not (ok and type(res) == "table" and res.ok ~= false) then
-                                    logBot("DL Banner Roll(50," .. feat .. ") stopped -> " .. serializeShort(res))
+                                    logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") stopped -> " .. serializeShort(res))
                                     break
                                 end
-                                spentGems += 5000
-                                gems = curGems - 5000
+                                spentGems += pCost
+                                gems = curGems - pCost
                                 didAny = true
                                 if burst == 1 or burst % 5 == 0 then
-                                    logBot("DL Banner Roll(50," .. feat .. ") #" .. burst .. " OK")
+                                    logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
                                 end
                                 task.wait(1.15)
                             end
@@ -2072,32 +2075,35 @@ while true do
                         activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
                     end
 
-                    if useBanner and gems - keep >= 5000 and (budget <= 0 or spentGems < budget) then
-                        -- Burst Normal x50 pulls (up to 12x per tick) so even full 500K pity finishes well inside the 20m window
+                    if useBanner and gems - keep >= 1000 and (budget <= 0 or spentGems < budget) then
+                        -- Burst Normal x50 (priority) with x10 fallback so even 1K-4.9K leftover Gems roll cleanly inside the 20m window
                         for burst = 1, 12 do
                             local curGems = tonumber(rawget(data, "gems")) or gems
-                            if curGems - keep < 5000 then break end
+                            local avail = curGems - keep
+                            if avail < 1000 then break end
                             if budget > 0 and spentGems >= budget then break end
                             if activeTarget and isHeroOwned(data, activeTarget) then break end
                             if useBanner == "standard" then
                                 local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                                 if liveFeat ~= feat then break end
                             end
-                            currentActivity = "Sniper x50 (" .. prettyName(activeTarget or useBanner) .. ")"
+                            local pSize = (avail >= 5000) and 50 or 10
+                            local pCost = (pSize == 50) and 5000 or 1000
+                            currentActivity = "Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")"
                             local ok, res
                             if useBanner ~= "standard" then
-                                ok, res = safeInvoke("Roll", 50, useBanner)
+                                ok, res = safeInvoke("Roll", pSize, useBanner)
                             else
-                                ok, res = safeInvoke("Roll", 50)
+                                ok, res = safeInvoke("Roll", pSize)
                             end
                             if not (ok and type(res) == "table" and res.ok ~= false) then
-                                logBot("Sniper Roll(50," .. useBanner .. ") stopped -> " .. serializeShort(res))
+                                logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") stopped -> " .. serializeShort(res))
                                 break
                             end
-                            spentGems += 5000
-                            gems = curGems - 5000
+                            spentGems += pCost
+                            gems = curGems - pCost
                             if burst == 1 or burst % 5 == 0 then
-                                logBot("Sniper Roll(50," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
+                                logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
                             end
                             task.wait(1.15)
                             if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
