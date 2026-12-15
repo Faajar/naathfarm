@@ -2830,6 +2830,12 @@ local LOOP = {
     storyFailCount = 0,
 }
 
+local function setSummonActivity(txt)
+    if not BATTLE_STATE.inSpecial then
+        currentActivity = txt
+    end
+end
+
 local function invokeRollFast(pullSize, bannerArg)
     local ok, res
     for attempt = 1, 4 do
@@ -2886,7 +2892,7 @@ local function doSummonStep(data)
                 local pullSize = (avail >= 5000) and 50 or 10
                 local minCost = (pullSize == 50) and 5000 or 1000
                 if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
-                currentActivity = "Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)"
+                setSummonActivity("Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)")
                 local ok, res = invokeRollFast(pullSize, nil)
                 if not ok then
                     logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) paused -> " .. serializeShort(res))
@@ -2949,7 +2955,7 @@ local function doSummonStep(data)
                     if liveFeat ~= feat then break end
                     local pSize = (avail >= 5000) and 50 or 10
                     local pCost = (pSize == 50) and 5000 or 1000
-                    currentActivity = "DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")"
+                    setSummonActivity("DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")")
                     local ok, res = invokeRollFast(pSize, nil)
                     if not ok then
                         logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") paused -> " .. serializeShort(res))
@@ -3009,7 +3015,7 @@ local function doSummonStep(data)
                 local pullSize = (avail >= 5000) and 50 or 10
                 local minCost = (pullSize == 50) and 5000 or 1000
                 if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
-                currentActivity = "Early Summon x" .. pullSize
+                setSummonActivity("Early Summon x" .. pullSize)
                 local ok, res = invokeRollFast(pullSize, nil)
                 if not ok then
                     task.wait(0.55)
@@ -3049,7 +3055,7 @@ local function doSummonStep(data)
                     end
                     local pSize = (avail >= 5000) and 50 or 10
                     local pCost = (pSize == 50) and 5000 or 1000
-                    currentActivity = "Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")"
+                    setSummonActivity("Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")")
                     local ok, res = invokeRollFast(pSize, useBanner)
                     if not ok then
                         logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") paused -> " .. serializeShort(res))
@@ -3091,7 +3097,7 @@ local function doSummonStep(data)
         if curGems - keep < minCost then break end
         if targetPwr > 0 and livePwr >= targetPwr then break end
         if budget > 0 and LOOP.spentGems >= budget then break end
-        currentActivity = (isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or "")
+        setSummonActivity((isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or ""))
         local ok, res = invokeRollFast(pullSize, banner)
         if not ok then
             logBot("Roll(" .. pullSize .. "," .. banner .. ") paused -> " .. serializeShort(res))
@@ -3367,15 +3373,26 @@ local function doBattleStep(data, now)
 end
 
 -- ============================================================================
--- MAIN LOOP
+-- PARALLEL SUMMON WORKER (Summons continuously in background WHILE Raiding!)
+-- ============================================================================
+task.spawn(function()
+    task.wait(2)
+    while true do
+        if data then
+            pcall(doSummonStep, data)
+        end
+        task.wait(1.2)
+    end
+end)
+
+-- ============================================================================
+-- MAIN LOOP (Battle, Fast Raid Re-Queue, Auction Sniper, Maintenance)
 -- ============================================================================
 while true do
     if not data then data = getData() end
     local now = os.clock()
 
     if data then
-        doSummonStep(data)
-
         if now - LOOP.lastClaimAt >= 60 then
             LOOP.lastClaimAt = now
             doAutoRedeemCodes(data)
