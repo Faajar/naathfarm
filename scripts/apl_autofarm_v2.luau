@@ -509,12 +509,12 @@ local function onRaidResultSignal(winFlag, reason)
     if not BATTLE_STATE.inSpecial or BATTLE_STATE.kind ~= "raid" then return end
     local elapsed = os.clock() - (BATTLE_STATE.raidStartedAt or 0)
     -- Never abort a freshly started raid (< 2.5s) due to stale Wave/Lobby/Closed events!
-    if elapsed < 2.5 and reason ~= "raids_inc" then return end
+    if elapsed < 2.5 and reason ~= "raidWins" then return end
     if winFlag == false and lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
         raidDiffCap = lastRaidDiffUsed - 1
         raidFallbackUntil = os.clock() + 1800
         logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " (" .. string.format("%.1fs", elapsed) .. ") -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
-    elseif winFlag == true or reason == "raids_inc" then
+    elseif winFlag == true or reason == "raidWins" then
         logBot("Raid WIN (" .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. ") in " .. string.format("%.1fs", elapsed) .. " [" .. tostring(reason or "ev") .. "] -> Fast Re-Queue!")
     end
     BATTLE_STATE.inSpecial = false
