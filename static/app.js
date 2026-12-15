@@ -2482,12 +2482,14 @@ function renderTrackStatsView() {
       return (eb.gems || 0) - (ea.gems || 0);
     });
 
+    visibleAccountIdsByView.results = list.map((a) => Number(a.id));
     const accRowsHtml =
       list.length === 0
-        ? `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">No accounts match the current filter.</td></tr>`
+        ? `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;">No accounts match the current filter.</td></tr>`
         : list
             .map((a) => {
               const ex = a.extra || {};
+              const isSel = selectedAccountIds.has(Number(a.id));
               const accHeroes = (ex.heroes || []).filter((h) => isTierVisible(h.rarity));
               const accGear = (ex.gear || []).filter((g) => isTierVisible(g.rarity));
               const accPets = (ex.pets || []).filter((p) => isTierVisible(p.rarity));
@@ -2516,7 +2518,8 @@ function renderTrackStatsView() {
                   : `<span class="muted-xs">-</span>`;
               const dotClass = a.status === "running" ? "dot-running" : a.status === "issue" ? "dot-issue" : "dot-idle";
               return `
-          <tr>
+          <tr class="${isSel ? "nf-row-selected" : ""}">
+            <td style="text-align:center;"><input type="checkbox" class="nf-sel-cb" ${isSel ? "checked" : ""} onclick="event.stopPropagation(); toggleAccountSelection('results', ${a.id}, this.checked, event)" /></td>
             <td>
               <div class="ws-acc-cell">
                 <div class="ws-acc-ava">${escHtml(initialsOf(a.label))}</div>
@@ -2549,6 +2552,7 @@ function renderTrackStatsView() {
             })
             .join("");
     patchHtmlKeepScroll(tbody, accRowsHtml, "tsDetailBody");
+    syncBulkSelectionUI();
   }
 
   // Items Table (filtered by visibleTiers)
@@ -2699,14 +2703,17 @@ function renderOverview() {
     return true;
   });
 
+  visibleAccountIdsByView.overview = filtered.map((a) => Number(a.id));
   const tbody = document.getElementById("trackStatsBody");
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
+    syncBulkSelectionUI();
     return;
   }
 
   tbody.innerHTML = filtered
     .map((a) => {
+      const isSel = selectedAccountIds.has(Number(a.id));
       const spareTag = a.is_spare ? `<span class="spare-tag">SPARE</span>` : "";
       const demoTag = a.is_demo ? `<span class="demo-tag">DEMO</span>` : "";
       const dotClass =
@@ -2719,7 +2726,8 @@ function renderOverview() {
           : "dot-idle";
 
       return `
-      <tr>
+      <tr class="${isSel ? "nf-row-selected" : ""}">
+        <td style="text-align:center;"><input type="checkbox" class="nf-sel-cb" ${isSel ? "checked" : ""} onclick="event.stopPropagation(); toggleAccountSelection('overview', ${a.id}, this.checked, event)" /></td>
         <td class="mono" style="font-weight:600;">${escHtml(a.label)}${spareTag}${demoTag}</td>
         <td style="color:var(--muted);">${escHtml(a.group_name)}</td>
         <td class="mono">
@@ -2739,6 +2747,7 @@ function renderOverview() {
       </tr>`;
     })
     .join("");
+  syncBulkSelectionUI();
 }
 
 function showMatrixTip(ev, accountId) {
@@ -2823,6 +2832,146 @@ async function clearDemoFleet() {
     showToast(`Menghapus ${res.removed} akun demo.`);
   } catch (err) {
     showToast(err.message, true);
+  }
+}
+
+// ---------- Multi-Select Accounts & Bulk Actions ----------
+const selectedAccountIds = new Set();
+const visibleAccountIdsByView = { overview: [], results: [], accounts: [] };
+let lastClickedAccountByView = { overview: null, results: null, accounts: null };
+let bulkActionRunning = false;
+
+function pruneSelectedAccounts() {
+  if (!state?.accounts) return;
+  const live = new Set(state.accounts.map((a) => Number(a.id)));
+  for (const id of [...selectedAccountIds]) {
+    if (!live.has(id)) selectedAccountIds.delete(id);
+  }
+}
+
+function toggleAccountSelection(viewName, id, checked, ev) {
+  const numId = Number(id);
+  const vis = visibleAccountIdsByView[viewName] || [];
+  if (ev && ev.shiftKey && lastClickedAccountByView[viewName] !== null) {
+    const aIdx = vis.indexOf(lastClickedAccountByView[viewName]);
+    const bIdx = vis.indexOf(numId);
+    if (aIdx >= 0 && bIdx >= 0) {
+      const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+      for (let i = lo; i <= hi; i++) {
+        if (checked) selectedAccountIds.add(vis[i]);
+        else selectedAccountIds.delete(vis[i]);
+      }
+    } else if (checked) {
+      selectedAccountIds.add(numId);
+    } else {
+      selectedAccountIds.delete(numId);
+    }
+  } else {
+    if (checked) selectedAccountIds.add(numId);
+    else selectedAccountIds.delete(numId);
+  }
+  lastClickedAccountByView[viewName] = numId;
+  syncBulkSelectionUI();
+  renderAll();
+}
+
+function toggleSelectAllVisible(viewName, checked) {
+  const vis = visibleAccountIdsByView[viewName] || [];
+  for (const id of vis) {
+    if (checked) selectedAccountIds.add(id);
+    else selectedAccountIds.delete(id);
+  }
+  syncBulkSelectionUI();
+  renderAll();
+}
+
+function clearAccountSelection() {
+  selectedAccountIds.clear();
+  syncBulkSelectionUI();
+  renderAll();
+}
+
+function syncBulkSelectionUI() {
+  pruneSelectedAccounts();
+  const selArr = [...selectedAccountIds];
+  const cnt = selArr.length;
+
+  const cbMap = [
+    ["overview", "ovSelectAllCb", "ovBulkBar"],
+    ["results", "tsSelectAllCb", "tsBulkBar"],
+    ["accounts", "accSelectAllCb", "accBulkBar"],
+  ];
+
+  for (const [viewName, cbId, barId] of cbMap) {
+    const vis = visibleAccountIdsByView[viewName] || [];
+    const visSelected = vis.filter((id) => selectedAccountIds.has(id)).length;
+    const cb = document.getElementById(cbId);
+    if (cb) {
+      cb.checked = vis.length > 0 && visSelected === vis.length;
+      cb.indeterminate = visSelected > 0 && visSelected < vis.length;
+    }
+    const bar = document.getElementById(barId);
+    if (bar) {
+      if (cnt === 0) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+      } else {
+        bar.classList.remove("hidden");
+        const dis = bulkActionRunning ? "disabled" : "";
+        bar.innerHTML = `
+          <div class="nf-bulk-left">
+            <span class="nf-bulk-count mono">${cnt}</span>
+            <span>account${cnt > 1 ? "s" : ""} selected</span>
+            ${vis.length > 0 && visSelected < vis.length ? `<button type="button" class="btn-xs btn-ghost" onclick="toggleSelectAllVisible('${viewName}', true)" ${dis}>Select all ${vis.length} visible</button>` : ""}
+          </div>
+          <div class="nf-bulk-actions">
+            <button type="button" class="btn btn-cyan btn-sm" onclick="bulkActionSelected('start')" ${dis}>▶ Start (${cnt})</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="bulkActionSelected('restart')" ${dis}>↻ Restart (${cnt})</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" onclick="bulkActionSelected('stop')" ${dis}>■ Stop (${cnt})</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="clearAccountSelection()" ${dis}>Clear</button>
+          </div>`;
+      }
+    }
+  }
+}
+
+async function bulkActionSelected(action) {
+  pruneSelectedAccounts();
+  const ids = [...selectedAccountIds];
+  if (ids.length === 0 || bulkActionRunning) return;
+  bulkActionRunning = true;
+  syncBulkSelectionUI();
+  try {
+    if (action === "start") {
+      const selProf = Number(document.getElementById("launchProfileSelect")?.value || state?.profiles?.[0]?.id || 1);
+      const res = await api("/api/fleet/start", {
+        method: "POST",
+        body: JSON.stringify({ profile_id: selProf, account_ids: ids }),
+      });
+      showToast(`Started ${res.started ?? ids.length} selected account(s).`);
+    } else if (action === "stop") {
+      const results = await Promise.allSettled(
+        ids.map((id) => api(`/api/accounts/${id}/stop`, { method: "POST" }))
+      );
+      const okCnt = results.filter((r) => r.status === "fulfilled").length;
+      showToast(`Stopped ${okCnt}/${ids.length} selected account(s).`, okCnt === 0);
+    } else if (action === "restart") {
+      let okCnt = 0;
+      for (let i = 0; i < ids.length; i++) {
+        try {
+          await api(`/api/accounts/${ids[i]}/restart`, { method: "POST" });
+          okCnt++;
+        } catch (_) {}
+        if (i + 1 < ids.length) await new Promise((r) => setTimeout(r, 220));
+      }
+      showToast(`Restarted ${okCnt}/${ids.length} selected account(s).`, okCnt === 0);
+    }
+    await refreshOnce();
+  } catch (err) {
+    showToast(err.message || "Bulk action failed", true);
+  } finally {
+    bulkActionRunning = false;
+    syncBulkSelectionUI();
   }
 }
 
@@ -3049,6 +3198,7 @@ function renderVault() {
   const cntEl = document.getElementById("vaultShownCount");
   if (cntEl) cntEl.textContent = String(filtered.length);
 
+  visibleAccountIdsByView.accounts = filtered.map((a) => Number(a.id));
   const tbody = document.getElementById("vaultTableBody");
   if (!tbody) return;
   if (filtered.length === 0) {
@@ -3056,12 +3206,14 @@ function renderVault() {
       allAccounts.length === 0
         ? `<strong>No accounts yet</strong><span>Import cookies into a folder to start farming.</span><button class="btn btn-cyan btn-sm" style="margin-top:4px;" onclick="openImportAccountsModal()">+ Import Accounts</button>`
         : `<strong>No matching accounts</strong><span>Try another folder or clear the search filter.</span>`;
-    tbody.innerHTML = `<tr><td colspan="7"><div class="nf-empty-box">${emptyMsg}</div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8"><div class="nf-empty-box">${emptyMsg}</div></td></tr>`;
+    syncBulkSelectionUI();
     return;
   }
 
   tbody.innerHTML = filtered
     .map((a) => {
+      const isSel = selectedAccountIds.has(Number(a.id));
       const im = getIssueMeta(a);
       const moveOpts = vaults
         .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
@@ -3110,7 +3262,8 @@ function renderVault() {
           : "";
 
       return `
-    <tr>
+    <tr class="${isSel ? "nf-row-selected" : ""}">
+      <td style="text-align:center;"><input type="checkbox" class="nf-sel-cb" ${isSel ? "checked" : ""} onclick="event.stopPropagation(); toggleAccountSelection('accounts', ${a.id}, this.checked, event)" /></td>
       <td>
         <div class="ws-acc-cell">
           <div class="ws-acc-ava">${escHtml(initialsOf(a.label))}</div>
@@ -3151,6 +3304,7 @@ function renderVault() {
     </tr>`;
     })
     .join("");
+  syncBulkSelectionUI();
 }
 
 async function checkAllCookies() {

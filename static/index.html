@@ -323,10 +323,12 @@
             </div>
           </div>
         </div>
+        <div id="ovBulkBar" class="nf-bulk-bar hidden"></div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
+                <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="ovSelectAllCb" onchange="toggleSelectAllVisible('overview', this.checked)" title="Select All Visible" /></th>
                 <th>Account</th>
                 <th>Folder</th>
                 <th>Primary</th>
@@ -594,10 +596,12 @@
         </div>
 
         <!-- Accounts Table -->
+        <div id="tsBulkBar" class="nf-bulk-bar hidden"></div>
         <div class="table-wrap" id="tsAccountsTableWrap">
           <table class="data-table">
             <thead>
               <tr>
+                <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="tsSelectAllCb" onchange="toggleSelectAllVisible('results', this.checked)" title="Select All Visible" /></th>
                 <th>Account</th>
                 <th>Gems &amp; Rate</th>
                 <th>Story</th>
@@ -806,10 +810,12 @@
           </div>
         </div>
         <div id="accIssueSummaryBar" class="nf-issue-bar hidden"></div>
+        <div id="accBulkBar" class="nf-bulk-bar hidden"></div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
+                <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="accSelectAllCb" onchange="toggleSelectAllVisible('accounts', this.checked)" title="Select All Visible" /></th>
                 <th>Account</th>
                 <th>Folder</th>
                 <th>Proxy</th>
@@ -1848,6 +1854,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215zc"></script>
+  <script src="/static/app.js?v=20261215zd"></script>
 </body>
 </html>
