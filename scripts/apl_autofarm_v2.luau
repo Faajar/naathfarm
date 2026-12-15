@@ -466,7 +466,46 @@ local currentActivity = "Starting v2.7"
 local raidDiffCap = 3
 local raidFallbackUntil = 0
 local lastRaidDiffUsed = 1
-local BATTLE_STATE = { inSpecial = false, untilAt = 0, storyRetryAfter = 0, storyAuto = false }
+local BATTLE_STATE = {
+    inSpecial = false,
+    untilAt = 0,
+    storyRetryAfter = 0,
+    storyAuto = false,
+    kind = "",
+    raidFastRequeue = false,
+    requeueBusy = false,
+}
+
+local function onRaidResultSignal(winFlag)
+    if winFlag == false and lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
+        raidDiffCap = lastRaidDiffUsed - 1
+        raidFallbackUntil = os.clock() + 1800
+        logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
+    end
+    BATTLE_STATE.inSpecial = false
+    if BATTLE_STATE.raidFastRequeue and not BATTLE_STATE.requeueBusy then
+        BATTLE_STATE.requeueBusy = true
+        task.spawn(function()
+            -- Skip server's 5s AutoDelay by leaving immediately right after drops settle
+            task.wait(0.18)
+            safeInvoke("Raid", "leave")
+            BATTLE_STATE.inSpecial = false
+            BATTLE_STATE.untilAt = 0
+            BATTLE_STATE.requeueBusy = false
+        end)
+    end
+end
+
+local partyRE = Remotes and Remotes:FindFirstChild("Party")
+if partyRE and partyRE.OnClientEvent then
+    partyRE.OnClientEvent:Connect(function(payload)
+        if type(payload) ~= "table" then return end
+        local st = tostring(payload.state or payload.op or ""):lower()
+        if st == "result" or st == "end" or st == "closed" or payload.win ~= nil then
+            onRaidResultSignal(payload.win)
+        end
+    end)
+end
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
@@ -476,20 +515,15 @@ if battleRE and battleRE.OnClientEvent then
         if type(payload) == "table" then
             -- Detect instanced battle completion (Story / Raid / WB / BossRush / Arena)
             if payload.win ~= nil or payload.op == "end" or payload.op == "result" or payload.done == true then
-                if BATTLE_STATE.inSpecial then
+                local isRaidEnd = (payload.kind == "raid" or payload.raid == true or BATTLE_STATE.kind == "raid" or currentActivity:sub(1, 5) == "Raid:")
+                if isRaidEnd then
+                    onRaidResultSignal(payload.win)
+                else
                     BATTLE_STATE.inSpecial = false
-                end
-                if payload.win == false and (payload.kind == "story" or payload.mode == "story" or currentActivity:find("Story")) then
-                    BATTLE_STATE.storyRetryAfter = os.clock() + 45
-                    logBot("Story loss -> farm Infinity/upgrade 45s lalu retry Story")
-                end
-            end
-            -- Auto step-down Raid difficulty on loss (e.g. Abyss wipe -> Nightmare for 30m)
-            if payload.win == false and (payload.kind == "raid" or payload.raid == true or currentActivity:sub(1, 5) == "Raid:") then
-                if lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
-                    raidDiffCap = lastRaidDiffUsed - 1
-                    raidFallbackUntil = os.clock() + 1800
-                    logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
+                    if payload.win == false and (payload.kind == "story" or payload.mode == "story" or BATTLE_STATE.kind == "story" or currentActivity:find("Story")) then
+                        BATTLE_STATE.storyRetryAfter = os.clock() + 45
+                        logBot("Story loss -> farm Infinity/upgrade 45s lalu retry Story")
+                    end
                 end
             end
             if F.autoBossRush and (payload.op == "rushchoice" or payload.rushchoice) then
@@ -1826,14 +1860,22 @@ local function tryStartRaid(data)
         if partyMode == "Join Open Party Only" then return false end
     end
 
-    -- Option 2: Create solo lobby with exact boss + difficulty and start immediately
+    -- Option 2: Create solo lobby with exact boss + difficulty and start immediately (< 1s fast re-queue!)
     local cok, cres = safeInvoke("Raid", "create", bid, diff)
+    if not (cok and type(cres) == "table" and cres.ok == true) then
+        -- Still sitting on post-raid result/lobby screen? Leave immediately & retry create
+        safeInvoke("Raid", "leave")
+        task.wait(0.15)
+        cok, cres = safeInvoke("Raid", "create", bid, diff)
+    end
     if cok and type(cres) == "table" and cres.ok == true then
-        task.wait(0.35)
+        task.wait(0.15)
         local sok, sres = safeInvoke("Raid", "start")
         if sok and type(sres) == "table" and sres.ok == true then
+            BATTLE_STATE.kind = "raid"
+            BATTLE_STATE.raidFastRequeue = (F.raidAutoRepeat ~= false)
             currentActivity = "Raid: " .. prettyName(bid) .. " (" .. diffName .. ")"
-            logBot("Started Raid(" .. bid .. ", " .. diffName .. ")")
+            logBot("Started Raid(" .. bid .. ", " .. diffName .. ") [Fast]")
             return true
         end
     end
@@ -1846,7 +1888,11 @@ local function tryStartStory(data)
     currentActivity = "Story " .. diff:gsub("^%l", string.upper) .. " " .. stageLabel(stageIdx)
     local ok, res = safeInvoke("Story", "start", stageIdx, diff)
     logBot("Story(" .. stageIdx .. "," .. diff .. ") -> " .. serializeShort(res))
-    return ok and type(res) == "table" and res.ok ~= false
+    if ok and type(res) == "table" and res.ok ~= false then
+        BATTLE_STATE.kind = "story"
+        return true
+    end
+    return false
 end
 
 local function tryStartWorldBoss()
@@ -1952,7 +1998,9 @@ if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode and not isKaitu
 elseif primaryMode == "Raid Focus" or isInfMode then
     safeFire("Setting", "storyAuto", false)
 end
-safeFire("Setting", "raidAuto", (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false)
+-- Turn off server's 5s raidAuto timer so our Fast Leave -> Re-Create loop re-enters under 1s!
+safeFire("Setting", "raidAuto", false)
+BATTLE_STATE.raidFastRequeue = (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false
 if F.autoBossRush and not isInfMode then safeFire("Setting", "opt", "rushAuto", true) end
 
 -- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems / Kaitun if waveResetAt == 0)
@@ -2031,17 +2079,33 @@ local function doSummonStep(data)
     if sniperOn and tostring(O.targetMythicCombo or "") == "dark_light_any" then
         local dlCount = countOwnedDarkLightLegPlus(data)
         if dlCount < 4 then
-            local pullSize = (gems - keep >= 5000) and 50 or 10
-            local minCost = (pullSize == 50) and 5000 or 1000
-            if gems - keep >= minCost and (budget <= 0 or LOOP.spentGems < budget) then
+            local didEarly = false
+            for burst = 1, 20 do
+                dlCount = countOwnedDarkLightLegPlus(data)
+                if dlCount >= 4 then break end
+                local curGems = tonumber(rawget(data, "gems")) or gems
+                local avail = curGems - keep
+                local pullSize = (avail >= 5000) and 50 or 10
+                local minCost = (pullSize == 50) and 5000 or 1000
+                if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
                 currentActivity = "Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)"
                 local ok, res = safeInvoke("Roll", pullSize)
-                logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) -> " .. serializeShort(res))
-                if ok and type(res) == "table" and res.ok ~= false then
-                    LOOP.spentGems += minCost
-                    task.wait(1.15)
-                    syncBestTeam(data)
+                if not (ok and type(res) == "table" and res.ok ~= false) then
+                    logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) paused -> " .. serializeShort(res))
+                    task.wait(0.55)
+                    break
                 end
+                LOOP.spentGems += minCost
+                gems = curGems - minCost
+                didEarly = true
+                if burst == 1 or burst % 5 == 0 then
+                    logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) #" .. burst .. " OK")
+                end
+                task.wait(0.22)
+            end
+            if didEarly then
+                syncBestTeam(data)
+                if isKaitunV2 then doLevelAndAwaken(data) end
             end
             return
         end
@@ -2077,7 +2141,7 @@ local function doSummonStep(data)
         if #feat > 0 and isDarkLightElem(feat) then
             if gems - keep >= 1000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or LOOP.spentGems < budget) then
                 local didAny = false
-                for burst = 1, 12 do
+                for burst = 1, 40 do
                     local curGems = tonumber(rawget(data, "gems")) or gems
                     local avail = curGems - keep
                     if avail < 1000 then break end
@@ -2089,16 +2153,17 @@ local function doSummonStep(data)
                     currentActivity = "DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")"
                     local ok, res = safeInvoke("Roll", pSize)
                     if not (ok and type(res) == "table" and res.ok ~= false) then
-                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") stopped -> " .. serializeShort(res))
+                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") paused -> " .. serializeShort(res))
+                        task.wait(0.55)
                         break
                     end
                     LOOP.spentGems += pCost
                     gems = curGems - pCost
                     didAny = true
-                    if burst == 1 or burst % 5 == 0 then
+                    if burst == 1 or burst % 10 == 0 then
                         logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
                     end
-                    task.wait(1.15)
+                    task.wait(0.22)
                 end
                 if didAny then
                     syncBestTeam(data)
@@ -2137,18 +2202,28 @@ local function doSummonStep(data)
                 logBot("Banner Sniper COMPLETE (" .. ownedTargetCount .. "/" .. needGoal .. " target Mythics owned) -> holding all Gems!")
             end
         elseif curPwr < 20000 and legPlusCount < 4 then
-            local pullSize = (gems - keep >= 5000) and 50 or 10
-            local minCost = (pullSize == 50) and 5000 or 1000
-            if gems - keep >= minCost and (budget <= 0 or LOOP.spentGems < budget) then
+            local didEarly = false
+            for burst = 1, 15 do
+                local curGems = tonumber(rawget(data, "gems")) or gems
+                local avail = curGems - keep
+                local pullSize = (avail >= 5000) and 50 or 10
+                local minCost = (pullSize == 50) and 5000 or 1000
+                if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
                 currentActivity = "Early Summon x" .. pullSize
                 local ok, res = safeInvoke("Roll", pullSize)
-                logBot("Early Roll(" .. pullSize .. ", standard) -> " .. serializeShort(res))
-                if ok and type(res) == "table" and res.ok ~= false then
-                    LOOP.spentGems += minCost
-                    task.wait(1.15)
-                    syncBestTeam(data)
+                if not (ok and type(res) == "table" and res.ok ~= false) then
+                    task.wait(0.55)
+                    break
                 end
+                LOOP.spentGems += minCost
+                gems = curGems - minCost
+                didEarly = true
+                if burst == 1 or burst % 5 == 0 then
+                    logBot("Early Roll(" .. pullSize .. ", standard) #" .. burst .. " OK")
+                end
+                task.wait(0.22)
             end
+            if didEarly then syncBestTeam(data) end
         else
             local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
             local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
@@ -2161,7 +2236,7 @@ local function doSummonStep(data)
                 activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
             end
             if useBanner and gems - keep >= 1000 and (budget <= 0 or LOOP.spentGems < budget) then
-                for burst = 1, 12 do
+                for burst = 1, 40 do
                     local curGems = tonumber(rawget(data, "gems")) or gems
                     local avail = curGems - keep
                     if avail < 1000 then break end
@@ -2181,15 +2256,16 @@ local function doSummonStep(data)
                         ok, res = safeInvoke("Roll", pSize)
                     end
                     if not (ok and type(res) == "table" and res.ok ~= false) then
-                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") stopped -> " .. serializeShort(res))
+                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") paused -> " .. serializeShort(res))
+                        task.wait(0.55)
                         break
                     end
                     LOOP.spentGems += pCost
                     gems = curGems - pCost
-                    if burst == 1 or burst % 5 == 0 then
+                    if burst == 1 or burst % 10 == 0 then
                         logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
                     end
-                    task.wait(1.15)
+                    task.wait(0.22)
                     if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
                         logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
                         syncBestTeam(data)
@@ -2210,7 +2286,7 @@ local function doSummonStep(data)
     -- Standard non-sniper mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
     local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
     local minCost = (pullSize == 50) and 5000 or 1000
-    local maxBurst = (isKaitunV2 and pullSize == 50) and 10 or 1
+    local maxBurst = (isKaitunV2 and pullSize == 50) and 30 or 10
     local didAnyPull = false
     for burst = 1, maxBurst do
         local curGems = tonumber(rawget(data, "gems")) or gems
@@ -2226,16 +2302,17 @@ local function doSummonStep(data)
             ok, res = safeInvoke("Roll", pullSize)
         end
         if not (ok and type(res) == "table" and res.ok ~= false) then
-            logBot("Roll(" .. pullSize .. "," .. banner .. ") stopped -> " .. serializeShort(res))
+            logBot("Roll(" .. pullSize .. "," .. banner .. ") paused -> " .. serializeShort(res))
+            task.wait(0.55)
             break
         end
         LOOP.spentGems += minCost
         gems = curGems - minCost
         didAnyPull = true
-        if burst == 1 or burst % 5 == 0 then
+        if burst == 1 or burst % 10 == 0 then
             logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
         end
-        task.wait(1.15)
+        task.wait(0.22)
     end
     if didAnyPull then
         syncBestTeam(data)
@@ -2244,9 +2321,14 @@ local function doSummonStep(data)
 end
 
 local function doBattleStep(data, now)
-    local minGap = (primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 8 or 14
+    local isFastRaidPhase = BATTLE_STATE.raidFastRequeue and (
+        primaryMode == "Raid Focus"
+        or primaryMode == "Fast Gems"
+        or (isKaitunV2 and getPlayerLevel(data) >= 55)
+    )
+    local minGap = isFastRaidPhase and 1.2 or ((primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 5 or 10)
     local readyForBattle = (not BATTLE_STATE.inSpecial) or (now >= BATTLE_STATE.untilAt)
-    local canStart = (now - joinedAt >= 8) and readyForBattle and (now - LOOP.lastBattleStartAt >= minGap)
+    local canStart = (now - joinedAt >= 6) and readyForBattle and (now - LOOP.lastBattleStartAt >= minGap)
 
     if not canStart then
         if currentActivity:sub(1, 7) == "Booting" or currentActivity:sub(1, 8) == "Starting" or currentActivity == "Equip Best Team" then
@@ -2437,5 +2519,6 @@ while true do
         doBattleStep(data, now)
     end
 
-    task.wait(DELAY)
+    local loopWait = (BATTLE_STATE.raidFastRequeue and BATTLE_STATE.kind == "raid" and not BATTLE_STATE.inSpecial) and 0.4 or DELAY
+    task.wait(loopWait)
 end
