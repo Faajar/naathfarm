@@ -13,6 +13,9 @@ let tsTableMode = "accounts"; // "accounts" | "items"
 let gwSelectedItem = null; // { id, name, rarity, kind, total, accounts, holders }
 let tsRarityFilter = null;
 let tsHolderFilterIds = null; // Set<number> | null
+let lastScopedAccounts = [];
+let lastScopedFolderLabel = "All Folders";
+let avgBreakdownMetric = "power"; // "level" | "power" | "story" | "wave"
 let resultsSubTab = "trackstats"; // "performance" | "trackstats"
 let selectedVaultId = null; // null = All Vaults
 let selectedGameId = null; // null = first game (Anime Pixel Legends)
@@ -1147,6 +1150,7 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
   const n = scopedAccs.length;
   let running = 0, totalGems = 0, totalOre = 0, totalMythic = 0;
   let sumStory = 0, bestStory = 0, sumWave = 0, maxWave = 0, sumLv = 0, bestLv = 0;
+  let totalPower = 0, bestPower = 0;
   let totalGph = 0, bestGph = 0;
 
   const heroMap = new Map();
@@ -1178,6 +1182,7 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     const story = Number(ex.story || 0);
     const bw = Number(ex.best_wave || ex.wave || 0);
     const lv = Number(ex.level || 0);
+    const pwr = Number(ex.power || 0);
     const mplus = Number(ex.mythic_plus || 0);
     const gph = Number(ex.gems_per_hour || 0);
 
@@ -1190,6 +1195,8 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     if (bw > maxWave) maxWave = bw;
     sumLv += lv;
     if (lv > bestLv) bestLv = lv;
+    totalPower += pwr;
+    if (pwr > bestPower) bestPower = pwr;
     totalGph += gph;
     if (gph > bestGph) bestGph = gph;
 
@@ -1242,6 +1249,9 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     max_best_wave: maxWave,
     avg_level: n > 0 ? Math.round((sumLv / n) * 10) / 10 : 0,
     best_level: bestLv,
+    total_power: totalPower,
+    avg_power: n > 0 ? Math.round(totalPower / n) : 0,
+    best_power: bestPower,
     total_mythic_plus: totalMythic,
     gems_per_hour: totalGph,
     best_gems_per_hour: bestGph,
@@ -1277,13 +1287,127 @@ function clearTsFilters() {
   renderTrackStatsView();
 }
 
+function openAvgBreakdownModal(metric = "power") {
+  avgBreakdownMetric = metric || "power";
+  const modal = document.getElementById("avgBreakdownModal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  renderAvgBreakdownModal();
+}
+
+function switchAvgBreakdownMetric(metric) {
+  avgBreakdownMetric = metric || "power";
+  renderAvgBreakdownModal();
+}
+
+function closeAvgBreakdownModal() {
+  document.getElementById("avgBreakdownModal")?.classList.add("hidden");
+}
+
+function renderAvgBreakdownModal() {
+  const modal = document.getElementById("avgBreakdownModal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  const accs = lastScopedAccounts || [];
+  const ts = lastScopedTrackStats || {};
+  const metric = avgBreakdownMetric || "power";
+  const q = (document.getElementById("avgModalSearch")?.value || "").toLowerCase().trim();
+
+  const metaMap = {
+    level: { title: "Average Level Breakdown", valFn: (a) => Number(a.extra?.level || 0), fmt: (v) => `Lv.${fmtNum(v)}`, avg: ts.avg_level || 0, best: ts.best_level || 0, totalLabel: "Tracked Accounts", totalVal: fmtNum(accs.length) },
+    power: { title: "Average Power Breakdown", valFn: (a) => Number(a.extra?.power || 0), fmt: (v) => fmtNum(v), avg: ts.avg_power || 0, best: ts.best_power || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
+    story: { title: "Average Story Breakdown", valFn: (a) => Number(a.extra?.story || 0), fmt: (v) => fmtNum(v), avg: ts.avg_story || 0, best: ts.best_story || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
+    wave:  { title: "Average Best Wave Breakdown", valFn: (a) => Number(a.extra?.best_wave || a.extra?.wave || 0), fmt: (v) => `W${fmtNum(v)}`, avg: ts.avg_best_wave || 0, best: ts.max_best_wave || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
+  };
+  const cfg = metaMap[metric] || metaMap.power;
+
+  setTxt("avgModalTitle", `${cfg.title} · ${lastScopedFolderLabel}`);
+  setTxt("avgModalSub", `${accs.length} akun · klik akun untuk lihat detail inventory`);
+
+  document.querySelectorAll("#avgModalMetricTabs .ws-seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.metric === metric);
+  });
+
+  const allVals = accs.map(cfg.valFn);
+  const minVal = allVals.length > 0 ? Math.min(...allVals) : 0;
+  const maxVal = Math.max(1, cfg.best || (allVals.length > 0 ? Math.max(...allVals) : 1));
+
+  const sumEl = document.getElementById("avgModalSummary");
+  if (sumEl) {
+    sumEl.innerHTML = `
+      <div class="ws-avg-pill">
+        <div class="ws-avg-pill-label">Average</div>
+        <div class="ws-avg-pill-val mono" style="color:#fde047;">${metric === "power" ? fmtCompact(cfg.avg) : cfg.fmt(cfg.avg)}</div>
+      </div>
+      <div class="ws-avg-pill">
+        <div class="ws-avg-pill-label">${cfg.totalLabel}</div>
+        <div class="ws-avg-pill-val mono" style="color:#fb923c;">${cfg.totalVal}</div>
+      </div>
+      <div class="ws-avg-pill">
+        <div class="ws-avg-pill-label">Highest</div>
+        <div class="ws-avg-pill-val mono text-cyan">${metric === "power" ? fmtCompact(cfg.best) : cfg.fmt(cfg.best)}</div>
+      </div>
+      <div class="ws-avg-pill">
+        <div class="ws-avg-pill-label">Lowest</div>
+        <div class="ws-avg-pill-val mono">${metric === "power" ? fmtCompact(minVal) : cfg.fmt(minVal)}</div>
+      </div>`;
+  }
+
+  const rows = [...accs]
+    .filter((a) => !q || `${a.label} ${a.group_name} ${a.activity}`.toLowerCase().includes(q))
+    .sort((a, b) => cfg.valFn(b) - cfg.valFn(a));
+
+  const tbody = document.getElementById("avgModalBody");
+  if (tbody) {
+    tbody.innerHTML =
+      rows.length === 0
+        ? `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Tidak ada akun di scope ini.</td></tr>`
+        : rows
+            .map((a, idx) => {
+              const ex = a.extra || {};
+              const lv = Number(ex.level || 0);
+              const pwr = Number(ex.power || 0);
+              const story = Number(ex.story || 0);
+              const bw = Number(ex.best_wave || ex.wave || 0);
+              const pct = Math.min(100, Math.round((cfg.valFn(a) / maxVal) * 100));
+              const act = a.activity || a.status || "-";
+              return `
+                <tr style="cursor:pointer;" onclick="closeAvgBreakdownModal(); openInvModal(${a.id});">
+                  <td class="mono muted-xs">#${idx + 1}</td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:7px;">
+                      ${renderAccStatusBadge(a, false)}
+                      <div>
+                        <strong class="mono" style="font-size:13px;">${escHtml(a.label)}</strong>
+                        <div class="muted-xs">${escHtml(a.group_name || "-")}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="mono" style="font-weight:700;color:${metric === "level" ? "#fde047" : "#f8fafc"};">
+                    Lv.${fmtNum(lv)}
+                    ${metric === "level" ? `<div class="ws-mini-bar"><div class="ws-mini-bar-fill" style="width:${pct}%;"></div></div>` : ""}
+                  </td>
+                  <td class="mono" style="font-weight:700;color:${metric === "power" ? "#fb923c" : "#e2e8f0"};" title="${fmtNum(pwr)}">
+                    ⚔ ${fmtNum(pwr)}
+                    ${metric === "power" ? `<div class="ws-mini-bar"><div class="ws-mini-bar-fill" style="width:${pct}%;background:linear-gradient(90deg,#f97316,#fde047);"></div></div>` : ""}
+                  </td>
+                  <td class="mono muted-xs">
+                    Story ${fmtNum(story)} · W${fmtNum(bw)}
+                    ${(metric === "story" || metric === "wave") ? `<div class="ws-mini-bar"><div class="ws-mini-bar-fill" style="width:${pct}%;background:linear-gradient(90deg,#38bdf8,#a855f7);"></div></div>` : ""}
+                  </td>
+                  <td class="muted-xs" style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(act)}">${escHtml(act)}</td>
+                </tr>`;
+            })
+            .join("");
+  }
+}
+
 function openInvModal(accountId) {
   const acc = state?.accounts?.find((a) => a.id === accountId);
   if (!acc) return;
   const ex = acc.extra || {};
   document.getElementById("invModalTitle").textContent = `${acc.label} — Inventory Snapshot`;
   const ramSuffix = isOwner && acc.ram_mb > 0 ? ` · RAM ${acc.ram_mb} MB` : "";
-  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0} · Lv.${ex.level || 0}${ramSuffix}`;
+  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · ⚔ ${fmtNum(ex.power || 0)} Power · Lv.${ex.level || 0} · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0}${ramSuffix}`;
 
   const renderSection = (title, list, isCurr = false) => {
     if (!list || list.length === 0) return "";
@@ -1654,8 +1778,10 @@ function renderTrackStatsView() {
     return true;
   });
   const isAllScope = folderVal === "ALL" && accounts.length === allAccounts.length;
-  const ts = isAllScope ? rawTs : buildScopedTrackStats(accounts, rawTs, false);
+  const ts = buildScopedTrackStats(accounts, rawTs, isAllScope);
   lastScopedTrackStats = ts;
+  lastScopedAccounts = accounts;
+  lastScopedFolderLabel = folderVal === "ALL" ? "All Folders" : (folderSel?.selectedOptions?.[0]?.textContent || "Selected Folder");
   const gains = (ts.gains && ts.gains[tsGainWin]) || { gems: 0, story: 0, wave: 0, mythic: 0 };
 
   // Toggle APL RPG Game Window vs Universal Game Panel based on active game mode
@@ -1688,7 +1814,7 @@ function renderTrackStatsView() {
     }
   }
 
-  // 5 Summary KPI Cards
+  // 7 Summary KPI Cards (includes Average Level & Average Power with click-to-breakdown!)
   setTxt("wsKpiAccounts", fmtNum(ts.accounts ?? accounts.length));
   setTxt("wsKpiRunningSub", `${ts.running || 0} running now`);
   const gemsEl = document.getElementById("wsKpiGems");
@@ -1703,6 +1829,14 @@ function renderTrackStatsView() {
     el.classList.toggle("gain-pos", Number(val || 0) > 0);
   };
   setGain("wsKpiGemsGain", gains.gems, fmtCompact);
+  setTxt("wsKpiAvgLevel", fmtNum(ts.avg_level || 0));
+  setTxt("wsKpiAvgLevelSub", `best Lv.${fmtNum(ts.best_level || 0)} · click detail`);
+  const avgPwrEl = document.getElementById("wsKpiAvgPower");
+  if (avgPwrEl) {
+    avgPwrEl.textContent = fmtCompact(ts.avg_power || 0);
+    avgPwrEl.title = `Avg ${fmtNum(ts.avg_power || 0)} · Total ${fmtNum(ts.total_power || 0)} · Best ${fmtNum(ts.best_power || 0)}`;
+  }
+  setTxt("wsKpiAvgPowerSub", `total ${fmtCompact(ts.total_power || 0)} · click detail`);
   setTxt("wsKpiStory", fmtNum(ts.avg_story || 0));
   setGain("wsKpiStoryGain", gains.story, fmtNum);
   setTxt("wsKpiWave", fmtNum(Math.round(ts.avg_best_wave || 0)));
@@ -1882,29 +2016,69 @@ function renderTrackStatsView() {
           </div>
         </div>`;
     } else if (gwTab === "progress") {
-      setTxt("gwFooterLeft", `${accounts.length} tracked accounts · Avg Lv.${ts.avg_level || 0}`);
+      setTxt(
+        "gwFooterLeft",
+        `${accounts.length} tracked accounts · Total Power ${fmtCompact(ts.total_power || 0)} · Avg Lv.${ts.avg_level || 0}`
+      );
+      const progAccs = [...accounts]
+        .filter((a) => !gwQ || `${a.label} ${a.activity} ${a.group_name}`.toLowerCase().includes(gwQ))
+        .sort((a, b) => Number(b.extra?.power || 0) - Number(a.extra?.power || 0));
+      const progRowsHtml =
+        progAccs.length === 0
+          ? `<div class="muted-xs" style="padding:10px 4px;">No accounts in this folder.</div>`
+          : progAccs
+              .map((a) => {
+                const ex = a.extra || {};
+                const lv = Number(ex.level || 0);
+                const pwr = Number(ex.power || 0);
+                const act = a.activity || a.status || "-";
+                return `
+                  <div class="ws-prog-act-row" onclick="openInvModal(${a.id})">
+                    <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                      ${renderAccStatusBadge(a, false)}
+                      <strong class="mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.label)}</strong>
+                    </div>
+                    <div class="mono" style="color:#fde047;font-weight:700;font-size:12.5px;">Lv.${fmtNum(lv)}</div>
+                    <div class="mono" style="color:#fb923c;font-weight:700;font-size:12.5px;" title="Power: ${fmtNum(pwr)}">⚔ ${fmtCompact(pwr)}</div>
+                    <div class="ws-prog-act-activity" title="${escHtml(act)}">${escHtml(act)}</div>
+                  </div>`;
+              })
+              .join("");
+
       nextGwHtml = `
         <div class="ws-prog-grid">
-          <div class="ws-prog-card">
-            <div class="ws-prog-label">Level</div>
-            <div class="ws-prog-val mono">${ts.avg_level || 0}</div>
-            <div class="ws-prog-sub mono">best ${ts.best_level || 0}</div>
+          <div class="ws-prog-card clickable" onclick="openAvgBreakdownModal('power')" title="Klik untuk detail Power semua akun">
+            <div class="ws-prog-label">Total Power ↗</div>
+            <div class="ws-prog-val mono" style="color:#fb923c;" title="${fmtNum(ts.total_power || 0)}">${fmtCompact(ts.total_power || 0)}</div>
+            <div class="ws-prog-sub mono">avg ${fmtCompact(ts.avg_power || 0)} · best ${fmtCompact(ts.best_power || 0)}</div>
           </div>
-          <div class="ws-prog-card">
-            <div class="ws-prog-label">Best Wave</div>
+          <div class="ws-prog-card clickable" onclick="openAvgBreakdownModal('level')" title="Klik untuk detail Level semua akun">
+            <div class="ws-prog-label">Average Level ↗</div>
+            <div class="ws-prog-val mono">${ts.avg_level || 0}</div>
+            <div class="ws-prog-sub mono">best Lv.${ts.best_level || 0}</div>
+          </div>
+          <div class="ws-prog-card clickable" onclick="openAvgBreakdownModal('wave')" title="Klik untuk detail Best Wave semua akun">
+            <div class="ws-prog-label">Best Wave ↗</div>
             <div class="ws-prog-val mono">${ts.avg_best_wave || 0}</div>
             <div class="ws-prog-sub mono">best ${ts.max_best_wave || 0}</div>
           </div>
-          <div class="ws-prog-card">
-            <div class="ws-prog-label">Story</div>
+          <div class="ws-prog-card clickable" onclick="openAvgBreakdownModal('story')" title="Klik untuk detail Story semua akun">
+            <div class="ws-prog-label">Story ↗</div>
             <div class="ws-prog-val mono">${ts.avg_story || 0}</div>
             <div class="ws-prog-sub mono">best ${ts.best_story || 0}</div>
           </div>
           <div class="ws-prog-card">
             <div class="ws-prog-label">Gems / h</div>
-            <div class="ws-prog-val mono">${fmtCompact(ts.gems_per_hour || 0)}</div>
+            <div class="ws-prog-val mono" style="color:#38bdf8;">${fmtCompact(ts.gems_per_hour || 0)}</div>
             <div class="ws-prog-sub mono">best ${fmtCompact(ts.best_gems_per_hour || 0)}</div>
           </div>
+        </div>
+        <div class="ws-prog-act-box">
+          <div class="ws-prog-act-head">
+            <span class="ws-prog-label" style="color:#e9d5ff;">Account Power &amp; Live Activity (${progAccs.length})</span>
+            <button class="btn btn-ghost btn-xs" onclick="openAvgBreakdownModal('power')">Full Breakdown ↗</button>
+          </div>
+          <div class="ws-prog-act-list">${progRowsHtml}</div>
         </div>`;
     }
     patchHtmlKeepScroll(gwBody, nextGwHtml, "gwBody", ".ws-gw-list-scroll");
@@ -1948,6 +2122,8 @@ function renderTrackStatsView() {
     list.sort((a, b) => {
       const ea = a.extra || {};
       const eb = b.extra || {};
+      if (sortBy === "power") return (eb.power || 0) - (ea.power || 0);
+      if (sortBy === "level") return (eb.level || 0) - (ea.level || 0);
       if (sortBy === "story") return (eb.story || 0) - (ea.story || 0);
       if (sortBy === "wave") return (eb.best_wave || eb.wave || 0) - (ea.best_wave || ea.wave || 0);
       if (sortBy === "mythic") return (eb.mythic_plus || 0) - (ea.mythic_plus || 0);
@@ -1995,10 +2171,13 @@ function renderTrackStatsView() {
                 <div class="ws-acc-ava">${escHtml(initialsOf(a.label))}</div>
                 <div>
                   <button class="ws-acc-name-btn mono" onclick="openInvModal(${a.id})">${escHtml(a.label)}</button>
-                  <div style="margin-top:3px;display:flex;align-items:center;gap:6px;">
+                  <div style="margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     ${renderAccStatusBadge(a, true)}
+                    <span class="mono" style="font-size:11px;color:#fde047;">Lv.${fmtNum(ex.level || 0)}</span>
+                    <span class="mono" style="font-size:11px;color:#fb923c;">⚔ ${fmtCompact(ex.power || 0)}</span>
                     <span class="muted-xs">${escHtml(a.group_name)}${isOwner && a.ram_mb > 0 ? ` · ${a.ram_mb.toFixed(1)} MB` : ""}</span>
                   </div>
+                  <div class="muted-xs" style="margin-top:2px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(a.activity || "-")}">${escHtml(a.activity || "-")}</div>
                 </div>
               </div>
             </td>
@@ -2041,6 +2220,9 @@ function renderTrackStatsView() {
             .join("");
     patchHtmlKeepScroll(itBody, itemsHtml, "tsItemsTableBody");
   }
+
+  // Keep open Average Breakdown modal synced live
+  renderAvgBreakdownModal();
 }
 
 function syncDropdowns() {

@@ -1141,12 +1141,21 @@ input:focus, select:focus, textarea:focus {
 /* 5 Elevated Summary Stat Cards */
 .ws-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
   gap: 12px;
   margin-bottom: 22px;
 }
 @media (max-width: 960px) {
   .ws-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ws-kpi-clickable:hover {
+  border-color: rgba(250, 204, 21, 0.55);
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.2), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+.ws-kpi-hint {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 4px;
 }
 .ws-kpi-card {
   position: relative;
@@ -1634,22 +1643,129 @@ input.ws-gw-search {
 /* Progress Cards inside Game Windows */
 .ws-prog-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
 }
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
+  .ws-prog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
   .ws-prog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .ws-prog-card {
   background: linear-gradient(180deg, rgba(24, 15, 52, 0.95), rgba(14, 9, 32, 0.98));
   border: 1.5px solid rgba(250, 204, 21, 0.35);
   border-radius: 12px;
-  padding: 18px;
+  padding: 16px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: border-color 0.16s ease, transform 0.14s ease;
+}
+.ws-prog-card.clickable {
+  cursor: pointer;
+}
+.ws-prog-card.clickable:hover {
+  border-color: rgba(250, 204, 21, 0.8);
+  transform: translateY(-1px);
 }
 .ws-prog-label { font-size: 12px; color: #c4b5fd; font-weight: 600; }
-.ws-prog-val { font-size: 30px; font-weight: 900; color: #fde047; margin: 6px 0 4px; letter-spacing: -0.02em; }
-.ws-prog-sub { font-size: 12px; color: #a78bfa; }
+.ws-prog-val { font-size: 26px; font-weight: 900; color: #fde047; margin: 6px 0 4px; letter-spacing: -0.02em; }
+.ws-prog-sub { font-size: 11.5px; color: #a78bfa; }
+
+/* Progress Live Activity & Power List */
+.ws-prog-act-box {
+  margin-top: 16px;
+  background: rgba(12, 8, 28, 0.86);
+  border: 1.5px solid rgba(167, 139, 250, 0.25);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.ws-prog-act-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ws-prog-act-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ws-prog-act-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.3fr) 74px 110px minmax(180px, 2fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: rgba(25, 17, 56, 0.72);
+  border: 1px solid rgba(139, 92, 246, 0.22);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.ws-prog-act-row:hover {
+  border-color: rgba(250, 204, 21, 0.6);
+  background: rgba(34, 23, 74, 0.88);
+}
+@media (max-width: 760px) {
+  .ws-prog-act-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.ws-prog-act-activity {
+  font-size: 12px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Average Breakdown Modal */
+.ws-avg-modal-card {
+  width: min(860px, 94vw);
+  max-height: 86vh;
+}
+.ws-avg-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .ws-avg-summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ws-avg-pill {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.ws-avg-pill-label {
+  font-size: 11px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ws-avg-pill-val {
+  font-size: 18px;
+  font-weight: 800;
+  margin-top: 3px;
+  color: #f8fafc;
+}
+.ws-mini-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.18);
+  margin-top: 4px;
+  overflow: hidden;
+}
+.ws-mini-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+}
 
 .ws-gw-footer {
   background: rgba(8, 5, 19, 0.94);
