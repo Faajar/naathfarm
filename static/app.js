@@ -1126,11 +1126,133 @@ function setTsSort(key) {
   renderTrackStatsView();
 }
 
+let lastScopedTrackStats = null;
+
 function selectGwItem(id) {
-  const ts = state?.trackstats || {};
+  const ts = lastScopedTrackStats || state?.trackstats || {};
   const all = ts.all_items || [];
   gwSelectedItem = all.find((x) => x.id === id) || null;
   renderTrackStatsView();
+}
+
+function onTsFolderChange() {
+  gwSelectedItem = null;
+  tsHolderFilterIds = null;
+  tsRarityFilter = null;
+  delete _htmlCache["gwBody"];
+  renderTrackStatsView();
+}
+
+function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
+  const n = scopedAccs.length;
+  let running = 0, totalGems = 0, totalOre = 0, totalMythic = 0;
+  let sumStory = 0, bestStory = 0, sumWave = 0, maxWave = 0, sumLv = 0, bestLv = 0;
+  let totalGph = 0, bestGph = 0;
+
+  const heroMap = new Map();
+  const gearMap = new Map();
+  const petMap = new Map();
+  const currMap = new Map();
+  const rarHolders = {};
+  const addItem = (map, kind, id, name, rarity, qty, accId) => {
+    const cnt = Number(qty || 0);
+    if (cnt <= 0) return;
+    const key = `${kind}:${id}`;
+    let row = map.get(key);
+    if (!row) {
+      row = { id: String(id), name: String(name || id), kind, rarity: String(rarity || "No rarity"), total: 0, accounts: 0, holders: [] };
+      map.set(key, row);
+    }
+    row.total += cnt;
+    if (!row.holders.includes(accId)) {
+      row.holders.push(accId);
+      row.accounts = row.holders.length;
+    }
+  };
+
+  for (const a of scopedAccs) {
+    if (a.status === "running") running++;
+    const ex = a.extra || {};
+    const gems = Number(ex.gems || 0);
+    const ore = Number(ex.ore || 0);
+    const story = Number(ex.story || 0);
+    const bw = Number(ex.best_wave || ex.wave || 0);
+    const lv = Number(ex.level || 0);
+    const mplus = Number(ex.mythic_plus || 0);
+    const gph = Number(ex.gems_per_hour || 0);
+
+    totalGems += gems;
+    totalOre += ore;
+    totalMythic += mplus;
+    sumStory += story;
+    if (story > bestStory) bestStory = story;
+    sumWave += bw;
+    if (bw > maxWave) maxWave = bw;
+    sumLv += lv;
+    if (lv > bestLv) bestLv = lv;
+    totalGph += gph;
+    if (gph > bestGph) bestGph = gph;
+
+    if (gems > 0) addItem(currMap, "Currency", "curr_gems", "Gems", "Rare", gems, a.id);
+    if (ore > 0) addItem(currMap, "Currency", "curr_ore", "Ore", "Rare", ore, a.id);
+    for (const [ik, iv] of Object.entries(ex.items || {})) {
+      if (ik.toLowerCase() === "ore") continue;
+      addItem(currMap, "Currency", `item_${ik.toLowerCase().replace(/\s+/g, "_")}`, ik, "No rarity", iv, a.id);
+    }
+
+    for (const h of ex.heroes || []) {
+      const r = h.rarity || "Rare";
+      addItem(heroMap, "Hero", h.id || h.name, h.name || h.id, r, h.count || 1, a.id);
+      if (!rarHolders[r]) rarHolders[r] = new Set();
+      rarHolders[r].add(a.id);
+    }
+    for (const g of ex.gear || []) {
+      addItem(gearMap, "Gear", g.id || g.name, g.name || g.id, g.rarity || "Legendary", g.count || 1, a.id);
+    }
+    for (const p of ex.pets || []) {
+      addItem(petMap, "Pet", p.id || p.name, p.name || p.id, p.rarity || "Common", p.count || 1, a.id);
+    }
+  }
+
+  const sortByRarTotal = (a, b) => {
+    const ra = ALL_TIERS.indexOf(a.rarity);
+    const rb = ALL_TIERS.indexOf(b.rarity);
+    if (ra !== rb) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+    return (b.total || 0) - (a.total || 0);
+  };
+  const heroes = [...heroMap.values()].sort(sortByRarTotal);
+  const gear = [...gearMap.values()].sort(sortByRarTotal);
+  const pets = [...petMap.values()].sort(sortByRarTotal);
+  const currencies = [...currMap.values()].sort((a, b) => (b.total || 0) - (a.total || 0));
+  const all_items = [...heroes, ...gear, ...pets, ...currencies];
+  const denom = Math.max(1, n);
+  const rarity_dist = ALL_TIERS.map((r) => {
+    const cnt = rarHolders[r] ? rarHolders[r].size : 0;
+    return { rarity: r, accounts: cnt, pct: Math.round((cnt / denom) * 100) };
+  });
+
+  return {
+    accounts: n,
+    running,
+    total_gems: totalGems,
+    total_ore: totalOre,
+    avg_story: n > 0 ? Math.round((sumStory / n) * 10) / 10 : 0,
+    best_story: bestStory,
+    avg_best_wave: n > 0 ? Math.round((sumWave / n) * 10) / 10 : 0,
+    max_best_wave: maxWave,
+    avg_level: n > 0 ? Math.round((sumLv / n) * 10) / 10 : 0,
+    best_level: bestLv,
+    total_mythic_plus: totalMythic,
+    gems_per_hour: totalGph,
+    best_gems_per_hour: bestGph,
+    heroes,
+    gear,
+    pets,
+    currencies,
+    all_items,
+    rarity_dist,
+    gains: useRawGains && rawTs?.gains ? rawTs.gains : { "1h": { gems: 0, story: 0, wave: 0, mythic: 0 }, "24h": { gems: 0, story: 0, wave: 0, mythic: 0 } },
+  };
 }
 
 function filterAccountsBySelectedItem() {
@@ -1475,9 +1597,8 @@ function renderTopBar() {
 
 function renderTrackStatsView() {
   if (!state) return;
-  const ts = state.trackstats || {};
-  const accounts = state.accounts || [];
-  const gains = (ts.gains && ts.gains[tsGainWin]) || { gems: 0, story: 0, wave: 0, mythic: 0 };
+  const rawTs = state.trackstats || {};
+  const allAccounts = state.accounts || [];
   const winLabel = tsGainWin === "1h" ? "1 h" : "24 h";
 
   const setTxt = (id, val) => {
@@ -1506,13 +1627,44 @@ function renderTrackStatsView() {
     patchHtmlKeepScroll(gameRail, railHtml, "tsGameSwitcher");
   }
 
+  // Folder dropdown sync (uses unique vault.id so folders with identical names never collide!)
+  const folderSel = document.getElementById("tsFolderFilter");
+  if (folderSel) {
+    const prev = folderSel.value || "ALL";
+    const vaults = (state.vaults || []).filter((v) => !activeGame?.id || !v.game_id || v.game_id === activeGame.id);
+    const opts =
+      `<option value="ALL">All Folders (${vaults.length})</option>` +
+      vaults
+        .map((v) => {
+          const cnt = allAccounts.filter((a) => String(a.vault_id || "") === String(v.id)).length;
+          return `<option value="${escHtml(String(v.id))}">${escHtml(v.name)} (${cnt})</option>`;
+        })
+        .join("");
+    if (folderSel.innerHTML !== opts) {
+      folderSel.innerHTML = opts;
+      if ([...folderSel.options].some((o) => o.value === prev)) folderSel.value = prev;
+    }
+  }
+  const folderVal = folderSel?.value || "ALL";
+
+  // Scope accounts by active game AND selected folder!
+  const accounts = allAccounts.filter((a) => {
+    if (activeGame && activeGame.id && a.game_id && a.game_id !== activeGame.id) return false;
+    if (folderVal !== "ALL" && String(a.vault_id || "") !== String(folderVal)) return false;
+    return true;
+  });
+  const isAllScope = folderVal === "ALL" && accounts.length === allAccounts.length;
+  const ts = isAllScope ? rawTs : buildScopedTrackStats(accounts, rawTs, false);
+  lastScopedTrackStats = ts;
+  const gains = (ts.gains && ts.gains[tsGainWin]) || { gems: 0, story: 0, wave: 0, mythic: 0 };
+
   // Toggle APL RPG Game Window vs Universal Game Panel based on active game mode
   const isApl = activeGame.mode === "animepixel";
   document.getElementById("aplGameWindow")?.classList.toggle("hidden", !isApl);
   document.getElementById("universalGamePanel")?.classList.toggle("hidden", isApl);
   if (!isApl) {
     setTxt("uniGameTitle", `${activeGame.name}${activeGame.place_id ? ` · Place ${activeGame.place_id}` : ""}`);
-    const gameAccs = accounts.filter((a) => a.game_id === activeGame.id);
+    const gameAccs = accounts;
     setTxt("uniGameSub", `${gameAccs.length} accounts linked to this game.`);
     const uGrid = document.getElementById("uniItemsGrid");
     if (uGrid) {
@@ -1533,20 +1685,6 @@ function renderTrackStatsView() {
               )
               .join("");
       patchHtmlKeepScroll(uGrid, uHtml, "uniItemsGrid");
-    }
-  }
-
-  // Folder dropdown sync
-  const folderSel = document.getElementById("tsFolderFilter");
-  if (folderSel) {
-    const prev = folderSel.value || "ALL";
-    const vaults = state.vaults || [];
-    const opts =
-      `<option value="ALL">All Folders (${vaults.length})</option>` +
-      vaults.map((v) => `<option value="${escHtml(v.name)}">${escHtml(v.name)} (${v.total_accounts})</option>`).join("");
-    if (folderSel.innerHTML !== opts) {
-      folderSel.innerHTML = opts;
-      if ([...folderSel.options].some((o) => o.value === prev)) folderSel.value = prev;
     }
   }
 
@@ -1787,15 +1925,12 @@ function renderTrackStatsView() {
   }
 
   const q = (document.getElementById("tsSearchInput")?.value || "").toLowerCase().trim();
-  const folderVal = folderSel?.value || "ALL";
   const sortBy = document.getElementById("tsSortSelect")?.value || "gems";
 
-  // Accounts Table
+  // Accounts Table (already scoped to activeGame + folderVal!)
   const tbody = document.getElementById("tsDetailBody");
   if (tbody && tsTableMode === "accounts") {
     let list = accounts.filter((a) => {
-      if (activeGame && activeGame.id && a.game_id && a.game_id !== activeGame.id) return false;
-      if (folderVal !== "ALL" && a.group_name !== folderVal && a.vault_name !== folderVal) return false;
       if (tsHolderFilterIds && !tsHolderFilterIds.has(a.id)) return false;
       const ex = a.extra || {};
       if (tsRarityFilter) {
