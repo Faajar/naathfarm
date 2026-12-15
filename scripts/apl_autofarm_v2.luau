@@ -648,6 +648,12 @@ local function extractUnopenedHeroId(rawKey, requireAffix)
     local low = rawKey:lower()
     if not requireAffix and HERO_RARITY[low] then return low end
     local stripped = low
+        :gsub("^sc[:_]", "")
+        :gsub("^lm[:_]", "")
+        :gsub("^lt[:_]", "")
+        :gsub("^un[:_]", "")
+        :gsub("^dv[:_]", "")
+        :gsub("^ch[:_]", "")
         :gsub("^char[:_]", "")
         :gsub("^unit[:_]", "")
         :gsub("^secret[:_]", "")
@@ -2244,7 +2250,26 @@ local function doAuctionHouse(data)
         end
     end
 
-    -- 3c) Units / Fighters & Stackable Items in data.eggs
+    -- 3c) Unopened Secret/Divine/Limited Units (sc_<hid> etc.) & Stackable Items
+    if allowUnit then
+        local unopenedMap = collectUnopenedUnits(data)
+        for hid, info in pairs(unopenedMap) do
+            local have = math.floor(tonumber(info.count) or 0)
+            local stackId = tostring(info.stackKey or ("sc_" .. hid))
+            if have >= 1 then
+                local lbl = prettyName(hid) .. " (Unopened)"
+                if matchesFilter(stackId .. " " .. hid, lbl) then
+                    table.insert(cands, {
+                        prio = 3000,
+                        k = "stack", id = stackId, n = 1,
+                        label = lbl,
+                        minP = AUC_CFG.unitPrice[1], maxP = AUC_CFG.unitPrice[2],
+                        baseFee = AUC_CFG.fees.unit,
+                    })
+                end
+            end
+        end
+    end
     if allowUnit or allowStack then
         local eggsTbl = rawget(data, "eggs")
         local reqQty = math.floor(tonumber(T.auctionStackQty) or 1)
@@ -2733,7 +2758,7 @@ local function tryStartRaid(data)
             BATTLE_STATE.kind = "raid"
             BATTLE_STATE.raidFastRequeue = (F.raidAutoRepeat ~= false)
             BATTLE_STATE.raidEnteredFight = false
-            BATTLE_STATE.raidsBefore = tonumber(rawget(data, "raids")) or 0
+            BATTLE_STATE.raidsBefore = tonumber(rawget(data, "raidWins")) or tonumber(rawget(data, "raids")) or 0
             BATTLE_STATE.raidStartedAt = os.clock()
             currentActivity = "Raid: " .. prettyName(bid) .. " (" .. diffName .. ")"
             logBot("Started Raid(" .. bid .. ", " .. diffName .. ") [Fast]")
@@ -3222,12 +3247,12 @@ local function doSummonStep(data)
 end
 
 local function doBattleStep(data, now)
-    -- 0) Bulletproof Fast Raid Win Detector via Replicator data.raids increment (even if Party/Battle event missed!)
+    -- 0) Bulletproof Fast Raid Win Detector via Replicator data.raidWins increment (even if Party/Battle event missed!)
     if BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial then
-        local rNow = tonumber(rawget(data, "raids")) or 0
+        local rNow = tonumber(rawget(data, "raidWins")) or tonumber(rawget(data, "raids")) or 0
         if rNow > (BATTLE_STATE.raidsBefore or 0) then
             BATTLE_STATE.raidsBefore = rNow
-            onRaidResultSignal(true, "raids_inc")
+            onRaidResultSignal(true, "raidWins")
         end
     end
 
