@@ -1149,23 +1149,26 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2) Balanced Upgrade of worn gear (levels lowest worn pieces first for max Power/Ore!)
-    -- In Kaitun v2: Epic (Ungu, r=3) gear upgrades ONLY to +5 AND ONLY after account owns 4 Dark/Light Legend+ heroes!
+    -- 2) Balanced Upgrade of worn gear (Lv 1-5 uses Gems/DM; Ore is used for Limit Break & Reforge!)
+    -- In Kaitun v2:
+    --   - Before 4 Dark/Light Legend+: hold gear upgrades so 100% of early Gems go into getting 4 Dark/Light Legendaries first!
+    --   - Once 4 Dark/Light Legend+ owned: upgrade Epic (r=3) up to +5 ONLY, and Legendary+ (r>=4) up to maxLv!
     local kv2 = isKaitunV2Mode()
     local has4DL = (not kv2) or (countOwnedDarkLightLegPlus(data) >= 4)
     local ore = tonumber(rawget(data, "ore")) or 0
     local oreKeep = tonumber(T.oreToKeep) or 10000
+    local gems = tonumber(rawget(data, "gems")) or 0
+    local gemsKeep = tonumber(T.gemsToKeep) or 0
     local minUpR = getGearUpgradeMinR()
     local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
-    if F.autoUpgradeGear and ore > oreKeep then
+    if F.autoUpgradeGear and has4DL and (gems > gemsKeep or ore > oreKeep) then
         local upCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
             local gl = type(gv) == "table" and (tonumber(gv.l) or 0) or 999
             local pieceMaxLv = (kv2 and gr == 3) and 5 or maxLv
-            local epicAllowed = (gr ~= 3) or has4DL
-            if type(gv) == "table" and epicAllowed and gl < pieceMaxLv and gr >= minUpR and gr <= gearCap then
+            if type(gv) == "table" and gl < pieceMaxLv and gr >= minUpR and gr <= gearCap then
                 table.insert(upCands, { id = gid, l = gl, r = gr })
             end
         end
@@ -1180,7 +1183,7 @@ local function doGearAndBlacksmith(data)
                 logBot("Gear upgrade " .. cand.id .. " (r=" .. tostring(cand.r) .. ") -> +" .. tostring(res.l or (cand.l + 1)))
                 upgraded += 1
                 task.wait(0.25)
-                if upgraded >= 3 then break end
+                if upgraded >= 5 then break end
             else
                 break
             end
@@ -1954,6 +1957,31 @@ while true do
                         end
                     end
                 else
+                    -- Ensure worn Epic+ gears get upgraded to +5 with Gems FIRST before dumping Gems into Dark/Light banner!
+                    local needsGearUp5 = false
+                    if F.autoUpgradeGear then
+                        local gTbl = rawget(data, "gear")
+                        local eTbl = rawget(data, "equip")
+                        if type(gTbl) == "table" and type(eTbl) == "table" then
+                            for _, hid in ipairs(getTeamArray(data)) do
+                                local slots = eTbl[hid]
+                                if type(slots) == "table" then
+                                    for _, gid in pairs(slots) do
+                                        local gv = gTbl[gid]
+                                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 and (tonumber(gv.l) or 0) < 5 then
+                                            needsGearUp5 = true
+                                            break
+                                        end
+                                    end
+                                end
+                                if needsGearUp5 then break end
+                            end
+                        end
+                    end
+                    if needsGearUp5 then
+                        doGearAndBlacksmith(data)
+                        gems = tonumber(rawget(data, "gems")) or gems
+                    end
                     local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                     local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
                     if #feat > 0 and isDarkLightElem(feat) then
