@@ -3714,7 +3714,7 @@ local function doBattleStep(data, now)
             if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
             if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
             if not started then
-                currentActivity = (isEndgame and "Endgame · Spam Raid + 5M Summon (Lv." or "Kaitun v2 · Spam Raid + 5M Summon (Lv.") .. kLv .. ")"
+                currentActivity = (isEndgame and "Endgame · Spam Raid + Summon (Lv." or "Kaitun v2 · Spam Raid + Summon (Lv.") .. kLv .. ")"
             end
         else
             if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end

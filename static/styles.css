@@ -334,6 +334,12 @@ body {
   border-color: rgba(244, 63, 94, 0.25);
 }
 .btn-danger-ghost:hover { background: rgba(244, 63, 94, 0.24); }
+.btn-cyan-ghost {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.btn-cyan-ghost:hover { background: rgba(16, 185, 129, 0.26); }
 
 .btn-icon {
   background: transparent;
@@ -1245,15 +1251,16 @@ input:focus, select:focus, textarea:focus {
 }
 .ws-gw-tabs {
   display: flex;
-  gap: 7px;
-  padding-left: 14px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px;
   position: relative;
   z-index: 3;
 }
 .ws-gw-tab {
   position: relative;
-  min-width: 86px;
-  padding: 10px 14px 10px;
+  min-width: 78px;
+  padding: 9px 12px 9px;
   border-radius: 12px 12px 0 0;
   border: 2.5px solid #090612;
   border-bottom: none;
@@ -1882,6 +1889,9 @@ tr.nf-row-selected td:first-child {
   border-radius: 99px;
   background: linear-gradient(90deg, #f59e0b, #fde047);
 }
+.ws-gw-tab.tab-equipped {
+  background: linear-gradient(180deg, #0ea5e9 0%, #0e7490 100%);
+}
 .ws-gw-tab.tab-equipped.active {
   background: linear-gradient(180deg, rgba(14, 116, 144, 0.92), rgba(15, 23, 42, 0.96));
   border-color: rgba(56, 189, 248, 0.78);
@@ -1921,6 +1931,11 @@ tr.nf-row-selected td:first-child {
 .ws-auc-row:hover {
   border-color: rgba(250, 204, 21, 0.75);
   background: rgba(36, 24, 78, 0.92);
+}
+@media (max-width: 900px) {
+  .ws-auc-row {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 .ws-auc-item-cell {
   display: flex;

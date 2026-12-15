@@ -81,6 +81,11 @@ function setAccIssueFilter(code) {
   renderVault();
 }
 
+function setTxt(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
 const ALL_TIERS = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
 const DEFAULT_TIERS = ["Divine", "Secret", "Mythic", "Legendary"];
 const _htmlCache = {};
@@ -136,7 +141,7 @@ function renderGwTierBar() {
   const chipsEl = document.getElementById("gwTierChips");
   const presetsEl = document.getElementById("gwTierPresets");
   const barEl = document.getElementById("gwTierBar");
-  if (barEl) barEl.classList.toggle("hidden", gwTab === "progress");
+  if (barEl) barEl.classList.toggle("hidden", gwTab === "progress" || gwTab === "auction");
   if (chipsEl) {
     const chipsHtml =
       `<span class="ws-tier-lbl">Tiers</span>` +
@@ -169,15 +174,34 @@ function patchHtmlKeepScroll(el, newHtml, cacheKey, innerScrollSelector = null) 
   if (!el) return;
   if (_htmlCache[cacheKey] === newHtml) return;
   const prevWinY = window.scrollY;
-  const prevInnerTop = innerScrollSelector ? (el.querySelector(innerScrollSelector)?.scrollTop || 0) : 0;
+  const prevWinX = window.scrollX;
+  const wrap = el.closest?.(".table-wrap");
+  const prevWrapTop = wrap ? wrap.scrollTop : 0;
+  const prevWrapLeft = wrap ? wrap.scrollLeft : 0;
+  const savedInner = [];
+  if (innerScrollSelector) {
+    el.querySelectorAll(innerScrollSelector).forEach((node, idx) => {
+      savedInner.push({ idx, top: node.scrollTop, left: node.scrollLeft });
+    });
+  }
   _htmlCache[cacheKey] = newHtml;
   el.innerHTML = newHtml;
-  if (innerScrollSelector && prevInnerTop > 0) {
-    const nextInner = el.querySelector(innerScrollSelector);
-    if (nextInner) nextInner.scrollTop = prevInnerTop;
+  if (innerScrollSelector && savedInner.length > 0) {
+    const nextNodes = el.querySelectorAll(innerScrollSelector);
+    for (const s of savedInner) {
+      const n = nextNodes[s.idx];
+      if (n) {
+        if (s.top > 0) n.scrollTop = s.top;
+        if (s.left > 0) n.scrollLeft = s.left;
+      }
+    }
   }
-  if (window.scrollY !== prevWinY) {
-    window.scrollTo(window.scrollX, prevWinY);
+  if (wrap) {
+    if (prevWrapTop > 0) wrap.scrollTop = prevWrapTop;
+    if (prevWrapLeft > 0) wrap.scrollLeft = prevWrapLeft;
+  }
+  if (window.scrollY !== prevWinY || window.scrollX !== prevWinX) {
+    window.scrollTo(prevWinX, prevWinY);
   }
 }
 
@@ -260,6 +284,7 @@ function selectGameTrack(gameId) {
   tsHolderFilterIds = null;
   tsRarityFilter = null;
   gwSelectedItem = null;
+  delete _htmlCache["gwBody"];
   renderTrackStatsView();
 }
 
@@ -1179,15 +1204,23 @@ function switchTsTableMode(mode) {
 function setTsSort(key) {
   const sel = document.getElementById("tsSortSelect");
   if (sel) sel.value = key;
+  if (tsTableMode !== "accounts") {
+    switchTsTableMode("accounts");
+    return;
+  }
   renderTrackStatsView();
 }
 
 let lastScopedTrackStats = null;
 
-function selectGwItem(id) {
+function selectGwItem(id, kind = null) {
   const ts = lastScopedTrackStats || state?.trackstats || {};
   const all = ts.all_items || [];
-  gwSelectedItem = all.find((x) => x.id === id) || null;
+  const inferredKind = kind || (gwTab === "heroes" ? "Hero" : gwTab === "gear" ? "Gear" : gwTab === "pets" ? "Pet" : gwTab === "bag" ? "Currency" : null);
+  gwSelectedItem =
+    (inferredKind ? all.find((x) => x.id === id && x.kind === inferredKind) : null) ||
+    all.find((x) => x.id === id) ||
+    null;
   renderTrackStatsView();
 }
 
@@ -1298,7 +1331,13 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     if (ore > 0) addItem(currMap, "Currency", "curr_ore", "Ore", "Rare", ore, a.id);
     for (const [ik, iv] of Object.entries(ex.items || {})) {
       if (ik.toLowerCase() === "ore") continue;
-      addItem(currMap, "Currency", `item_${ik.toLowerCase().replace(/\s+/g, "_")}`, ik, "No rarity", iv, a.id);
+      const lowIk = ik.toLowerCase();
+      const itemRar = /egg|mythic|secret|divine|wb bag|world boss/i.test(lowIk)
+        ? "Legendary"
+        : /token|key|scroll|ticket|potion|shard|crystal/i.test(lowIk)
+        ? "Epic"
+        : "Common";
+      addItem(currMap, "Currency", `item_${lowIk.replace(/\s+/g, "_")}`, ik, itemRar, iv, a.id);
     }
 
     for (const h of ex.heroes || []) {
@@ -1554,7 +1593,7 @@ function renderAvgBreakdownModal() {
 
   const sumEl = document.getElementById("avgModalSummary");
   if (sumEl) {
-    sumEl.innerHTML = `
+    const sumHtml = `
       <div class="ws-avg-pill">
         <div class="ws-avg-pill-label">Average</div>
         <div class="ws-avg-pill-val mono" style="color:#fde047;">${metric === "power" ? fmtCompact(cfg.avg) : cfg.fmt(cfg.avg)}</div>
@@ -1571,6 +1610,7 @@ function renderAvgBreakdownModal() {
         <div class="ws-avg-pill-label">Lowest</div>
         <div class="ws-avg-pill-val mono">${metric === "power" ? fmtCompact(minVal) : cfg.fmt(minVal)}</div>
       </div>`;
+    patchHtmlKeepScroll(sumEl, sumHtml, "avgModalSummary");
   }
 
   const rows = [...accs]
@@ -1579,7 +1619,7 @@ function renderAvgBreakdownModal() {
 
   const tbody = document.getElementById("avgModalBody");
   if (tbody) {
-    tbody.innerHTML =
+    const rowsHtml =
       rows.length === 0
         ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">Tidak ada akun di scope ini.</td></tr>`
         : rows
@@ -1624,6 +1664,7 @@ function renderAvgBreakdownModal() {
                 </tr>`;
             })
             .join("");
+    patchHtmlKeepScroll(tbody, rowsHtml, "avgModalBody");
   }
 }
 
@@ -1698,7 +1739,7 @@ function renderEquippedUsageModal() {
   const usages = [...(item.usages || [])].sort((a, b) => (b.lv - a.lv) || (b.accPower - a.accPower));
   const tbody = document.getElementById("eqUsageBody");
   if (tbody) {
-    tbody.innerHTML = usages
+    const eqRowsHtml = usages
       .map((u, idx) => {
         const fakeAcc = { status: u.status, last_error: "" };
         const detailHtml = isGear
@@ -1728,6 +1769,7 @@ function renderEquippedUsageModal() {
           </tr>`;
       })
       .join("");
+    patchHtmlKeepScroll(tbody, eqRowsHtml, "eqUsageBody");
   }
 }
 
@@ -1806,14 +1848,22 @@ function openInvModal(accountId) {
     .sort((a, b) => Number(b[1]) - Number(a[1]))
     .forEach(([k, v]) => currList.push({ name: k, count: v }));
 
+  const sortByTier = (arr) =>
+    [...(arr || [])].sort((a, b) => {
+      const ra = ALL_TIERS.indexOf(a.rarity);
+      const rb = ALL_TIERS.indexOf(b.rarity);
+      if (ra !== rb) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+      return Number(b.count || 1) - Number(a.count || 1);
+    });
+
   const html =
     aucInvHtml +
     unopenedHtml +
     eqHeroHtml +
     eqGearHtml +
-    renderSection("Hero", ex.heroes || [], "Hero") +
-    renderSection("Pet", ex.pets || [], "Pet") +
-    renderSection("Gear", ex.gear || [], "Gear") +
+    renderSection("Hero", sortByTier(ex.heroes), "Hero") +
+    renderSection("Pet", sortByTier(ex.pets), "Pet") +
+    renderSection("Gear", sortByTier(ex.gear), "Gear") +
     renderSection("Currency & Resources", currList, "Currency");
 
   document.getElementById("invModalBody").innerHTML =
@@ -2230,6 +2280,12 @@ function renderTrackStatsView() {
   const unopenedUnits = ts.unopened_units || [];
   const auctionListings = ts.auction_listings || [];
   const allItems = ts.all_items || [];
+  if (gwSelectedItem) {
+    gwSelectedItem =
+      allItems.find((x) => x.id === gwSelectedItem.id && x.kind === gwSelectedItem.kind) ||
+      allItems.find((x) => x.id === gwSelectedItem.id) ||
+      null;
+  }
 
   const visibleHeroes = heroes.filter((x) => isTierVisible(x.rarity));
   const visibleGear = gear.filter((x) => isTierVisible(x.rarity));
@@ -2293,7 +2349,7 @@ function renderTrackStatsView() {
                 ${arr
                   .map(
                     (it) => `
-                  <div class="ws-sprite-card card-${escHtml(r)} ${gwSelectedItem?.id === it.id ? "selected" : ""}" onclick="selectGwItem('${escHtml(it.id)}')">
+                  <div class="ws-sprite-card card-${escHtml(r)} ${gwSelectedItem?.id === it.id && gwSelectedItem?.kind === it.kind ? "selected" : ""}" onclick="selectGwItem('${escHtml(it.id)}','${escHtml(it.kind)}')">
                     <span class="ws-sprite-qty mono">×${fmtCompact(it.total)}</span>
                     <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${renderAplSprite(it.id, it.name, it.kind, r)}</div>
                     <div class="ws-sprite-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
@@ -2512,7 +2568,7 @@ function renderTrackStatsView() {
       const currCards = fCurr
         .map(
           (c) => `
-          <div class="ws-sprite-card card-Rare" onclick="selectGwItem('${escHtml(c.id)}'); filterAccountsBySelectedItem();">
+          <div class="ws-sprite-card card-Rare" onclick="selectGwItem('${escHtml(c.id)}','Currency'); filterAccountsBySelectedItem();">
             <span class="ws-sprite-qty mono">${fmtCompact(c.total)}</span>
             <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, rgba(56,189,248,0.38), #140c2c 80%);border-color:rgba(56,189,248,0.7);">${rpgEmblemSvg(c.name, "Currency", "Rare")}</div>
             <div class="ws-sprite-name" title="${escHtml(c.name)}">${escHtml(c.name)}</div>
@@ -2668,7 +2724,7 @@ function renderTrackStatsView() {
           <div class="ws-prog-act-list">${progRowsHtml}</div>
         </div>`;
     }
-    patchHtmlKeepScroll(gwBody, nextGwHtml, "gwBody", ".ws-gw-list-scroll");
+    patchHtmlKeepScroll(gwBody, nextGwHtml, "gwBody", ".ws-gw-list-scroll, .ws-prog-act-list");
   }
 
   // Active Filter Chip
@@ -2738,7 +2794,15 @@ function renderTrackStatsView() {
                 ...accGear.map((g) => ({ id: g.id, kind: "Gear", name: g.name, rarity: g.rarity, count: g.count })),
                 ...accPets.map((p) => ({ id: p.id, kind: "Pet", name: p.name, rarity: p.rarity, count: p.count })),
                 ...Object.entries(itMap)
-                  .filter(([, v]) => Number(v) > 0)
+                  .filter(([k, v]) => {
+                    if (Number(v) <= 0) return false;
+                    const r = /egg|mythic|secret|divine|wb bag|world boss/i.test(k)
+                      ? "Legendary"
+                      : /token|key|scroll|ticket|potion|shard|crystal/i.test(k)
+                      ? "Epic"
+                      : "Common";
+                    return isTierVisible(r);
+                  })
                   .map(([k, v]) => ({ id: k, kind: "Currency", name: k, rarity: "No rarity", count: v })),
               ];
               const top3 = holdAll.slice(0, 3);
@@ -2782,10 +2846,12 @@ function renderTrackStatsView() {
             <td class="mono" style="font-weight:600;">${fmtNum(ex.best_wave || ex.wave || 0)}</td>
             <td class="mono"><span class="ws-rarity-tag rar-Mythic">${fmtNum(ex.mythic_plus || 0)}</span></td>
             <td>${holdsHtml}</td>
-            <td class="mono muted-xs">${a.uptime_sec > 0 ? fmtUptime(a.uptime_sec) : "just now"}</td>
+            <td class="mono muted-xs">${a.uptime_sec > 0 ? fmtUptime(a.uptime_sec) : (a.status === "running" ? "just now" : "-")}</td>
             <td class="text-right">
               <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
-              <button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>
+              ${["running", "joining", "waiting"].includes(a.status)
+                ? `<button class="btn-xs btn-danger-ghost" onclick="stopAccount(${a.id})">Stop</button>`
+                : `<button class="btn-xs btn-cyan-ghost" onclick="restartAccount(${a.id})">Start</button>`}
             </td>
           </tr>`;
             })
@@ -2806,7 +2872,7 @@ function renderTrackStatsView() {
         : filteredItems
             .map(
               (it) => `
-        <tr style="cursor:pointer;" onclick="selectGwItem('${escHtml(it.id)}'); filterAccountsBySelectedItem();">
+        <tr style="cursor:pointer;" onclick="selectGwItem('${escHtml(it.id)}','${escHtml(it.kind)}'); filterAccountsBySelectedItem();">
           <td><div style="font-weight:600;">${escHtml(it.name)}</div><div class="muted-xs mono">${escHtml(it.id)}</div></td>
           <td><span class="ws-rarity-tag ${rarClass(it.rarity)}">${escHtml(it.rarity)}</span></td>
           <td class="muted-xs">${escHtml(it.kind)}</td>
@@ -4135,7 +4201,7 @@ const GS_PRESETS = {
     },
   },
   kaitun_v2: {
-    label: "Kaitun v2 (Fast Power + 5M Secret)",
+    label: "Kaitun v2 (Fast Power + Raid)",
     features: {
       autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
@@ -4430,7 +4496,7 @@ const GS_SCHEMA = {
       sec: "options", key: "targetMythicCombo", type: "select", title: "Target 4-Mythic Combo (Sniper)",
       desc: "Which 4-Mythic Double Combo the Banner Sniper waits for before spending Gems.",
       choices: [
-        { value: "dark_light_any", label: "Dark / Light Mythics Only (No Combo, Unlimited 5M Secret)" },
+        { value: "dark_light_any", label: "Dark / Light Mythics Only (Fast Power + Raid)" },
         { value: "brothers_nazarick", label: "Brothers + Nazarick (Fire + Light + 2 Dark) [Recommended v1]" },
         { value: "mask_brothers", label: "Inherited Mask + Brothers (Water + 2 Fire + Light)" },
         { value: "mask_nazarick", label: "Inherited Mask + Nazarick (Water + Fire + 2 Dark)" },
