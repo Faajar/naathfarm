@@ -143,7 +143,11 @@ class FleetManager:
         self._remote_nodes: dict[str, dict[str, Any]] = {}
         self._remote_commands: dict[str, deque[dict[str, Any]]] = {}
         self._remote_account_node: dict[int, str] = {}
+        self._remote_account_profile: dict[int, int] = {}
+        self._remote_pending_failover: dict[int, int] = {}
         self._remote_account_ids: set[int] = set()
+        self._remote_node_dead_timeout: float = 30.0
+        self._remote_failover_count: int = 0
         self._naath_process: asyncio.subprocess.Process | None = None
         self._naath_task: asyncio.Task | None = None
         self._naath_account_ids: set[int] = set()
@@ -410,11 +414,121 @@ class FleetManager:
                 "success",
                 f"Remote Node '{node_name}' terhubung ({cpus} vCPU · {ram_total_gb:.1f} GB RAM) — siap menerima Start Fleet!",
             )
+
+        # Auto-Recover: if accounts were waiting for a backup VPS after another node died, dispatch immediately!
+        if self._remote_pending_failover:
+            self._drain_pending_failover(trigger_node=node_name)
+
         q = self._remote_commands.setdefault(node_name, deque(maxlen=2000))
         cmds: list[dict[str, Any]] = []
         while q:
             cmds.append(q.popleft())
         return cmds
+
+    def _drain_pending_failover(self, trigger_node: str = "") -> int:
+        """Dispatch any accounts waiting in _remote_pending_failover to currently online VPS nodes."""
+        if not self._remote_pending_failover:
+            return 0
+        online_nodes = self.get_online_remote_nodes()
+        if not online_nodes:
+            return 0
+        by_profile: dict[int, list[int]] = {}
+        for aid, pid in list(self._remote_pending_failover.items()):
+            acc = db.get_account_with_secret(aid)
+            if not acc or acc.get("status") == "stopped":
+                self._remote_pending_failover.pop(aid, None)
+                continue
+            by_profile.setdefault(int(pid), []).append(aid)
+
+        recovered = 0
+        for pid, aids in by_profile.items():
+            try:
+                res = self.enqueue_remote_launch(aids, pid, silent=True)
+                recovered += int(res.get("queued", 0))
+            except Exception as exc:
+                self.push_event("error", f"Auto-Recover gagal (profile #{pid}): {str(exc)[:140]}")
+        if recovered > 0:
+            self._remote_failover_count += recovered
+            node_lbl = trigger_node or ", ".join(n["node_name"] for n in online_nodes)
+            self.push_event(
+                "success",
+                f"Auto-Recover: VPS '{node_lbl}' online — otomatis menjalankan kembali {recovered} akun (proxy tetap sama)!",
+            )
+        return recovered
+
+    def check_remote_failover(self) -> int:
+        """Detect dead/suspended VPS Worker nodes (>30s silent) and auto-migrate their accounts to healthy backup VPS."""
+        now = time.time()
+        dead_by_node: dict[str, list[int]] = {}
+        for aid, n_name in list(self._remote_account_node.items()):
+            node = self._remote_nodes.get(n_name)
+            age = (now - float(node["last_seen"])) if node else (self._remote_node_dead_timeout + 1.0)
+            if age > self._remote_node_dead_timeout:
+                dead_by_node.setdefault(n_name, []).append(aid)
+
+        if not dead_by_node:
+            # Also try draining pending failover if any backup node is now online
+            if self._remote_pending_failover and self.get_online_remote_nodes():
+                return self._drain_pending_failover()
+            return 0
+
+        total_affected = 0
+        for dead_node, aids in dead_by_node.items():
+            # Queue stop commands for dead_node in case it merely had a brief network blip and wakes back up later
+            # (prevents duplicate Roblox logins once accounts migrate to backup VPS)
+            dq = self._remote_commands.setdefault(dead_node, deque(maxlen=2000))
+            dq.clear()
+
+            by_profile: dict[int, list[int]] = {}
+            for aid in aids:
+                self._remote_account_node.pop(aid, None)
+                dq.append({"action": "stop", "account_id": aid})
+                acc = db.get_account_with_secret(aid)
+                if not acc or acc.get("status") == "stopped":
+                    self._remote_account_profile.pop(aid, None)
+                    self._remote_account_ids.discard(aid)
+                    continue
+                pid = self._remote_account_profile.get(aid) or acc.get("profile_id")
+                if not pid:
+                    profs = db.list_profiles()
+                    pid = profs[0]["id"] if profs else None
+                if pid:
+                    by_profile.setdefault(int(pid), []).append(aid)
+
+            affected_count = sum(len(v) for v in by_profile.values())
+            if affected_count == 0:
+                continue
+
+            total_affected += affected_count
+            backups = [n for n in self.get_online_remote_nodes() if n["node_name"] != dead_node]
+            if backups:
+                migrated = 0
+                for pid, group_aids in by_profile.items():
+                    try:
+                        res = self.enqueue_remote_launch(group_aids, pid, exclude_nodes={dead_node}, silent=True)
+                        migrated += int(res.get("queued", 0))
+                    except Exception as exc:
+                        for aid in group_aids:
+                            self._remote_pending_failover[aid] = pid
+                        self.push_event("error", f"Auto-Failover error: {str(exc)[:140]}")
+                self._remote_failover_count += migrated
+                backup_names = ", ".join(n["node_name"] for n in backups)
+                self.push_event(
+                    "warn",
+                    f"Auto-Failover: VPS '{dead_node}' offline (>30s) — memindahkan {migrated} akun ke {backup_names} (IP proxy tetap sama)!",
+                )
+            else:
+                for pid, group_aids in by_profile.items():
+                    for aid in group_aids:
+                        self._remote_pending_failover[aid] = pid
+                        db.set_account_status(aid, "waiting", "", pid)
+                        db.update_telemetry(aid, activity="Waiting backup VPS...", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
+                self.push_event(
+                    "warn",
+                    f"VPS '{dead_node}' offline (>30s)! {affected_count} akun masuk antrean Auto-Recover — otomatis jalan begitu VPS backup online.",
+                )
+
+        return total_affected
 
     def get_online_remote_nodes(self) -> list[dict[str, Any]]:
         now = time.time()
@@ -431,11 +545,14 @@ class FleetManager:
         self,
         account_ids: list[int],
         profile_id: int,
+        exclude_nodes: set[str] | None = None,
+        silent: bool = False,
     ) -> dict[str, Any]:
-        online_nodes = self.get_online_remote_nodes()
+        excl = exclude_nodes or set()
+        online_nodes = [n for n in self.get_online_remote_nodes() if n["node_name"] not in excl]
         if not online_nodes:
             raise ValueError(
-                "Belum ada Remote/Colab Node yang terhubung. Klik 'Colab Bridge' di kanan atas lalu jalankan node dulu."
+                "Belum ada VPS Worker yang online. Buka menu 'VPS Cluster' di sidebar lalu jalankan node dulu."
             )
         profile = db.get_profile(profile_id)
         if not profile:
@@ -471,6 +588,8 @@ class FleetManager:
             db.update_telemetry(aid, activity=f"Queued -> {target_node}", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
             self._remote_account_ids.add(aid)
             self._remote_account_node[aid] = target_node
+            self._remote_account_profile[aid] = int(profile_id)
+            self._remote_pending_failover.pop(aid, None)
             acc_script = (
                 self._settings_luau_header(user_id=acc.get("user_id"), vault_id=acc.get("vault_id")) + "\n" + raw_sc_code
                 if raw_sc_code
@@ -514,10 +633,11 @@ class FleetManager:
             q = self._remote_commands.setdefault(n_name, deque(maxlen=2000))
             q.append({"action": "start_batch", "profile": prof_payload, "accounts": jobs})
 
-        self.push_event(
-            "info",
-            f"Mengirim {total_jobs} akun ke {len(node_names)} node ({', '.join(node_names)}, stagger {stagger:.1f}s).",
-        )
+        if not silent:
+            self.push_event(
+                "info",
+                f"Mengirim {total_jobs} akun ke {len(node_names)} node ({', '.join(node_names)}, stagger {stagger:.1f}s).",
+            )
         return {"queued": total_jobs, "stagger_seconds": stagger, "target": "remote", "nodes": len(node_names)}
 
     def enqueue_remote_stop(self, account_id: int | None = None) -> None:
@@ -525,13 +645,17 @@ class FleetManager:
             for n_name in list(self._remote_nodes.keys()):
                 q = self._remote_commands.setdefault(n_name, deque(maxlen=2000))
                 q.append({"action": "stop_all"})
-            for aid in list(self._remote_account_ids):
+            for aid in list(self._remote_account_ids | set(self._remote_pending_failover.keys())):
                 db.set_account_status(aid, "stopped", "")
                 db.update_telemetry(aid, activity="Stopped", ram_mb=0.0, cpu_pct=0.0, uptime_sec=0)
             self._remote_account_ids.clear()
             self._remote_account_node.clear()
+            self._remote_account_profile.clear()
+            self._remote_pending_failover.clear()
         else:
             n_name = self._remote_account_node.pop(account_id, None)
+            self._remote_account_profile.pop(account_id, None)
+            self._remote_pending_failover.pop(account_id, None)
             targets = [n_name] if n_name else list(self._remote_nodes.keys())
             for t in targets:
                 q = self._remote_commands.setdefault(t, deque(maxlen=2000))
@@ -1757,6 +1881,8 @@ end
                                     db.update_telemetry(aid, activity="Connected (Rove Live)")
                         except (psutil.NoSuchProcess, psutil.AccessDenied):
                             pass
+                # Auto-Failover & Auto-Recover for dead/suspended VPS Worker nodes
+                self.check_remote_failover()
             except Exception:
                 pass
             await asyncio.sleep(2.0)

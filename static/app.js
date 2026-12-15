@@ -3984,14 +3984,30 @@ async function openColabBridge() {
     document.getElementById("ingestTokenInput").value = info.ingest_token;
 
     const nodes = info.online_nodes || state?.remote_nodes || [];
+    const pendFailover = Number(info.pending_failover_count || 0);
+    const migCount = Number(info.failover_migrations || 0);
     const nBox = document.getElementById("onlineNodesList");
     if (nBox) {
+      const failoverBanner = `
+        <div class="nf-sticky-banner" style="grid-column:1/-1;border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.08);margin-bottom:4px;">
+          <strong>Auto-Failover Active (${info.failover_timeout_sec || 30}s):</strong> Jika VPS Worker mati/suspend, akun otomatis pindah ke VPS backup dengan <strong>IP proxy tetap sama</strong>.${
+            pendFailover > 0
+              ? ` <span style="color:#fbbf24;font-weight:700;">(${pendFailover} akun menunggu VPS backup!)</span>`
+              : migCount > 0
+              ? ` <span class="mono muted-xs">(${migCount} migrated)</span>`
+              : ""
+          }
+        </div>`;
       if (nodes.length === 0) {
-        nBox.innerHTML = `<div class="muted-xs" style="padding:8px 0;">Belum ada VPS Worker yang online. Jalankan perintah di bawah pada VPS Linux/Windows kamu.</div>`;
+        nBox.innerHTML =
+          failoverBanner +
+          `<div class="muted-xs" style="grid-column:1/-1;padding:6px 0;">Belum ada VPS Worker online. Jalankan perintah di bawah pada VPS Linux/Windows kamu.</div>`;
       } else {
-        nBox.innerHTML = nodes
-          .map(
-            (n) => `
+        nBox.innerHTML =
+          failoverBanner +
+          nodes
+            .map(
+              (n) => `
           <div class="nf-vault-card active" style="cursor:default;">
             <div class="nf-vault-top">
               <div class="nf-vault-title"><span class="nf-vault-dot" style="background:#10b981;box-shadow:0 0 8px #10b981;"></span>${escHtml(n.node_name)}</div>
@@ -4002,8 +4018,8 @@ async function openColabBridge() {
               <span>${n.ram_used_gb || 0}/${n.ram_total_gb || 0} GB RAM</span>
             </div>
           </div>`
-          )
-          .join("");
+            )
+            .join("");
       }
     }
 

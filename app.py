@@ -2091,6 +2091,9 @@ async def get_remote_bridge_info(request: Request):
         "rove_release": ROVE_RELEASE_TAG,
         "rove_linux_url": ROVE_LINUX_URL,
         "online_nodes": fleet.get_online_remote_nodes(),
+        "failover_timeout_sec": int(fleet._remote_node_dead_timeout),
+        "pending_failover_count": len(fleet._remote_pending_failover),
+        "failover_migrations": fleet._remote_failover_count,
     }
 
 
