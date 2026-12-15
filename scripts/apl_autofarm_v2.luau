@@ -1075,7 +1075,10 @@ local function scoreGear(gv)
             if type(sv) == "number" then statSum += sv end
         end
     end
-    return r * 10000 + l * 100 + statSum * 10
+    local tid = tostring(gv.t or ""):lower()
+    -- Prefer Raid Boss set gear (especially Siege Golem set!) over plain Story gear of the same rarity
+    local setBonus = (tid:find("golem") or tid:find("eq_gl_")) and 2500 or ((tid:find("eq_rd_") or tid:find("raid") or tid:find("twin") or tid:find("wb")) and 1200 or 0)
+    return r * 10000 + setBonus + l * 100 + statSum * 10
 end
 
 local function doGearAndBlacksmith(data)
@@ -1180,11 +1183,11 @@ local function doGearAndBlacksmith(data)
     local minUpR = getGearUpgradeMinR()
     local maxLv = math.max(1, math.floor(tonumber(T.maxGearLevel) or 10))
 
-    if F.autoReforgeGear and ore > oreKeep + 2000 then
+    if F.autoReforgeGear and has4DL and ore > oreKeep + 2000 then
         local targetGrade = tostring(O.reforgeTargetGrade or "A"):upper()
         local targetRank = GRADE_RANK[targetGrade] or 4
-        -- Only reforge Legendary+ (r >= 4) so Ore is never wasted on Epic/Rare pieces
-        local refMinR = math.max(minUpR, 4)
+        -- Reforge Epic+ (r >= 3) in Kaitun v2 (once 4 Dark/Light Legend+ owned) & Legendary+ (r >= 4) otherwise
+        local refMinR = kv2 and math.max(minUpR, 3) or math.max(minUpR, 4)
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
@@ -1219,17 +1222,18 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2) Balanced Upgrade of worn gear (Lv 1-5 uses Gems/DM; after Limit Break continues +6 -> +10!)
+    -- 2) Balanced Upgrade of worn gear (Lv 1-5 uses Gems/DM; after Dupe Limit Break continues +6 -> +10!)
     -- In Kaitun v2:
     --   - Before 4 Dark/Light Legend+: hold gear upgrades so 100% of early Gems go into getting 4 Dark/Light Legendaries first!
-    --   - Once 4 Dark/Light Legend+ owned: upgrade Epic (r=3) up to +5 ONLY, and Legendary+ (r>=4) up to maxLv (+10)!
+    --   - Once 4 Dark/Light Legend+ owned: upgrade Epic (r=3) & Legendary+ (r>=4) up to current cap (+5 base, +6..+10 after Dupe Break)!
     if F.autoUpgradeGear and has4DL and (gems > gemsKeep or ore > oreKeep) then
         local upCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
             local gl = type(gv) == "table" and (tonumber(gv.l) or 0) or 999
-            local pieceMaxLv = (kv2 and gr == 3) and 5 or maxLv
+            local gst = type(gv) == "table" and (tonumber(gv.b or gv.brk or gv.st or gv.stars or 0) or 0) or 0
+            local pieceMaxLv = math.min(maxLv, 5 + gst)
             if type(gv) == "table" and gl < pieceMaxLv and gr >= minUpR and gr <= gearCap then
                 table.insert(upCands, { id = gid, l = gl, r = gr })
             end
@@ -1252,11 +1256,10 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 2b) Auto Limit Break worn Legendary+ gear using matching unworn Dupe (+5 -> +10, costs 0 Gems!)
-    -- Strictly skips Epic (r=3) gear so Epic stays capped at +5.
-    if F.autoLimitBreakGear ~= false and ore > oreKeep then
+    -- 2b) Auto Limit Break worn Epic+ (in Kaitun v2) / Legendary+ gear using matching unworn Dupe (+5 -> +10, costs 0 Gems!)
+    if F.autoLimitBreakGear ~= false and has4DL and ore > oreKeep then
         local maxStars = math.max(1, math.floor(tonumber(T.maxGearStars) or 5))
-        local lbMinR = math.max(minUpR, 4)
+        local lbMinR = kv2 and math.max(minUpR, 3) or math.max(minUpR, 4)
         local lbCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
@@ -1316,9 +1319,18 @@ local function doGearAndBlacksmith(data)
         local totalBag = countTable(gearTbl)
         if kv2 and maxRar >= 3 then
             local _, has2Each = getTeamMinEpicGearCount(data)
-            if not has2Each and totalBag < 85 then
+            -- Keep unworn Epic dupes while team still wears Epic pieces < +10 (until full Legendary or bag >= 80/100)
+            local hasUnmaxedEpic = false
+            for _, gid in ipairs(wornList) do
+                local gv = gearTbl[gid]
+                if type(gv) == "table" and (tonumber(gv.r) or 1) == 3 and (tonumber(gv.l) or 0) < maxLv then
+                    hasUnmaxedEpic = true
+                    break
+                end
+            end
+            if (not has2Each or hasUnmaxedEpic) and totalBag < 80 then
                 maxRar = 2
-                maxRarName = "Rare (Keeping Epic)"
+                maxRarName = "Rare (Keeping Epic Dupes)"
             end
         end
         if F.smartSalvageLegend ~= false and maxRar < 4 then
