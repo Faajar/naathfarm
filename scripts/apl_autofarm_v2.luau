@@ -505,11 +505,17 @@ local BATTLE_STATE = {
     loggedBattleSig = false,
 }
 
-local function onRaidResultSignal(winFlag)
+local function onRaidResultSignal(winFlag, reason)
+    if not BATTLE_STATE.inSpecial or BATTLE_STATE.kind ~= "raid" then return end
+    local elapsed = os.clock() - (BATTLE_STATE.raidStartedAt or 0)
+    -- Never abort a freshly started raid (< 2.5s) due to stale Wave/Lobby/Closed events!
+    if elapsed < 2.5 and reason ~= "raids_inc" then return end
     if winFlag == false and lastRaidDiffUsed > 1 and lastRaidDiffUsed <= raidDiffCap then
         raidDiffCap = lastRaidDiffUsed - 1
         raidFallbackUntil = os.clock() + 1800
-        logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
+        logBot("Raid loss on " .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. " (" .. string.format("%.1fs", elapsed) .. ") -> auto fallback to " .. (RAID_DIFF_LABELS[raidDiffCap] or "Normal") .. " (30m)")
+    elseif winFlag == true or reason == "raids_inc" then
+        logBot("Raid WIN (" .. (RAID_DIFF_LABELS[lastRaidDiffUsed] or "?") .. ") in " .. string.format("%.1fs", elapsed) .. " [" .. tostring(reason or "ev") .. "] -> Fast Re-Queue!")
     end
     BATTLE_STATE.inSpecial = false
     BATTLE_STATE.untilAt = 0
@@ -518,7 +524,7 @@ local function onRaidResultSignal(winFlag)
         BATTLE_STATE.requeueBusy = true
         task.spawn(function()
             -- Skip server's 5s AutoDelay by leaving immediately right after drops settle
-            task.wait(0.12)
+            task.wait(0.15)
             safeInvoke("Raid", "leave")
             BATTLE_STATE.inSpecial = false
             BATTLE_STATE.untilAt = 0
@@ -546,23 +552,21 @@ if partyRE and partyRE.OnClientEvent then
         local st, tbl = parseRemoteArgs(a1, a2)
         local innerSt = (type(tbl) == "table") and tostring(tbl.state or tbl.op or ""):lower() or ""
         local winVal = (type(tbl) == "table") and tbl.win or nil
-        if BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial and not BATTLE_STATE.loggedPartySig then
-            BATTLE_STATE.loggedPartySig = true
-            logBot("Party signal seen: st=" .. st .. " inner=" .. innerSt .. " tbl=" .. serializeShort(tbl))
-        end
         if st == "fight" or innerSt == "fight" then
             BATTLE_STATE.raidEnteredFight = true
             return
         end
+        -- Ignore "closed" (that is the server echo of our own Raid("leave")!)
+        if st == "closed" or innerSt == "closed" then return end
         local isEnd = (
-            st == "result" or st == "end" or st == "closed" or st == "home" or st == "vote" or st == "auto" or st == "drops" or st == "drop"
-            or innerSt == "result" or innerSt == "end" or innerSt == "closed" or innerSt == "home" or innerSt == "vote" or innerSt == "auto"
-            or ((st == "lobby" or innerSt == "lobby") and (BATTLE_STATE.raidEnteredFight or (os.clock() - BATTLE_STATE.raidStartedAt) >= 2.5))
+            st == "result" or st == "end" or st == "home" or st == "vote" or st == "auto" or st == "drops" or st == "drop"
+            or innerSt == "result" or innerSt == "end" or innerSt == "home" or innerSt == "vote" or innerSt == "auto"
+            or ((st == "lobby" or innerSt == "lobby") and BATTLE_STATE.raidEnteredFight)
             or winVal ~= nil
-            or (type(tbl) == "table" and (tbl.drops ~= nil or tbl.closed == true))
+            or (type(tbl) == "table" and tbl.drops ~= nil)
         )
-        if isEnd and (BATTLE_STATE.kind == "raid" or BATTLE_STATE.inSpecial) then
-            onRaidResultSignal(winVal)
+        if isEnd and BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial then
+            onRaidResultSignal(winVal, "party:" .. (st ~= "" and st or innerSt))
         end
     end)
 end
@@ -574,19 +578,16 @@ if battleRE and battleRE.OnClientEvent then
         battleCount += 1
         local opStr, tbl = parseRemoteArgs(a1, a2)
         local payload = type(tbl) == "table" and tbl or {}
-        if BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial and not BATTLE_STATE.loggedBattleSig and (opStr == "end" or opStr == "result" or opStr == "raid" or payload.win ~= nil or payload.done == true or payload.drops ~= nil) then
-            BATTLE_STATE.loggedBattleSig = true
-            logBot("Battle end signal seen: op=" .. opStr .. " tbl=" .. serializeShort(payload))
-        end
         local ended = (
             payload.win ~= nil or payload.done == true or payload.drops ~= nil
-            or opStr == "end" or opStr == "result" or opStr == "finish" or opStr == "win" or opStr == "lose" or opStr == "defeat" or opStr == "raid" or opStr == "drops" or opStr == "reward"
+            or opStr == "end" or opStr == "result" or opStr == "finish" or opStr == "raid" or opStr == "drops"
         )
         if ended then
-            local isRaidEnd = (payload.kind == "raid" or payload.raid == true or opStr == "raid" or BATTLE_STATE.kind == "raid" or currentActivity:sub(1, 5) == "Raid:")
-            if isRaidEnd then
-                onRaidResultSignal(payload.win)
-            else
+            -- ONLY treat as Raid end when payload EXPLICITLY says raid (never Infinity Wave end!)
+            local isExplicitRaid = (payload.kind == "raid" or payload.mode == "raid" or payload.raid == true or opStr == "raid" or payload.drops ~= nil)
+            if isExplicitRaid and BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial then
+                onRaidResultSignal(payload.win, "battle:" .. (opStr ~= "" and opStr or "raid"))
+            elseif not isExplicitRaid and BATTLE_STATE.kind ~= "raid" then
                 BATTLE_STATE.inSpecial = false
                 if payload.win == false and (payload.kind == "story" or payload.mode == "story" or BATTLE_STATE.kind == "story" or currentActivity:find("Story")) then
                     if not BATTLE_STATE.storyIsFallback then
@@ -3057,7 +3058,7 @@ local function doBattleStep(data, now)
         local rNow = tonumber(rawget(data, "raids")) or 0
         if rNow > (BATTLE_STATE.raidsBefore or 0) then
             BATTLE_STATE.raidsBefore = rNow
-            onRaidResultSignal(true)
+            onRaidResultSignal(true, "raids_inc")
         end
     end
 
