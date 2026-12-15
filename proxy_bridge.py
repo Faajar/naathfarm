@@ -95,6 +95,9 @@ def expand_gateway_template(
     safe_salt = "".join(ch for ch in (session_salt or "a1") if ch.isalnum())[:8] or "a1"
     sess_id = f"nf{int(account_id)}{safe_salt}"
     out = (template_url or "").strip()
+    if cc.upper() in ("ASIA", "EU", "EUROPE", "NA", "SA", "AF", "OC"):
+        out = out.replace("-country-{country_lower}", f"-region-{cc.lower()}")
+        out = out.replace("-country-{country}", f"-region-{cc.lower()}")
     out = out.replace("{session}", sess_id)
     out = out.replace("{account_id}", str(int(account_id)))
     out = out.replace("{country}", cc.upper())
