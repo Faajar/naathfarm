@@ -3,6 +3,7 @@
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1093,6 +1094,7 @@ class FleetManager:
 
                 raw_script_code = worker.custom_script_code
                 script_tag = "custom"
+                resolved_script_id: int | None = None
                 if raw_script_code is None:
                     script_id = profile.get("script_id")
                     if script_id:
@@ -1100,6 +1102,7 @@ class FleetManager:
                         if script:
                             raw_script_code = script["code"]
                             script_tag = str(script_id)
+                            resolved_script_id = int(script_id)
 
                 if raw_script_code:
                     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1113,6 +1116,7 @@ class FleetManager:
                         token=self.ingest_token,
                         user_id=acc.get("user_id"),
                         vault_id=acc.get("vault_id"),
+                        script_id=resolved_script_id,
                     )
                     script_path.write_text(wrapped, encoding="utf-8")
                     cmd.extend(["--script", str(script_path)])
@@ -1360,10 +1364,23 @@ class FleetManager:
             return "{ " + ", ".join(self._to_luau_literal(v) for v in val) + " }"
         return "nil"
 
+    @staticmethod
+    def compute_script_hash(code: str) -> str:
+        return hashlib.sha256((code or "").encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def compute_settings_hash(user_id: int | None = None, vault_id: int | None = None) -> str:
+        settings = db.get_game_settings(user_id=user_id, vault_id=vault_id)
+        return hashlib.sha256(json.dumps(settings, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
     def _settings_luau_header(self, user_id: int | None = None, vault_id: int | None = None) -> str:
         settings = db.get_game_settings(user_id=user_id, vault_id=vault_id)
         scope = f"folder #{vault_id}" if vault_id else "global"
-        return f"-- [NaathFarm Game Settings ({scope})]\nNAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
+        return (
+            f"-- [NaathFarm Game Settings ({scope})]\n"
+            f"NAATH_SETTINGS = {self._to_luau_literal(settings)}\n"
+            f"_G.NAATH_SETTINGS = NAATH_SETTINGS\n"
+        )
 
     def _wrap_luau_with_live_bridge(
         self,
@@ -1375,8 +1392,9 @@ class FleetManager:
         token: str,
         user_id: int | None = None,
         vault_id: int | None = None,
+        script_id: int | None = None,
     ) -> str:
-        """Prepend NAATH_SETTINGS + a live HTTP TrackStats/Log hook while Rove is running."""
+        """Prepend NAATH_SETTINGS + a live HTTP TrackStats/Log hook + Live Hot-Reload Watcher."""
         settings_hdr = self._settings_luau_header(user_id=user_id, vault_id=vault_id)
         if not token or not push_url:
             return settings_hdr + "\n" + code
@@ -1384,6 +1402,87 @@ class FleetManager:
         safe_group = group_name.replace("\\", "\\\\").replace('"', '\\"')
         safe_url = push_url.replace("\\", "\\\\").replace('"', '\\"')
         safe_tok = token.replace("\\", "\\\\").replace('"', '\\"')
+
+        hot_block = ""
+        if script_id is not None and push_url.startswith("http://127.0.0.1:"):
+            base_url = push_url.rsplit("/api/remote/push", 1)[0]
+            qs_parts = [f"script_id={int(script_id)}"]
+            if user_id is not None:
+                qs_parts.append(f"user_id={int(user_id)}")
+            if vault_id is not None:
+                qs_parts.append(f"vault_id={int(vault_id)}")
+            qs = "&".join(qs_parts)
+            safe_check_url = f"{base_url}/api/internal/hot/check?{qs}".replace("\\", "\\\\").replace('"', '\\"')
+            safe_pull_url = f"{base_url}/api/internal/hot/pull?{qs}".replace("\\", "\\\\").replace('"', '\\"')
+            cur_sv = self.compute_script_hash(code)
+            cur_gv = self.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+            hot_block = f'''
+    -- Live Zero-Restart Hot-Reload Watcher (polls local panel every 12s for Script & Game Settings updates)
+    if _req and type(loadstring) == "function" and not _G.__NAATH_HOT_WATCHING then
+        _G.__NAATH_HOT_WATCHING = true
+        task.spawn(function()
+            local cur_sv = "{cur_sv}"
+            local cur_gv = "{cur_gv}"
+            local check_url = "{safe_check_url}"
+            local pull_base = "{safe_pull_url}"
+            local hdrs = {{ ["X-Ingest-Token"] = "{safe_tok}" }}
+            while true do
+                task.wait(12)
+                local ok, res = pcall(_req, {{ Url = check_url, Method = "GET", Headers = hdrs }})
+                if ok and type(res) == "table" and tonumber(res.StatusCode) == 200 and type(res.Body) == "string" then
+                    local sv = string.match(res.Body, '"sv"%s*:%s*"([^"]+)"')
+                    local gv = string.match(res.Body, '"gv"%s*:%s*"([^"]+)"')
+                    if sv and sv ~= cur_sv then
+                        local pok, pres = pcall(_req, {{ Url = pull_base .. "&want=both", Method = "GET", Headers = hdrs }})
+                        if pok and type(pres) == "table" and tonumber(pres.StatusCode) == 200 and type(pres.Body) == "string" and #pres.Body > 100 then
+                            local fn, cerr = loadstring(pres.Body)
+                            if type(fn) == "function" then
+                                if type(setfenv) == "function" and type(getfenv) == "function" then
+                                    pcall(setfenv, fn, getfenv(0))
+                                end
+                                if type(_G.__NAATH_TEARDOWN) == "function" then
+                                    pcall(_G.__NAATH_TEARDOWN)
+                                end
+                                cur_sv = sv
+                                if gv then cur_gv = gv end
+                                _nf_log("[LOG] [BOT] Hot-Reloaded Script #{int(script_id)} LIVE (v=" .. sv .. ") — zero restart!")
+                                task.spawn(function()
+                                    local rok, rerr = pcall(fn)
+                                    if not rok then
+                                        _nf_log("[LOG] [BOT] Hot-Reload runtime err: " .. tostring(rerr))
+                                    end
+                                end)
+                            else
+                                _nf_log("[LOG] [BOT] Hot-Reload skipped (compile err): " .. tostring(cerr))
+                            end
+                        end
+                    elseif gv and gv ~= cur_gv then
+                        local pok, pres = pcall(_req, {{ Url = pull_base .. "&want=settings", Method = "GET", Headers = hdrs }})
+                        if pok and type(pres) == "table" and tonumber(pres.StatusCode) == 200 and type(pres.Body) == "string" and #pres.Body > 10 then
+                            local fn, cerr = loadstring(pres.Body)
+                            if type(fn) == "function" then
+                                if type(setfenv) == "function" and type(getfenv) == "function" then
+                                    pcall(setfenv, fn, getfenv(0))
+                                end
+                                local rok = pcall(fn)
+                                if rok then
+                                    cur_gv = gv
+                                    if type(_G.__NAATH_APPLY_SETTINGS) == "function" then
+                                        pcall(_G.__NAATH_APPLY_SETTINGS)
+                                        _nf_log("[LOG] [BOT] Hot-Reloaded Game Settings LIVE (v=" .. gv .. ") — zero restart!")
+                                    else
+                                        cur_sv = ""
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+'''
+
         preamble = f'''-- [NaathFarm Live TrackStats Bridge]
 do
     local _orig_print = print
@@ -1423,28 +1522,31 @@ do
     end
     -- Initial online ping
     _nf_push("Connected", "-", "Script Started", "Luau script started inside Rove")
-    getfenv(0).print = function(...)
-        _orig_print(...)
-        local parts = {{}}
-        for i = 1, select("#", ...) do
-            parts[i] = tostring(select(i, ...))
+    if not _G.__NAATH_PRINT_WRAPPED then
+        _G.__NAATH_PRINT_WRAPPED = true
+        getfenv(0).print = function(...)
+            _orig_print(...)
+            local parts = {{}}
+            for i = 1, select("#", ...) do
+                parts[i] = tostring(select(i, ...))
+            end
+            local line = table.concat(parts, " ")
+            local idx = string.find(line, "[TRACKSTATS]", 1, true)
+            if idx then
+                local j = string.sub(line, idx + 12)
+                local p = string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-"
+                local s = string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-"
+                local a = string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running"
+                _nf_push(p, s, a, line)
+            elseif string.find(line, "[LOG]", 1, true)
+                or string.find(line, "[TRADE_READY]", 1, true)
+                or string.find(line, "[TRADE_EVENT]", 1, true)
+                or string.find(line, "[TRADE_DONE]", 1, true)
+            then
+                _nf_log(line)
+            end
         end
-        local line = table.concat(parts, " ")
-        local idx = string.find(line, "[TRACKSTATS]", 1, true)
-        if idx then
-            local j = string.sub(line, idx + 12)
-            local p = string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-"
-            local s = string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-"
-            local a = string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running"
-            _nf_push(p, s, a, line)
-        elseif string.find(line, "[LOG]", 1, true)
-            or string.find(line, "[TRADE_READY]", 1, true)
-            or string.find(line, "[TRADE_EVENT]", 1, true)
-            or string.find(line, "[TRADE_DONE]", 1, true)
-        then
-            _nf_log(line)
-        end
-    end
+    end{hot_block}
 end
 -- [End Bridge]
 '''

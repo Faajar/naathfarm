@@ -10,7 +10,17 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 
-local SETTINGS = NAATH_SETTINGS or { features = {}, options = {}, tuning = {} }
+-- Live Zero-Restart Hot-Reload State (single table to preserve Luau register budget)
+local _HOT = {
+    gen = (_G.__NAATH_GEN or 0) + 1,
+    conns = {},
+    persist = (type(_G.__NAATH_PERSIST) == "table") and _G.__NAATH_PERSIST or {},
+    enforcer = nil,
+}
+_G.__NAATH_GEN = _HOT.gen
+_G.__NAATH_PERSIST = _HOT.persist
+
+local SETTINGS = _G.NAATH_SETTINGS or NAATH_SETTINGS or { features = {}, options = {}, tuning = {} }
 local F = SETTINGS.features or {}
 local O = SETTINGS.options or {}
 local T = SETTINGS.tuning or {}
@@ -202,7 +212,11 @@ local BUILTIN_CODES = {
 -- ============================================================================
 -- FULL BINARY REPLICATOR DECODER (100% full PlayerData decode with 0x10 support)
 -- ============================================================================
-local directData = { _synced = false }
+local directData = _HOT.persist.directData
+if type(directData) ~= "table" then
+    directData = { _synced = false }
+    _HOT.persist.directData = directData
+end
 
 local function decodeValue(buf, pos, blen, depth)
     if pos >= blen or depth > 16 then return nil, blen end
@@ -364,37 +378,43 @@ local function decodeReplicatorBuffer(buf)
     return directData._synced
 end
 
-task.spawn(function()
-    local rep = RS:WaitForChild("__ReplicatorInternal", 10)
-    if rep then
-        local hooked = {}
-        local function hookNode(ch)
-            if hooked[ch] then return end
-            hooked[ch] = true
-            if ch:IsA("RemoteEvent") then
-                ch.OnClientEvent:Connect(function(a1)
-                    if type(a1) == "buffer" then
-                        local wasSynced = directData._synced
-                        if decodeReplicatorBuffer(a1) and not wasSynced then
-                            local hCnt = 0
-                            if type(directData.owned) == "table" then
-                                for _ in pairs(directData.owned) do hCnt += 1 end
+_G.__NAATH_DECODE_REP = decodeReplicatorBuffer
+if not _G.__NAATH_REP_BOUND then
+    _G.__NAATH_REP_BOUND = true
+    task.spawn(function()
+        local rep = RS:WaitForChild("__ReplicatorInternal", 10)
+        if rep then
+            local hooked = {}
+            local function hookNode(ch)
+                if hooked[ch] then return end
+                hooked[ch] = true
+                if ch:IsA("RemoteEvent") then
+                    ch.OnClientEvent:Connect(function(a1)
+                        if type(a1) == "buffer" then
+                            local dd = _G.__NAATH_PERSIST and _G.__NAATH_PERSIST.directData
+                            local wasSynced = dd and dd._synced or false
+                            local dec = _G.__NAATH_DECODE_REP
+                            if type(dec) == "function" and dec(a1) and not wasSynced and dd then
+                                local hCnt = 0
+                                if type(dd.owned) == "table" then
+                                    for _ in pairs(dd.owned) do hCnt += 1 end
+                                end
+                                print("[LOG] [BOT] PlayerData v2.5 Synced | gems=" .. tostring(dd.gems) .. " heroes=" .. hCnt .. " bestW=" .. tostring(dd.best))
                             end
-                            logBot("PlayerData v2.5 Synced | gems=" .. tostring(directData.gems) .. " heroes=" .. hCnt .. " bestW=" .. tostring(directData.best))
                         end
-                    end
-                end)
+                    end)
+                end
+            end
+            for _, ch in ipairs(rep:GetDescendants()) do hookNode(ch) end
+            rep.DescendantAdded:Connect(hookNode)
+            task.wait(0.8)
+            for _, ch in ipairs(rep:GetDescendants()) do
+                if ch:IsA("RemoteEvent") then pcall(ch.FireServer, ch) end
             end
         end
-        for _, ch in ipairs(rep:GetDescendants()) do hookNode(ch) end
-        rep.DescendantAdded:Connect(hookNode)
-        task.wait(0.8)
-        for _, ch in ipairs(rep:GetDescendants()) do
-            if ch:IsA("RemoteEvent") then pcall(ch.FireServer, ch) end
-        end
-    end
-    safeFire("Ready")
-end)
+        safeFire("Ready")
+    end)
+end
 
 local function getData()
     if directData._synced then return directData end
@@ -548,7 +568,8 @@ end
 
 local partyRE = Remotes and Remotes:FindFirstChild("Party")
 if partyRE and partyRE.OnClientEvent then
-    partyRE.OnClientEvent:Connect(function(a1, a2)
+    table.insert(_HOT.conns, partyRE.OnClientEvent:Connect(function(a1, a2)
+        if _G.__NAATH_GEN ~= _HOT.gen then return end
         local st, tbl = parseRemoteArgs(a1, a2)
         local innerSt = (type(tbl) == "table") and tostring(tbl.state or tbl.op or ""):lower() or ""
         local winVal = (type(tbl) == "table") and tbl.win or nil
@@ -568,12 +589,13 @@ if partyRE and partyRE.OnClientEvent then
         if isEnd and BATTLE_STATE.kind == "raid" and BATTLE_STATE.inSpecial then
             onRaidResultSignal(winVal, "party:" .. (st ~= "" and st or innerSt))
         end
-    end)
+    end))
 end
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
-    battleRE.OnClientEvent:Connect(function(a1, a2)
+    table.insert(_HOT.conns, battleRE.OnClientEvent:Connect(function(a1, a2)
+        if _G.__NAATH_GEN ~= _HOT.gen then return end
         lastBattleEventAt = os.clock()
         battleCount += 1
         local opStr, tbl = parseRemoteArgs(a1, a2)
@@ -627,7 +649,7 @@ if battleRE and battleRE.OnClientEvent then
                 end
             end)
         end
-    end)
+    end))
 end
 
 local KNOWN_NON_UNOPENED_KEYS = {
@@ -794,12 +816,16 @@ local function collectUnopenedUnits(data)
     return out
 end
 
-local GEMS_TRACKER = {
-    startAt = 0,
-    lastGems = nil,
-    earnedTotal = 0,
-    samples = {},
-}
+local GEMS_TRACKER = _HOT.persist.gemsTracker
+if type(GEMS_TRACKER) ~= "table" then
+    GEMS_TRACKER = {
+        startAt = 0,
+        lastGems = nil,
+        earnedTotal = 0,
+        samples = {},
+    }
+    _HOT.persist.gemsTracker = GEMS_TRACKER
+end
 
 local function pushStats(data)
     if not data then
@@ -1165,11 +1191,15 @@ end
 -- Tracks Secret/Divine units ALREADY owned before summoning vs NEW Secrets pulled from Summon!
 -- In Endgame Farm: pre-existing Secret/Divine units ARE equipped on the team,
 -- while any NEW Secret/Divine obtained from Summon (and all Secret/Divine dupes) stay untouched in the bag!
-local SECRET_GUARD = {
-    initialized = false,
-    initialOwned = {},
-    summonedKeepInBag = {},
-}
+local SECRET_GUARD = _HOT.persist.secretGuard
+if type(SECRET_GUARD) ~= "table" then
+    SECRET_GUARD = {
+        initialized = false,
+        initialOwned = {},
+        summonedKeepInBag = {},
+    }
+    _HOT.persist.secretGuard = SECRET_GUARD
+end
 
 local function snapshotInitialSecrets(data)
     if SECRET_GUARD.initialized or not data then return end
@@ -2119,16 +2149,23 @@ local AUC_CFG = {
     minLevel = 50,
 }
 
-local AUC_STATE = {
-    lastClaimAt = 0,
-    lastMineAt = 0,
-    lastListAt = 0,
-    lastSkipSig = "",
-    cooldownUntil = 0,
-    snipingFull = false,
-    snipeTries = 0,
-    waitStreak = 0,
-}
+local AUC_STATE = _HOT.persist.aucState
+if type(AUC_STATE) ~= "table" then
+    AUC_STATE = {
+        lastClaimAt = 0,
+        lastMineAt = 0,
+        lastListAt = 0,
+        lastSkipSig = "",
+        cooldownUntil = 0,
+        snipingFull = false,
+        snipeTries = 0,
+        waitStreak = 0,
+    }
+    _HOT.persist.aucState = AUC_STATE
+else
+    AUC_STATE.lastSkipSig = ""
+    AUC_STATE.waitStreak = AUC_STATE.waitStreak or 0
+end
 
 local function doAuctionHouse(data)
     if not data then return end
@@ -2534,7 +2571,11 @@ local function doAuctionHouse(data)
     end
 end
 
-local codeState = {}
+local codeState = _HOT.persist.codeState
+if type(codeState) ~= "table" then
+    codeState = {}
+    _HOT.persist.codeState = codeState
+end
 local lastCodeCheckLv = -1
 
 local function getPlayerLevel(data)
@@ -2985,56 +3026,116 @@ local function tryStartArena()
 end
 
 -- ============================================================================
--- STARTUP HANDSHAKE & SERVER SETTINGS SYNC
+-- STARTUP HANDSHAKE & SERVER SETTINGS SYNC (Hot-Reload Safe)
 -- ============================================================================
-report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
-task.wait(4)
+if not directData._synced then
+    report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
+    task.wait(4)
+end
 local data = getData()
 snapshotInitialSecrets(data)
 pushStats(data)
+
 local primaryMode = tostring(O.mode or "Auto Balanced")
-local isEndgame = primaryMode:find("Endgame") ~= nil
-local isKaitun = primaryMode:find("Kaitun") ~= nil or isEndgame
-local isKaitunV2 = primaryMode:find("v2") ~= nil or primaryMode:find("Fast Power") ~= nil or isEndgame
-local isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
-logBot("v2.7 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | lv=" .. tostring(getPlayerLevel(data)) .. " | gems=" .. tostring(data and rawget(data, "gems")))
+local isEndgame = false
+local isKaitun = false
+local isKaitunV2 = false
+local isInfMode = false
 
--- Push built-in server flags immediately
-if F.auto2xSpeed then safeFire("Setting", "speed", 2) end
-if F.keepAutoUltsOn then safeFire("Setting", "auto", true) end
-if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode and not isKaitun then
-    safeFire("Setting", "storyAuto", true)
-elseif primaryMode == "Raid Focus" or isInfMode then
-    safeFire("Setting", "storyAuto", false)
-end
--- Turn off server's 5s raidAuto timer so our Fast Leave -> Re-Create loop re-enters under 1s!
-safeFire("Setting", "raidAuto", false)
-BATTLE_STATE.raidFastRequeue = (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false
-if F.autoBossRush and not isInfMode then safeFire("Setting", "opt", "rushAuto", true) end
+local LOOP = {
+    lastClaimAt = 0,
+    lastMaintAt = 0,
+    lastSideAt = 0,
+    lastBattleStartAt = 0,
+    lastGuildBossAt = 0,
+    lastArenaAt = 0,
+    lastRaidAt = 0,
+    spentGems = 0,
+    lastObservedWave = 0,
+    lastWaveAdvanceAt = os.clock(),
+    storyFailCount = 0,
+}
 
--- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems / Kaitun if waveResetAt == 0)
-local waveResetVal = math.max(0, math.floor(tonumber(T.waveResetAt) or 0))
-if waveResetVal == 0 and (primaryMode == "Fast Level (Infinity)" or primaryMode == "Fast Gems" or isKaitun) then
-    local bw = data and tonumber(rawget(data, "best")) or 0
-    if bw >= 50 then
-        waveResetVal = math.clamp(math.floor(bw * 0.65), 40, 100)
-    else
-        waveResetVal = 65
+local function applyLiveSettings(dataObj, isHotApply)
+    SETTINGS = _G.NAATH_SETTINGS or NAATH_SETTINGS or { features = {}, options = {}, tuning = {} }
+    F = SETTINGS.features or {}
+    O = SETTINGS.options or {}
+    T = SETTINGS.tuning or {}
+    DELAY = math.max(0.8, tonumber(T.actionDelaySec) or 1.5)
+    if type(_HOT.enforcer) == "function" then
+        _HOT.enforcer()
     end
-    logBot("Smart Wave Reset auto-tuned -> W" .. tostring(waveResetVal) .. " (bestW=" .. tostring(bw) .. ")")
+    primaryMode = tostring(O.mode or "Auto Balanced")
+    isEndgame = primaryMode:find("Endgame") ~= nil
+    isKaitun = primaryMode:find("Kaitun") ~= nil or isEndgame
+    isKaitunV2 = primaryMode:find("v2") ~= nil or primaryMode:find("Fast Power") ~= nil or isEndgame
+    isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
+
+    -- Push built-in server flags immediately
+    if F.auto2xSpeed then safeFire("Setting", "speed", 2) end
+    if F.keepAutoUltsOn then safeFire("Setting", "auto", true) end
+    if F.autoStory and primaryMode ~= "Raid Focus" and not isInfMode and not isKaitun then
+        safeFire("Setting", "storyAuto", true)
+    elseif primaryMode == "Raid Focus" or isInfMode then
+        safeFire("Setting", "storyAuto", false)
+    end
+    -- Turn off server's 5s raidAuto timer so our Fast Leave -> Re-Create loop re-enters under 1s!
+    safeFire("Setting", "raidAuto", false)
+    BATTLE_STATE.raidFastRequeue = (F.autoRaid and F.raidAutoRepeat ~= false and not isInfMode) and true or false
+    if F.autoBossRush and not isInfMode then safeFire("Setting", "opt", "rushAuto", true) end
+
+    -- Smart Wave Reset calculation (auto-tunes to ~65% of Best Wave in Fast Level / Fast Gems / Kaitun if waveResetAt == 0)
+    local waveResetVal = math.max(0, math.floor(tonumber(T.waveResetAt) or 0))
+    if waveResetVal == 0 and (primaryMode == "Fast Level (Infinity)" or primaryMode == "Fast Gems" or isKaitun) then
+        local bw = dataObj and tonumber(rawget(dataObj, "best")) or 0
+        if bw >= 50 then
+            waveResetVal = math.clamp(math.floor(bw * 0.65), 40, 100)
+        else
+            waveResetVal = 65
+        end
+        if not isHotApply then
+            logBot("Smart Wave Reset auto-tuned -> W" .. tostring(waveResetVal) .. " (bestW=" .. tostring(bw) .. ")")
+        end
+    end
+    safeFire("Setting", "opt", "waveReset", waveResetVal)
+    if F.fightSecretBoss or primaryMode == "Secret Hunt" then
+        safeFire("Setting", "opt", "sbAuto", true)
+        safeFire("Setting", "opt", "sbIgnore", false)
+    else
+        safeFire("Setting", "opt", "sbAuto", false)
+        safeFire("Setting", "opt", "sbIgnore", true)
+    end
+
+    if isHotApply then
+        AUC_STATE.lastSkipSig = ""
+        AUC_STATE.cooldownUntil = 0
+        LOOP.lastMaintAt = 0
+        logBot("Live Settings applied | mode=" .. primaryMode .. " | summon=" .. tostring(F.autoSummon == true) .. " | auc=" .. tostring(F.autoAuctionList == true) .. " (" .. tostring(O.auctionCategory or "-") .. ")")
+        if dataObj then pcall(syncBestTeam, dataObj) end
+    end
 end
-safeFire("Setting", "opt", "waveReset", waveResetVal)
-if F.fightSecretBoss or primaryMode == "Secret Hunt" then
-    safeFire("Setting", "opt", "sbAuto", true)
-    safeFire("Setting", "opt", "sbIgnore", false)
-else
-    safeFire("Setting", "opt", "sbAuto", false)
-    safeFire("Setting", "opt", "sbIgnore", true)
+
+_G.__NAATH_TEARDOWN = function()
+    if _G.__NAATH_GEN == _HOT.gen then
+        _G.__NAATH_GEN = _HOT.gen + 1
+    end
+    for _, conn in ipairs(_HOT.conns) do
+        pcall(function() conn:Disconnect() end)
+    end
+    _HOT.conns = {}
 end
+
+_G.__NAATH_APPLY_SETTINGS = function()
+    if _G.__NAATH_GEN ~= _HOT.gen then return end
+    applyLiveSettings(data or getData(), true)
+end
+
+applyLiveSettings(data, false)
+logBot("v2.7 active (gen=" .. tostring(_HOT.gen) .. ") | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | lv=" .. tostring(getPlayerLevel(data)) .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
 -- Heartbeat TrackStats every 10s
 task.spawn(function()
-    while true do
+    while _G.__NAATH_GEN == _HOT.gen do
         if not data then data = getData() end
         pushStats(data)
         task.wait(10)
@@ -3049,19 +3150,6 @@ end
 -- ============================================================================
 -- MAIN LOOP HELPERS (Extracted into functions to keep main-chunk registers low!)
 -- ============================================================================
-local LOOP = {
-    lastClaimAt = 0,
-    lastMaintAt = 0,
-    lastSideAt = 0,
-    lastBattleStartAt = 0,
-    lastGuildBossAt = 0,
-    lastArenaAt = 0,
-    lastRaidAt = 0,
-    spentGems = 0,
-    lastObservedWave = 0,
-    lastWaveAdvanceAt = os.clock(),
-    storyFailCount = 0,
-}
 
 local function setSummonActivity(txt)
     if not BATTLE_STATE.inSpecial then
@@ -3610,7 +3698,7 @@ end
 -- ============================================================================
 task.spawn(function()
     task.wait(2)
-    while true do
+    while _G.__NAATH_GEN == _HOT.gen do
         if data then
             pcall(doSummonStep, data)
         end
@@ -3621,7 +3709,7 @@ end)
 -- ============================================================================
 -- MAIN LOOP (Battle, Fast Raid Re-Queue, Auction Sniper, Maintenance)
 -- ============================================================================
-while true do
+while _G.__NAATH_GEN == _HOT.gen do
     if not data then data = getData() end
     local now = os.clock()
 

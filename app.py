@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import secrets
@@ -2280,6 +2280,53 @@ async def push_remote_trackstats(
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
     updated_ids = _apply_remote_tabs(payload)
     return {"ok": True, "updated": len(updated_ids)}
+
+
+def _verify_internal_hot_auth(request: Request, x_ingest_token: str | None) -> None:
+    """Strictly allow localhost Rove workers presenting the local ingest token."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Localhost only")
+    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
+
+
+@app.get("/api/internal/hot/check")
+async def internal_hot_check(
+    request: Request,
+    script_id: int,
+    user_id: int | None = None,
+    vault_id: int | None = None,
+    x_ingest_token: str | None = Header(default=None),
+):
+    """Return lightweight script + Game Settings version hashes for live hot-reload."""
+    _verify_internal_hot_auth(request, x_ingest_token)
+    script = db.get_script(script_id)
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    sv = fleet.compute_script_hash(script["code"])
+    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+    return {"ok": True, "sv": sv, "gv": gv}
+
+
+@app.get("/api/internal/hot/pull")
+async def internal_hot_pull(
+    request: Request,
+    script_id: int,
+    user_id: int | None = None,
+    vault_id: int | None = None,
+    want: str = "both",
+    x_ingest_token: str | None = Header(default=None),
+):
+    """Serve live NAATH_SETTINGS and/or updated Luau script code to local running Rove tabs."""
+    _verify_internal_hot_auth(request, x_ingest_token)
+    settings_lua = fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
+    if want == "settings":
+        return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
+    script = db.get_script(script_id)
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    return PlainTextResponse(settings_lua + "\n" + script["code"], media_type="text/plain; charset=utf-8")
 
 
 @app.post("/api/remote/poll")
