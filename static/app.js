@@ -1011,6 +1011,54 @@ const ITEM_ICONS = {
 
 const GEM_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" style="vertical-align:-2px;"><path d="M6 4h12l4 5.5L12 21 2 9.5 6 4Z" fill="#38bdf8" stroke="#0c4a6e" stroke-width="1.6" stroke-linejoin="round"/><path d="M6 4l3 5.5L12 21l3-11.5L18 4M2 9.5h20" stroke="#bae6fd" stroke-width="1.2"/></svg>`;
 
+let aplSpriteManifest = { heroes: new Set(), gears: new Set(), pets: new Set(), loaded: false };
+(async function loadAplSpriteManifest() {
+  try {
+    const res = await fetch("/static/apl_sprites/manifest.json?v=20261215w");
+    if (!res.ok) return;
+    const data = await res.json();
+    aplSpriteManifest = {
+      heroes: new Set((data.heroes || []).map((s) => String(s).toLowerCase())),
+      gears: new Set((data.gears || []).map((s) => String(s).toLowerCase())),
+      pets: new Set((data.pets || []).map((s) => String(s).toLowerCase())),
+      loaded: true,
+    };
+    if (typeof renderTrackStatsView === "function" && state) renderTrackStatsView();
+  } catch {
+    // fallback silently to SVG emblems
+  }
+})();
+
+function getAplSpriteUrl(id, kind, evo = false) {
+  const key = String(id || "").toLowerCase().trim();
+  if (!key) return null;
+  if (kind === "Hero") {
+    if (evo && aplSpriteManifest.heroes.has(`${key}_evo`)) return `/static/apl_sprites/heroes/${encodeURIComponent(key)}_evo.png`;
+    if (aplSpriteManifest.heroes.has(key)) return `/static/apl_sprites/heroes/${encodeURIComponent(key)}.png`;
+  } else if (kind === "Gear") {
+    if (aplSpriteManifest.gears.has(key)) return `/static/apl_sprites/gears/${encodeURIComponent(key)}.png`;
+  } else if (kind === "Pet") {
+    if (aplSpriteManifest.pets.has(key)) return `/static/apl_sprites/pets/${encodeURIComponent(key)}.png`;
+  }
+  return null;
+}
+
+function renderAplSprite(id, name, kind, rarity, evo = false) {
+  const url = getAplSpriteUrl(id, kind, evo);
+  if (url) {
+    return `<img class="ws-sprite-img" src="${url}" alt="${escHtml(name || id)}" loading="lazy" decoding="async" />`;
+  }
+  return rpgEmblemSvg(name, kind, rarity);
+}
+
+function renderAplPillIcon(id, kind, rarity, evo = false) {
+  const url = getAplSpriteUrl(id, kind, evo);
+  if (url) {
+    return `<img class="ws-pill-sprite" src="${url}" alt="" loading="lazy" decoding="async" />`;
+  }
+  return rarDot(rarity);
+}
+
 function rpgEmblemSvg(name, kind, rarity) {
   const low = String(name || "").toLowerCase();
   const accent = RARITY_COLOR[rarity] || "#38bdf8";
@@ -1580,7 +1628,7 @@ function openInvModal(accountId) {
     ? `<div>
         <div class="inv-cat-title">Active Team (Equipped Units) <span class="tab-pill">${eqHeroes.length}</span></div>
         <div class="ws-hold-pills">
-          ${eqHeroes.map((h) => `<span class="ws-hold-pill">${rarDot(h.rarity)} ${escHtml(h.name)} <strong class="mono" style="color:#fde047;">Lv.${fmtNum(h.lv || 1)}</strong>${h.evo ? `<span class="ws-evo-badge">EVO</span>` : ""}</span>`).join("")}
+          ${eqHeroes.map((h) => `<span class="ws-hold-pill">${renderAplPillIcon(h.id, "Hero", h.rarity, h.evo)} ${escHtml(h.name)} <strong class="mono" style="color:#fde047;">Lv.${fmtNum(h.lv || 1)}</strong>${h.evo ? `<span class="ws-evo-badge">EVO</span>` : ""}</span>`).join("")}
         </div>
       </div>`
     : "";
@@ -1588,12 +1636,12 @@ function openInvModal(accountId) {
     ? `<div>
         <div class="inv-cat-title">Equipped Gear <span class="tab-pill">${eqGear.length}</span></div>
         <div class="ws-hold-pills">
-          ${eqGear.map((g) => `<span class="ws-hold-pill">${rarDot(g.rarity)} ${escHtml(g.name)} <span class="ws-plus-badge mono" style="padding:1px 5px;font-size:10.5px;">+${Number(g.lv || 0)}</span> <span class="muted-xs">(${escHtml(g.hero || "-")})</span></span>`).join("")}
+          ${eqGear.map((g) => `<span class="ws-hold-pill">${renderAplPillIcon(g.id, "Gear", g.rarity)} ${escHtml(g.name)} <span class="ws-plus-badge mono" style="padding:1px 5px;font-size:10.5px;">+${Number(g.lv || 0)}</span> <span class="muted-xs">(${escHtml(g.hero || "-")})</span></span>`).join("")}
         </div>
       </div>`
     : "";
 
-  const renderSection = (title, list, isCurr = false) => {
+  const renderSection = (title, list, kind = "Hero") => {
     if (!list || list.length === 0) return "";
     return `
       <div>
@@ -1601,9 +1649,9 @@ function openInvModal(accountId) {
         <div class="ws-hold-pills">
           ${list
             .map((it) =>
-              isCurr
+              kind === "Currency"
                 ? `<span class="ws-hold-pill">${itemIcon(it.name)} ${escHtml(it.name)} <strong class="mono">× ${fmtNum(it.count)}</strong></span>`
-                : `<span class="ws-hold-pill">${rarDot(it.rarity)} ${escHtml(it.name)} <strong class="mono">× ${fmtNum(it.count)}</strong></span>`
+                : `<span class="ws-hold-pill">${renderAplPillIcon(it.id, kind, it.rarity)} ${escHtml(it.name)} <strong class="mono">× ${fmtNum(it.count)}</strong></span>`
             )
             .join("")}
         </div>
@@ -1621,10 +1669,10 @@ function openInvModal(accountId) {
   const html =
     eqHeroHtml +
     eqGearHtml +
-    renderSection("Hero", ex.heroes || []) +
-    renderSection("Pet", ex.pets || []) +
-    renderSection("Gear", ex.gear || []) +
-    renderSection("Currency & Resources", currList, true);
+    renderSection("Hero", ex.heroes || [], "Hero") +
+    renderSection("Pet", ex.pets || [], "Pet") +
+    renderSection("Gear", ex.gear || [], "Gear") +
+    renderSection("Currency & Resources", currList, "Currency");
 
   document.getElementById("invModalBody").innerHTML =
     html || `<div class="muted-xs">Belum ada inventory snapshot untuk akun ini.</div>`;
@@ -2100,7 +2148,7 @@ function renderTrackStatsView() {
                     (it) => `
                   <div class="ws-sprite-card card-${escHtml(r)} ${gwSelectedItem?.id === it.id ? "selected" : ""}" onclick="selectGwItem('${escHtml(it.id)}')">
                     <span class="ws-sprite-qty mono">×${fmtCompact(it.total)}</span>
-                    <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, it.kind, r)}</div>
+                    <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${renderAplSprite(it.id, it.name, it.kind, r)}</div>
                     <div class="ws-sprite-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
                     <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
                   </div>`
@@ -2116,7 +2164,7 @@ function renderTrackStatsView() {
         ? `
           <div class="ws-gw-box">
             <div class="ws-insp-hero">
-              <div class="ws-sprite-avatar" style="margin:0;flex-shrink:0;background:radial-gradient(circle at 30% 25%, ${(RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8")}55, #140c2c 80%);border-color:${RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8"};">${rpgEmblemSvg(gwSelectedItem.name, gwSelectedItem.kind, gwSelectedItem.rarity)}</div>
+              <div class="ws-sprite-avatar" style="margin:0;flex-shrink:0;background:radial-gradient(circle at 30% 25%, ${(RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8")}55, #140c2c 80%);border-color:${RARITY_COLOR[gwSelectedItem.rarity] || "#38bdf8"};">${renderAplSprite(gwSelectedItem.id, gwSelectedItem.name, gwSelectedItem.kind, gwSelectedItem.rarity)}</div>
               <div>
                 <div class="ws-gw-box-title" style="margin-bottom:4px;">${escHtml(gwSelectedItem.name)}</div>
                 <span class="ws-rarity-tag ${rarClass(gwSelectedItem.rarity)}">${escHtml(gwSelectedItem.rarity)}</span>
@@ -2225,7 +2273,7 @@ function renderTrackStatsView() {
             <div class="ws-sprite-card card-${escHtml(it.rarity)}" onclick="openEquippedUsageModal('hero','${escHtml(it.id)}')">
               <span class="ws-sprite-plus mono" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);">Lv.${it.avgLv || 1}</span>
               <span class="ws-sprite-qty mono">×${it.total}</span>
-              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, "Hero", it.rarity)}</div>
+              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${renderAplSprite(it.id, it.name, "Hero", it.rarity, (it.usages || []).some((u) => u.evo))}</div>
               <div class="ws-sprite-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
               <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
             </div>`;
@@ -2240,7 +2288,7 @@ function renderTrackStatsView() {
             <div class="ws-sprite-card card-${escHtml(it.rarity)}" onclick="openEquippedUsageModal('gear','${escHtml(it.id)}')">
               <span class="ws-sprite-plus mono">${plusTxt}</span>
               <span class="ws-sprite-qty mono">×${it.total}</span>
-              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, "Gear", it.rarity)}</div>
+              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${renderAplSprite(it.id, it.name, "Gear", it.rarity)}</div>
               <div class="ws-sprite-name" title="${escHtml(it.name)} (${plusTxt})">${escHtml(it.name)}</div>
               <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
             </div>`;
@@ -2397,12 +2445,12 @@ function renderTrackStatsView() {
               const accPets = (ex.pets || []).filter((p) => isTierVisible(p.rarity));
               const itMap = ex.items || {};
               const holdAll = [
-                ...accHeroes.map((h) => ({ name: h.name, rarity: h.rarity, count: h.count })),
-                ...accGear.map((g) => ({ name: g.name, rarity: g.rarity, count: g.count })),
-                ...accPets.map((p) => ({ name: p.name, rarity: p.rarity, count: p.count })),
+                ...accHeroes.map((h) => ({ id: h.id, kind: "Hero", name: h.name, rarity: h.rarity, count: h.count })),
+                ...accGear.map((g) => ({ id: g.id, kind: "Gear", name: g.name, rarity: g.rarity, count: g.count })),
+                ...accPets.map((p) => ({ id: p.id, kind: "Pet", name: p.name, rarity: p.rarity, count: p.count })),
                 ...Object.entries(itMap)
                   .filter(([, v]) => Number(v) > 0)
-                  .map(([k, v]) => ({ name: k, rarity: "No rarity", count: v })),
+                  .map(([k, v]) => ({ id: k, kind: "Currency", name: k, rarity: "No rarity", count: v })),
               ];
               const top3 = holdAll.slice(0, 3);
               const extraCnt = Math.max(0, holdAll.length - top3.length);
@@ -2412,7 +2460,7 @@ function renderTrackStatsView() {
                       ${top3
                         .map(
                           (h) =>
-                            `<span class="ws-hold-pill">${rarDot(h.rarity)}${escHtml(h.name)}${h.count > 1 ? ` <strong class="mono">× ${fmtCompact(h.count)}</strong>` : ""}</span>`
+                            `<span class="ws-hold-pill">${renderAplPillIcon(h.id, h.kind, h.rarity)}${escHtml(h.name)}${h.count > 1 ? ` <strong class="mono">× ${fmtCompact(h.count)}</strong>` : ""}</span>`
                         )
                         .join("")}
                       ${extraCnt > 0 ? `<button class="ws-more-link" onclick="openInvModal(${a.id})">+${extraCnt} more</button>` : ""}
