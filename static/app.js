@@ -3038,7 +3038,7 @@ const GS_PRESETS = {
   kaitun_v2: {
     label: "Kaitun v2 (Fast Power + 5M Secret)",
     features: {
-      autoStory: false, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: false,
+      autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: true, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
@@ -3060,12 +3060,13 @@ const GS_PRESETS = {
       arenaTarget: "Lowest Power",
       summonBanner: "standard",
       summonSize: "x50",
+      targetMythicCombo: "dark_light_any",
       heroMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
       gearMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
       gearUpgradeMinRarity: "Epic+",
       reforgeTargetGrade: "A",
       salvageUpTo: "Epic",
-      crestMinTier: "Mythic+",
+      crestMinTier: "Legendary+",
       equipPet: "Max Mythic (Keep Divine Free)",
       hatchEggType: "Both",
       sellPetsUpTo: "Epic",
@@ -3283,7 +3284,8 @@ const GS_SCHEMA = {
       sec: "options", key: "targetMythicCombo", type: "select", title: "Target 4-Mythic Combo (Sniper)",
       desc: "Which 4-Mythic Double Combo the Banner Sniper waits for before spending Gems.",
       choices: [
-        { value: "brothers_nazarick", label: "Brothers + Nazarick (Fire + Light + 2 Dark) [Recommended]" },
+        { value: "dark_light_any", label: "Dark / Light Mythics Only (No Combo, Unlimited 5M Secret)" },
+        { value: "brothers_nazarick", label: "Brothers + Nazarick (Fire + Light + 2 Dark) [Recommended v1]" },
         { value: "mask_brothers", label: "Inherited Mask + Brothers (Water + 2 Fire + Light)" },
         { value: "mask_nazarick", label: "Inherited Mask + Nazarick (Water + Fire + 2 Dark)" },
         { value: "clover_brothers", label: "Clover Rivals + Brothers (Dark + Nature + Fire + Light)" },

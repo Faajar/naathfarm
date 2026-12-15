@@ -146,12 +146,33 @@ local RAID_BOSS_ELEM = {
 }
 local HERO_ELEM = {
     ashknight = "light", bald = "light", despair = "light", herohunter = "light", herox = "light", knight = "light", soulking = "light",
-    goddess = "light", paladin = "light", redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
-    antimagic = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark",
+    goddess = "light", light = "light", limitless = "light", paladin = "light", redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
+    antimagic = "dark", archdevil = "dark", avenger = "dark", curse = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark", tyrant = "dark", valkyrie = "dark", wolf = "dark",
     checker = "fire", firefoot = "fire", flamemask = "fire", flamepillar = "fire", lioness = "fire", pride = "fire", sunblade = "fire",
     frost = "water", namek = "water", slayer = "water", tempest = "water", watergod = "water",
     blossom = "nature", captain = "nature", chise = "nature", elias = "nature", reindeer = "nature", windspirit = "nature",
 }
+-- Dynamically load ALL 70+ official hero elements straight from RS.Shared.Elements when available
+local function loadOfficialElements()
+    local shared = RS:FindFirstChild("Shared")
+    local mod = shared and shared:FindFirstChild("Elements")
+    if mod then
+        local ok, tbl = pcall(require, mod)
+        if ok and type(tbl) == "table" and type(tbl.Chars) == "table" then
+            for hid, el in pairs(tbl.Chars) do
+                if type(hid) == "string" and type(el) == "string" then
+                    HERO_ELEM[hid:lower()] = el:lower()
+                end
+            end
+        end
+    end
+end
+pcall(loadOfficialElements)
+
+local function isDarkLightElem(hid)
+    local el = HERO_ELEM[tostring(hid or ""):lower()]
+    return el == "dark" or el == "light"
+end
 -- Official Mythic/Hybrid Team-Up Combos (RS.Shared.Passives.TeamUps verified; excludes Secret/Divine)
 local TEAMUP_COMBOS = {
     { a = "tempest",    b = "flamemask",  debuff = "armorbreak", bonus = 24000, name = "The Inherited Mask" },
@@ -722,17 +743,33 @@ end
 -- ============================================================================
 -- TEAM, UPGRADES, BLACKSMITH, CRESTS, PETS, SOCIAL MODULES
 -- ============================================================================
+local function isKaitunV2Mode()
+    local m = tostring(O.mode or "")
+    return m:find("v2") ~= nil or m:find("Fast Power") ~= nil
+end
+
 local function scoreHero(data, hid, entry, targetBossElem)
     local rar = getHeroRarity(hid, entry)
-    local rScore = (RARITY_RANK[rar] or 3) * 10000
+    local rnk = RARITY_RANK[rar] or 3
+    local rScore = rnk * 10000
     local lvTbl = rawget(data, "lv")
     local evoTbl = rawget(data, "evo")
     local hLv = (type(lvTbl) == "table" and tonumber(lvTbl[hid])) or 1
     local isEvo = (type(evoTbl) == "table" and evoTbl[hid] == true) and 1 or 0
     local dupes = (type(rawget(data, "dupes")) == "table" and tonumber(data.dupes[hid])) or 0
     local base = rScore + isEvo * 6000 + hLv * 80 + math.min(dupes, 50) * 15
-    -- Apply official 2.0x Element Counter preference when targeting a Raid boss element
-    if targetBossElem then
+    if isKaitunV2Mode() then
+        -- Kaitun v2: Always prioritize Mythics first (no combo lock), and strongly prioritize Dark/Light element!
+        if rnk == RARITY_RANK.Mythic then
+            base += 60000
+            if isDarkLightElem(hid) then base += 18000 end
+        elseif rnk == RARITY_RANK.Legendary and isDarkLightElem(hid) then
+            base += 28000
+        elseif isDarkLightElem(hid) then
+            base += 6000
+        end
+    elseif targetBossElem then
+        -- Apply official 2.0x Element Counter preference when targeting a Raid boss element
         local he = HERO_ELEM[tostring(hid):lower()]
         if he then
             if ELEM_BEATS[he] == targetBossElem then
@@ -800,6 +837,43 @@ local function countOwnedLegPlus(data)
     end
     return cnt
 end
+
+local function countOwnedDarkLightLegPlus(data)
+    local owned = data and rawget(data, "owned")
+    if type(owned) ~= "table" then return 0 end
+    local cnt = 0
+    for hid, entry in pairs(owned) do
+        local rnk = RARITY_RANK[getHeroRarity(hid, entry)] or 3
+        if rnk >= RARITY_RANK.Legendary and rnk <= RARITY_RANK.Mythic and isDarkLightElem(hid) then
+            cnt += 1
+        end
+    end
+    return cnt
+end
+
+local function getTeamMinEpicGearCount(data)
+    local team = getTeamArray(data)
+    if #team < 4 then return 0, false end
+    local gearTbl = rawget(data, "gear")
+    local equipTbl = rawget(data, "equip")
+    if type(gearTbl) ~= "table" or type(equipTbl) ~= "table" then return 0, false end
+    local minCnt = 99
+    for _, hid in ipairs(team) do
+        local slots = equipTbl[hid]
+        local cnt = 0
+        if type(slots) == "table" then
+            for _, gid in pairs(slots) do
+                local gv = gearTbl[gid]
+                if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 then
+                    cnt += 1
+                end
+            end
+        end
+        if cnt < minCnt then minCnt = cnt end
+    end
+    if minCnt == 99 then minCnt = 0 end
+    return minCnt, (minCnt >= 2)
+end
 local lastTeamSig = ""
 local function syncBestTeam(data)
     if not F.autoBestTeam or not data then return end
@@ -850,7 +924,7 @@ local function syncBestTeam(data)
             table.insert(activePairs, { a = idA, b = idB, debuff = tu.debuff, bonus = tu.bonus, name = tu.name })
         end
     end
-    if #activePairs > 0 and #ranked >= 4 then
+    if not isKaitunV2Mode() and #activePairs > 0 and #ranked >= 4 then
         local bestTeamScore = -1
         -- Baseline: top 4 individual heroes (plus any accidental combo bonus)
         local function eval4(ids)
@@ -928,7 +1002,15 @@ local function doLevelAndAwaken(data)
     local evoTbl = rawget(data, "evo") or {}
 
     if F.autoLevelTeam then
-        for _, hid in ipairs(team) do
+        -- Prioritize Mythic heroes in the active team first for XP Scrolls & Dupes, then active Legendaries!
+        local orderedTeam = { table.unpack(team) }
+        table.sort(orderedTeam, function(a, b)
+            local ra = RARITY_RANK[getHeroRarity(a)] or 3
+            local rb = RARITY_RANK[getHeroRarity(b)] or 3
+            if ra ~= rb then return ra > rb end
+            return (tonumber(lvTbl[a]) or 1) < (tonumber(lvTbl[b]) or 1)
+        end)
+        for _, hid in ipairs(orderedTeam) do
             local curLv = tonumber(lvTbl[hid]) or 1
             if curLv < 100 then
                 if (tonumber(dupesTbl[hid]) or 0) > 0 then
@@ -942,7 +1024,7 @@ local function doLevelAndAwaken(data)
                     if (tonumber(scrollsTbl[stier]) or 0) > 0 then
                         local ok, res = safeInvoke("Level", "scroll", hid, stier)
                         if ok and type(res) == "table" and res.ok == true then
-                            logBot("Level(scroll," .. hid .. "," .. stier .. ")")
+                            logBot("Level(scroll," .. hid .. "," .. stier .. ") -> " .. hid)
                             task.wait(0.3)
                             break
                         end
@@ -953,11 +1035,14 @@ local function doLevelAndAwaken(data)
     end
 
     if F.autoAwaken then
+        local kv2 = isKaitunV2Mode()
         for _, hid in ipairs(team) do
-            if not evoTbl[hid] and (F.useSecretDivine or not isSecretOrDivineHero(hid)) then
+            local curLv = tonumber(lvTbl[hid]) or 1
+            local lvReady = (not kv2) or (curLv >= 60)
+            if lvReady and not evoTbl[hid] and (F.useSecretDivine or not isSecretOrDivineHero(hid)) then
                 local ok, res = safeInvoke("Evolve", hid)
                 if ok and type(res) == "table" and res.ok == true then
-                    logBot("Awaken(" .. hid .. ") OK!")
+                    logBot("Evolve/Awaken(" .. hid .. ", Lv." .. tostring(curLv) .. ") OK!")
                     task.wait(0.4)
                 end
             end
@@ -1065,6 +1150,9 @@ local function doGearAndBlacksmith(data)
     end
 
     -- 2) Balanced Upgrade of worn gear (levels lowest worn pieces first for max Power/Ore!)
+    -- In Kaitun v2: Epic (Ungu, r=3) gear upgrades ONLY to +5 AND ONLY after account owns 4 Dark/Light Legend+ heroes!
+    local kv2 = isKaitunV2Mode()
+    local has4DL = (not kv2) or (countOwnedDarkLightLegPlus(data) >= 4)
     local ore = tonumber(rawget(data, "ore")) or 0
     local oreKeep = tonumber(T.oreToKeep) or 10000
     local minUpR = getGearUpgradeMinR()
@@ -1075,7 +1163,9 @@ local function doGearAndBlacksmith(data)
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
             local gl = type(gv) == "table" and (tonumber(gv.l) or 0) or 999
-            if type(gv) == "table" and gl < maxLv and gr >= minUpR and gr <= gearCap then
+            local pieceMaxLv = (kv2 and gr == 3) and 5 or maxLv
+            local epicAllowed = (gr ~= 3) or has4DL
+            if type(gv) == "table" and epicAllowed and gl < pieceMaxLv and gr >= minUpR and gr <= gearCap then
                 table.insert(upCands, { id = gid, l = gl, r = gr })
             end
         end
@@ -1087,7 +1177,7 @@ local function doGearAndBlacksmith(data)
         for _, cand in ipairs(upCands) do
             local ok, res = safeInvoke("Gear", "upgrade", cand.id)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Gear upgrade " .. cand.id .. " -> +" .. tostring(res.l or (cand.l + 1)))
+                logBot("Gear upgrade " .. cand.id .. " (r=" .. tostring(cand.r) .. ") -> +" .. tostring(res.l or (cand.l + 1)))
                 upgraded += 1
                 task.wait(0.25)
                 if upgraded >= 3 then break end
@@ -1098,8 +1188,10 @@ local function doGearAndBlacksmith(data)
     end
 
     -- 2b) Auto Limit Break / Star-Up worn gear once it hits Meta.GearMaxLevel (5+) — costs 0 Gems!
+    -- In Kaitun v2: do NOT Limit Break Epic (r=3) gear (cap Epic strictly at +5); only Limit Break Legendary+ (r>=4).
     if F.autoLimitBreakGear ~= false and ore > oreKeep then
         local maxStars = math.max(1, math.floor(tonumber(T.maxGearStars) or 5))
+        local lbMinR = kv2 and math.max(minUpR, 4) or minUpR
         local lbCands = {}
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
@@ -1108,7 +1200,7 @@ local function doGearAndBlacksmith(data)
                 local gl = tonumber(gv.l) or 0
                 local gst = tonumber(gv.st or gv.stars or 0) or 0
                 -- Official Meta.GearMaxLevel = 5 per tier; trigger star-up at >= 5 (or maxLv if lower)
-                if gr >= minUpR and gr <= gearCap and gl >= math.min(maxLv, 5) and gst < maxStars then
+                if gr >= lbMinR and gr <= gearCap and gl >= math.min(maxLv, 5) and gst < maxStars then
                     table.insert(lbCands, { id = gid, st = gst, r = gr })
                 end
             end
@@ -1127,13 +1219,14 @@ local function doGearAndBlacksmith(data)
         end
     end
 
-    -- 3) Reforge worn gear up to target grade (S/A/B) within allowed rarity cap
+    -- 3) Reforge worn gear up to target grade (S/A/B) within allowed rarity cap (in Kaitun v2, save Ore: only Reforge Legendary+!)
     if F.autoReforgeGear and ore > oreKeep + 5000 then
         local targetRank = GRADE_RANK[tostring(O.reforgeTargetGrade or "A")] or 4
+        local refMinR = kv2 and math.max(minUpR, 4) or minUpR
         for _, gid in ipairs(wornList) do
             local gv = gearTbl[gid]
             local gr = type(gv) == "table" and (tonumber(gv.r) or 1) or 0
-            if type(gv) == "table" and gr >= minUpR and gr <= gearCap then
+            if type(gv) == "table" and gr >= refMinR and gr <= gearCap then
                 local curGradeRank = GRADE_RANK[tostring(gv.grade or "")] or 2
                 if curGradeRank < targetRank then
                     local ok, res = safeInvoke("Gear", "reforge", gid)
@@ -1158,6 +1251,13 @@ local function doGearAndBlacksmith(data)
         local maxRarName = tostring(O.salvageUpTo or "Epic")
         local maxRar = GEAR_RAR_NUM[maxRarName] or 3
         local totalBag = countTable(gearTbl)
+        if kv2 and maxRar >= 3 then
+            local _, has2Each = getTeamMinEpicGearCount(data)
+            if not has2Each and totalBag < 85 then
+                maxRar = 2
+                maxRarName = "Rare (Keeping Epic)"
+            end
+        end
         if F.smartSalvageLegend ~= false and maxRar < 4 then
             local team = getTeamArray(data)
             local teamSlotsNeeded = math.max(4, #team * 4)
@@ -1739,7 +1839,7 @@ end
 -- ============================================================================
 report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
-
+pcall(loadOfficialElements)
 local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
@@ -1835,7 +1935,64 @@ while true do
             local banner = tostring(O.summonBanner or "standard")
             local sniperOn = (F.smartBannerSniper == true)
 
-            if sniperOn then
+            if sniperOn and tostring(O.targetMythicCombo or "") == "dark_light_any" then
+                -- Kaitun v2 Dark/Light Mode:
+                --   Early (< 4 Dark/Light Legend+): summon immediately (NO banner filter — Legendaries drop fast!)
+                --   After 4 Dark/Light Legend+: ONLY burst Normal x50 when FeaturedMythic is Dark or Light (NO combo lock, unlimited toward 5M Secret!)
+                local dlCount = countOwnedDarkLightLegPlus(data)
+                if dlCount < 4 then
+                    local pullSize = (gems - keep >= 5000) and 50 or 10
+                    local minCost = (pullSize == 50) and 5000 or 1000
+                    if gems - keep >= minCost and (budget <= 0 or spentGems < budget) then
+                        currentActivity = "Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)"
+                        local ok, res = safeInvoke("Roll", pullSize)
+                        logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) -> " .. serializeShort(res))
+                        if ok and type(res) == "table" and res.ok ~= false then
+                            spentGems += minCost
+                            task.wait(1.15)
+                            syncBestTeam(data)
+                        end
+                    end
+                else
+                    local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                    local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
+                    if #feat > 0 and isDarkLightElem(feat) then
+                        if gems - keep >= 5000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or spentGems < budget) then
+                            local didAny = false
+                            for burst = 1, 12 do
+                                local curGems = tonumber(rawget(data, "gems")) or gems
+                                if curGems - keep < 5000 then break end
+                                if budget > 0 and spentGems >= budget then break end
+                                local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
+                                if liveFeat ~= feat then break end
+                                currentActivity = "DL Banner x50 (" .. prettyName(feat) .. ")"
+                                local ok, res = safeInvoke("Roll", 50)
+                                if not (ok and type(res) == "table" and res.ok ~= false) then
+                                    logBot("DL Banner Roll(50," .. feat .. ") stopped -> " .. serializeShort(res))
+                                    break
+                                end
+                                spentGems += 5000
+                                gems = curGems - 5000
+                                didAny = true
+                                if burst == 1 or burst % 5 == 0 then
+                                    logBot("DL Banner Roll(50," .. feat .. ") #" .. burst .. " OK")
+                                end
+                                task.wait(1.15)
+                            end
+                            if didAny then
+                                syncBestTeam(data)
+                                doLevelAndAwaken(data)
+                            end
+                        end
+                    else
+                        local holdSig = "DL|" .. feat .. "|" .. featNext
+                        if lastSniperHoldSig ~= holdSig then
+                            lastSniperHoldSig = holdSig
+                            logBot("Dark/Light Banner Filter: holding Gems (Featured=" .. (feat ~= "" and feat or "?") .. ", Next=" .. (featNext ~= "" and featNext or "?") .. ")")
+                        end
+                    end
+                end
+            elseif sniperOn then
                 local comboKey = tostring(O.targetMythicCombo or "brothers_nazarick")
                 local targets = SNIPER_TARGETS[comboKey] or SNIPER_TARGETS.brothers_nazarick
                 local missing = {}
@@ -2012,12 +2169,22 @@ while true do
                 local kHard = getHighestCleared(rawget(data, "storyHard"))
                 local w = math.floor(tonumber(rawget(data, "wave")) or 1)
 
-                if not isKaitunV2 and kLv < 15 and kNorm < 65 and storyFailCount < 2 then
-                    -- PHASE 1 (Kaitun v1): Quick Early Story Push (Lv 0 -> Lv 15) -> starter gear drops + first-clear Gems + unlock features
+                local dlCount = countOwnedDarkLightLegPlus(data)
+                local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
+                local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
+
+                if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and storyFailCount < 3 then
+                    -- PHASE 1:
+                    --   Kaitun v2: Push Story Normal until 4 Dark/Light Legend+ heroes AND >= 2 Epic (Ungu) gear on each team hero!
+                    --   Kaitun v1: Quick Early Story Push (Lv 0 -> Lv 15)
                     if not started and (now - lastSideAt >= 60) and tryStartWorldBoss() then started = true; lastSideAt = now end
                     if not started and tryStartStory(data) then
                         started = true
-                        currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
+                        if isKaitunV2 then
+                            currentActivity = "Kaitun v2 P1 · Story (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
+                        else
+                            currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
+                        end
                     else
                         storyFailCount += 1
                     end
