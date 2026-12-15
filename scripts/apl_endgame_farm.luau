@@ -2637,11 +2637,6 @@ local function doAuctionHouse(data)
                 logBot("Auction rate-wait (" .. msg .. ") -> retry #" .. tostring(AUC_STATE.snipeTries) .. " in " .. tostring(waitSec) .. "s untuk " .. pick.label)
             end
         elseif isGlobalFull and F.auctionSpamWhenFull ~= false then
-            -- On rollback ("nothing was put up"), server moves item to a fresh gearSeq/petSeq ID: evict old ID so next snipe uses the new ID!
-            if low:find("nothing was put up") or low:find("try again later") then
-                if pick.k == "gear" and type(data.gear) == "table" then data.gear[pick.id] = nil end
-                if pick.k == "pet" and type(data.petBag) == "table" then data.petBag[pick.id] = nil end
-            end
             AUC_STATE.snipingFull = true
             AUC_STATE.snipeTries += 1
             AUC_STATE.waitStreak = 0
