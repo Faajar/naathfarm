@@ -19,10 +19,34 @@
   --radius: 12px;
 }
 
+html {
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #2a3447 #0b0e14;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: #0b0e14;
+}
+*::-webkit-scrollbar-thumb {
+  background: #252f42;
+  border-radius: 99px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #384661;
+}
+*::-webkit-scrollbar-corner {
+  background: #0b0e14;
 }
 
 body {
@@ -525,6 +549,20 @@ body {
 .compact-scroll {
   max-height: 460px;
   overflow-y: auto;
+}
+.nf-proxy-ep {
+  max-width: 195px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.nf-proxy-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
 .data-table {

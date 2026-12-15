@@ -5279,15 +5279,24 @@ function renderProxies() {
 
     const spBody = document.getElementById("smartProxyTableBody");
     if (spBody) {
-      if (smartList.length === 0) {
-        spBody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px;">Smart Pool masih kosong. Hubungkan <strong>URnetwork (ur.io)</strong> atau paste URL proxy di atas.</td></tr>`;
-      } else {
-        spBody.innerHTML = smartList
-          .map((p) => {
-            const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
-            return `
+      const shortEp = (disp) =>
+        String(disp || "")
+          .replace(/^(socks5h?|https?):\/\//i, "")
+          .replace(/\.bringyour\.com/i, ".ur");
+      const spHtml =
+        smartList.length === 0
+          ? `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px;">Smart Pool is empty. Connect URnetwork or paste proxy URLs above.</td></tr>`
+          : smartList
+              .map((p) => {
+                const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
+                const epShort = shortEp(p.display);
+                const tip = `${p.display}${p.exit_ip ? ` · Exit ${p.exit_ip}` : ""}`;
+                return `
           <tr>
-            <td class="mono" style="font-weight:600;" title="${escHtml(p.exit_ip || "")}">${escHtml(p.display)}</td>
+            <td title="${escHtml(tip)}">
+              <div class="mono nf-proxy-ep">${escHtml(epShort)}</div>
+              ${p.exit_ip ? `<div class="mono muted-xs">${escHtml(p.exit_ip)}</div>` : ""}
+            </td>
             <td class="mono muted-xs">${escHtml((p.protocol || "http").toUpperCase())}</td>
             <td class="mono">${escHtml(p.country || "-")}</td>
             <td class="mono">${p.ping_ms > 0 ? Math.round(p.ping_ms) + " ms" : "-"}</td>
@@ -5295,44 +5304,53 @@ function renderProxies() {
             <td class="mono">${p.assigned_accounts || 0}</td>
             <td class="mono muted-xs">${fmtBytes(p.bytes_used || 0)}</td>
             <td class="text-right">
-              <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
-              ${p.external_id ? `<button class="btn-xs btn-ghost" onclick="rotateProxy(${p.id})">Rotate</button>` : ""}
-              <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
-              <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Hapus</button>
+              <div class="nf-proxy-actions">
+                <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
+                ${p.external_id ? `<button class="btn-xs btn-ghost" onclick="rotateProxy(${p.id})">Rotate</button>` : ""}
+                <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
+                <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Del</button>
+              </div>
             </td>
           </tr>`;
-          })
-          .join("");
-      }
+              })
+              .join("");
+      patchHtmlKeepScroll(spBody, spHtml, "smartProxyTableBody");
     }
   }
 
   // Custom My Proxies Table
   const tbody = document.getElementById("proxyTableBody");
   if (!tbody) return;
-  if (customList.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">No custom proxies yet. Folders on Smart Proxy work automatically.</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = customList
-    .map((p) => {
-      const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
-      const ccPing = `${p.country || "-"}${p.ping_ms > 0 ? ` · ${Math.round(p.ping_ms)}ms` : ""}`;
-      return `
+  const shortEpCustom = (disp) => String(disp || "").replace(/^(socks5h?|https?):\/\//i, "");
+  const customHtml =
+    customList.length === 0
+      ? `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">No custom proxies yet. Folders on Smart Proxy work automatically.</td></tr>`
+      : customList
+          .map((p) => {
+            const hCls = p.health === "healthy" ? "running" : p.health === "dead" ? "issue" : p.health === "unstable" || p.health === "busy" ? "waiting" : "idle";
+            const ccPing = `${p.country || "-"}${p.ping_ms > 0 ? ` · ${Math.round(p.ping_ms)}ms` : ""}`;
+            const tip = `${p.display}${p.exit_ip ? ` · Exit ${p.exit_ip}` : ""}`;
+            return `
     <tr>
-      <td class="mono" style="font-weight:600;" title="${escHtml(p.exit_ip || "")}">${escHtml(p.display)}</td>
+      <td title="${escHtml(tip)}">
+        <div class="mono nf-proxy-ep">${escHtml(shortEpCustom(p.display))}</div>
+        ${p.exit_ip ? `<div class="mono muted-xs">${escHtml(p.exit_ip)}</div>` : ""}
+      </td>
       <td style="color:var(--muted);">${escHtml(p.group_name)}</td>
       <td class="mono muted-xs">${escHtml(ccPing)}</td>
       <td><span class="status-badge ${hCls}">${escHtml(p.health || "untested")}</span></td>
       <td class="mono">${p.assigned_accounts || 0}</td>
       <td class="text-right">
-        <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
-        <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
-        <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Hapus</button>
+        <div class="nf-proxy-actions">
+          <button class="btn-xs btn-ghost" onclick="testSingleProxy(${p.id})">Test</button>
+          <button class="btn-xs ${p.enabled ? "btn-cyan" : "btn-ghost"}" onclick="toggleProxy(${p.id}, ${!p.enabled})">${p.enabled ? "On" : "Off"}</button>
+          <button class="btn-xs btn-danger-ghost" onclick="deleteProxy(${p.id})">Del</button>
+        </div>
       </td>
     </tr>`;
-    })
-    .join("");
+          })
+          .join("");
+  patchHtmlKeepScroll(tbody, customHtml, "proxyTableBody");
 }
 
 async function bulkImportProxies(poolType = "custom") {
