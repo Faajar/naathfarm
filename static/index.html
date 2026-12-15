@@ -50,8 +50,12 @@
         </div>
 
         <div class="field">
-          <label>Username</label>
-          <input type="text" id="authUsername" placeholder="Enter username" autocomplete="username" />
+          <label id="authUserLabel">Username or Gmail</label>
+          <input type="text" id="authUsername" placeholder="Enter username or Gmail" autocomplete="username" />
+        </div>
+        <div class="field hidden" id="authEmailFieldWrap">
+          <label>Gmail</label>
+          <input type="email" id="authEmail" placeholder="you@gmail.com" autocomplete="email" />
         </div>
         <div class="field">
           <label>Password</label>

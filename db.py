@@ -289,6 +289,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                email TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'member',
                 max_tabs INTEGER NOT NULL DEFAULT 0,
@@ -345,6 +346,13 @@ def init_db() -> None:
         game_cols = {r["name"] for r in conn.execute("PRAGMA table_info(games)").fetchall()}
         if "enabled" not in game_cols:
             conn.execute("ALTER TABLE games ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+
+        user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "email" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(LOWER(email)) WHERE email != ''"
+        )
 
         vault_cols = {r["name"] for r in conn.execute("PRAGMA table_info(vaults)").fetchall()}
         if "proxy_mode" not in vault_cols:
@@ -1393,6 +1401,7 @@ def _serialize_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if not row:
         return None
     d = dict(row)
+    d["email"] = d.get("email") or ""
     d["is_banned"] = bool(d.get("is_banned", 0))
     d["is_owner"] = d.get("role") == "owner"
     exp = d.get("expires_at")
@@ -1412,21 +1421,44 @@ def get_user_by_username(username: str) -> dict[str, Any] | None:
         return _serialize_user(row)
 
 
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    norm = email.strip().lower()
+    if not norm:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE email != '' AND LOWER(email) = ?", (norm,)).fetchone()
+        return _serialize_user(row)
+
+
+def get_user_by_login(identifier: str) -> dict[str, Any] | None:
+    ident = identifier.strip()
+    if not ident:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username = ? COLLATE NOCASE OR (email != '' AND LOWER(email) = LOWER(?))",
+            (ident, ident),
+        ).fetchone()
+        return _serialize_user(row)
+
+
 def create_user(
     username: str,
     password_hash: str,
     role: str = "member",
     max_tabs: int = 0,
     expires_at: float | None = None,
+    email: str = "",
 ) -> int:
     now = time.time()
+    norm_email = email.strip().lower()
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO users (username, password_hash, role, max_tabs, expires_at, is_banned, created_at)
-            VALUES (?, ?, ?, ?, ?, 0, ?)
+            INSERT INTO users (username, email, password_hash, role, max_tabs, expires_at, is_banned, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?)
             """,
-            (username.strip(), password_hash, role, int(max_tabs), expires_at, now),
+            (username.strip(), norm_email, password_hash, role, int(max_tabs), expires_at, now),
         )
         uid = int(cur.lastrowid)
         if role == "member":
@@ -1466,7 +1498,7 @@ def list_users_admin() -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT u.id, u.username, u.role, u.max_tabs, u.expires_at, u.is_banned, u.created_at,
+            SELECT u.id, u.username, u.email, u.role, u.max_tabs, u.expires_at, u.is_banned, u.created_at,
                    (SELECT COUNT(*) FROM vaults v WHERE v.user_id = u.id) AS vault_count,
                    (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id) AS total_accounts,
                    (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id AND a.status IN ('running', 'joining', 'waiting')) AS active_tabs

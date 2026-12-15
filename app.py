@@ -104,6 +104,7 @@ trade_hub = TradeHubManager(fleet)
 fleet.on_trade_line = trade_hub.handle_script_line
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+GMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@(?:gmail|googlemail)\.com$", re.IGNORECASE)
 
 
 def hash_password(password: str) -> str:
@@ -154,6 +155,7 @@ def _public_user(u: dict[str, Any] | None) -> dict[str, Any] | None:
     return {
         "id": u["id"],
         "username": u["username"],
+        "email": u.get("email") or "",
         "role": u["role"],
         "is_owner": u["is_owner"],
         "max_tabs": u["max_tabs"],
@@ -305,12 +307,13 @@ class OwnerLoginPayload(BaseModel):
 
 
 class AuthLoginPayload(BaseModel):
-    username: str = Field(min_length=3, max_length=32)
+    username: str = Field(min_length=3, max_length=120)
     password: str = Field(min_length=6, max_length=128)
 
 
 class AuthRegisterPayload(BaseModel):
     username: str = Field(min_length=3, max_length=32)
+    email: str = Field(min_length=6, max_length=120)
     password: str = Field(min_length=6, max_length=128)
     license_key: str = Field(default="", max_length=64)
 
@@ -1183,12 +1186,17 @@ async def register_member(payload: AuthRegisterPayload, response: Response):
     if db.count_users() == 0:
         raise HTTPException(status_code=400, detail="Owner belum dibuat — buat akun Owner terlebih dahulu.")
     uname = payload.username.strip()
+    email = payload.email.strip().lower()
     if not USERNAME_RE.match(uname):
         raise HTTPException(status_code=400, detail="Username 3–32 karakter (huruf, angka, _, ., -).")
+    if not GMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Gunakan alamat Gmail (@gmail.com) yang valid.")
     if db.get_user_by_username(uname):
         raise HTTPException(status_code=400, detail="Username sudah dipakai.")
+    if db.get_user_by_email(email):
+        raise HTTPException(status_code=400, detail="Gmail sudah terdaftar.")
     pw_hash = hash_password(payload.password)
-    uid = db.create_user(uname, pw_hash, role="member", max_tabs=0, expires_at=None)
+    uid = db.create_user(uname, pw_hash, role="member", max_tabs=0, expires_at=None, email=email)
     redeemed = None
     if payload.license_key.strip():
         try:
@@ -1202,15 +1210,15 @@ async def register_member(payload: AuthRegisterPayload, response: Response):
     user = db.get_user_by_id(uid)
     assert user is not None
     _set_session_cookie(response, user)
-    fleet.push_event("info", f"Customer baru '{uname}' mendaftar.")
+    fleet.push_event("info", f"Customer baru '{uname}' ({email}) mendaftar.")
     return {"ok": True, "user": _public_user(user), "is_owner": False, "redeemed": redeemed}
 
 
 @app.post("/api/auth/login")
 async def login_user(payload: AuthLoginPayload, response: Response):
-    user = db.get_user_by_username(payload.username.strip())
+    user = db.get_user_by_login(payload.username.strip())
     if not user or not verify_password(payload.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Username atau password salah.")
+        raise HTTPException(status_code=401, detail="Username/Gmail atau password salah.")
     if user.get("is_banned"):
         raise HTTPException(status_code=403, detail="Akun ini sedang dinonaktifkan oleh Owner.")
     _set_session_cookie(response, user)

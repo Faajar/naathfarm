@@ -478,11 +478,19 @@ function hideAuthOverlay() {
 
 function switchAuthTab(tab) {
   authTab = tab;
-  document.getElementById("btnAuthTabLogin")?.classList.toggle("active", tab === "login");
-  document.getElementById("btnAuthTabRegister")?.classList.toggle("active", tab === "register");
-  document.getElementById("authKeyFieldWrap")?.classList.toggle("hidden", tab !== "register");
+  const isReg = tab === "register";
+  document.getElementById("btnAuthTabLogin")?.classList.toggle("active", !isReg);
+  document.getElementById("btnAuthTabRegister")?.classList.toggle("active", isReg);
+  document.getElementById("authEmailFieldWrap")?.classList.toggle("hidden", !isReg);
+  document.getElementById("authKeyFieldWrap")?.classList.toggle("hidden", !isReg);
+  const lbl = document.getElementById("authUserLabel");
+  if (lbl) lbl.textContent = isReg ? "Username" : "Username or Gmail";
+  const uInp = document.getElementById("authUsername");
+  if (uInp) uInp.placeholder = isReg ? "Choose a username" : "Enter username or Gmail";
+  const pInp = document.getElementById("authPassword");
+  if (pInp) pInp.autocomplete = isReg ? "new-password" : "current-password";
   const btn = document.getElementById("btnAuthSubmit");
-  if (btn) btn.textContent = tab === "register" ? "Create Account" : "Sign In";
+  if (btn) btn.textContent = isReg ? "Create Account" : "Sign In";
   document.getElementById("authErrorBanner")?.classList.add("hidden");
 }
 
@@ -518,6 +526,7 @@ async function submitOwnerSetup() {
 
 async function submitAuthForm() {
   const username = (document.getElementById("authUsername")?.value || "").trim();
+  const email = (document.getElementById("authEmail")?.value || "").trim().toLowerCase();
   const password = document.getElementById("authPassword")?.value || "";
   const license_key = (document.getElementById("authLicenseKey")?.value || "").trim();
   const errEl = document.getElementById("authErrorBanner");
@@ -527,11 +536,16 @@ async function submitAuthForm() {
       errEl.classList.remove("hidden");
     }
   };
-  if (!username || !password) return showErr("Username & password wajib diisi.");
+  if (!username || !password) return showErr(authTab === "register" ? "Username & password wajib diisi." : "Username/Gmail & password wajib diisi.");
+  if (authTab === "register") {
+    if (!email || !/^[A-Za-z0-9._%+-]{1,64}@(?:gmail|googlemail)\.com$/i.test(email)) {
+      return showErr("Masukkan alamat Gmail (@gmail.com) yang valid.");
+    }
+  }
   errEl?.classList.add("hidden");
   try {
     const endpoint = authTab === "register" ? "/api/auth/register" : "/api/auth/login";
-    const body = authTab === "register" ? { username, password, license_key } : { username, password };
+    const body = authTab === "register" ? { username, email, password, license_key } : { username, password };
     const res = await api(endpoint, { method: "POST", body: JSON.stringify(body) });
     currentUser = res.user;
     isOwner = !!res.is_owner;
@@ -670,7 +684,7 @@ function openOwnerAuthModal() {
   const sum = document.getElementById("acctModalSummary");
   const uname = currentUser?.username || "User";
   if (title) title.textContent = uname;
-  if (sub) sub.textContent = isOwner ? "Workspace Owner" : "Member Account";
+  if (sub) sub.textContent = currentUser?.email ? `${isOwner ? "Workspace Owner" : "Member"} · ${currentUser.email}` : (isOwner ? "Workspace Owner" : "Member Account");
   if (sum) {
     sum.innerHTML = isOwner
       ? `<strong>Owner</strong> · Unlimited tabs · Full access to Scripts, Game Catalog, Users, Proxies, and VPS Cluster.`
@@ -718,7 +732,10 @@ function renderAdminUsers() {
               const stTxt = u.is_banned ? "Banned" : u.is_expired ? "Expired" : "Active";
               return `
             <tr>
-              <td class="mono" style="font-weight:700;">${escHtml(u.username)}</td>
+              <td>
+                <div class="mono" style="font-weight:700;">${escHtml(u.username)}</div>
+                ${u.email ? `<div class="muted-xs mono">${escHtml(u.email)}</div>` : ""}
+              </td>
               <td><span class="ws-rarity-tag ${u.is_owner ? "rar-Mythic" : "rar-Rare"}">${u.is_owner ? "OWNER" : "MEMBER"}</span></td>
               <td class="mono">${u.active_tabs || 0} / ${u.is_owner ? "∞" : u.max_tabs}</td>
               <td class="mono muted-xs">${u.vault_count || 0} folders · ${u.total_accounts || 0} accounts</td>
