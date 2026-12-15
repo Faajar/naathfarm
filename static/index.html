@@ -746,52 +746,83 @@
 
     <!-- ==================== VIEW: GAME SETTINGS ==================== -->
     <section id="view-gamesettings" class="view">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <h2 class="card-title">Game Settings <span class="text-cyan">· Anime Pixel Legends</span></h2>
-              <select id="gsVaultSelect" class="input-sm gs-folder-select" onchange="selectGsVault(this.value)" title="Choose which folder these settings apply to">
-                <option value="">All Folders (Global Default)</option>
-              </select>
-              <button type="button" id="gsChangedBadge" class="gs-changed-badge hidden" onclick="toggleGsChangedOnly()" title="Click to filter modified settings only">0 changed</button>
-            </div>
-            <p class="card-subtitle" id="gsScopeSub">Applies to all folders without custom settings (takes effect on next start or restart).</p>
+      <div class="gs-page-head">
+        <div class="gs-head-left">
+          <div class="gs-title-row">
+            <h1 class="ws-ts-title">Game Settings</h1>
+            <span class="gs-game-tag">Anime Pixel Legends</span>
+            <button type="button" id="gsChangedBadge" class="gs-changed-badge hidden" onclick="toggleGsChangedOnly()" title="Filter modified settings only">0 modified</button>
           </div>
-          <div class="btn-group">
-            <input type="text" id="gsFilterInput" class="input-sm" placeholder="Filter settings..." oninput="renderGameSettings()" />
-            <button class="btn btn-danger-ghost btn-sm" id="btnGsReset" onclick="resetGameSettings()" title="Reset all settings back to default">Reset to Default</button>
-            <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()">Export</button>
-            <button class="btn btn-ghost btn-sm" onclick="importGameSettings()">Import</button>
-            <button class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Save</button>
-          </div>
+          <p class="ws-ts-sub" id="gsScopeSub">Applies to all folders without custom settings.</p>
         </div>
-
-        <div class="nf-preset-bar">
-          <span class="nf-preset-lbl">Quick Presets</span>
-          <button type="button" class="nf-preset-btn nf-preset-kaitun" onclick="applyGsPreset('kaitun')">Kaitun v1 (Combo Sniper)</button>
-          <button type="button" class="nf-preset-btn nf-preset-kaitun2" onclick="applyGsPreset('kaitun_v2')">Kaitun v2 (Fast Power + Raid)</button>
-          <button type="button" class="nf-preset-btn nf-preset-kaitun" style="border-color:rgba(232,121,249,0.55);color:#f0abfc;" onclick="applyGsPreset('endgame_farm')">Endgame Farm (Secret Team)</button>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('fast_gems')">Fast Gems (Raid Meta)</button>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('fast_level')">Fast Level (Infinity)</button>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('trade_farmer')">Trade Farmer (Max Legend)</button>
-          <button type="button" class="nf-preset-btn" onclick="applyGsPreset('balanced')">Balanced Full Farm</button>
+        <div class="gs-head-actions">
+          <select id="gsVaultSelect" class="input-sm gs-folder-select" onchange="selectGsVault(this.value)" title="Select target folder">
+            <option value="">All Folders (Default)</option>
+          </select>
+          <div class="gs-action-sep"></div>
+          <button class="btn btn-ghost btn-sm" onclick="importGameSettings()" title="Import JSON">Import</button>
+          <button class="btn btn-ghost btn-sm" onclick="exportGameSettings()" title="Export JSON">Export</button>
+          <button class="btn btn-ghost btn-sm" id="btnGsReset" onclick="resetGameSettings()" title="Reset to defaults">Reset</button>
+          <button class="btn btn-cyan btn-sm" id="btnGsSave" onclick="saveGameSettings()">Save</button>
         </div>
+      </div>
 
-        <div class="gs-layout">
-          <div class="gs-sidebar" id="gsNav">
-            <button class="gs-nav-btn active" data-sec="general" onclick="switchGsSection('general')">General &amp; Mode</button>
-            <button class="gs-nav-btn" data-sec="story" onclick="switchGsSection('story')">Story &amp; Wave</button>
-            <button class="gs-nav-btn" data-sec="raid" onclick="switchGsSection('raid')">Raid</button>
-            <button class="gs-nav-btn" data-sec="events" onclick="switchGsSection('events')">Rush, WB &amp; Arena</button>
-            <button class="gs-nav-btn" data-sec="summon" onclick="switchGsSection('summon')">Summon &amp; Team</button>
-            <button class="gs-nav-btn" data-sec="gear" onclick="switchGsSection('gear')">Gear &amp; Crests</button>
-            <button class="gs-nav-btn" data-sec="pets" onclick="switchGsSection('pets')">Pets</button>
-            <button class="gs-nav-btn" data-sec="social" onclick="switchGsSection('social')">Guild, Tavern &amp; Ramen</button>
-            <button class="gs-nav-btn" data-sec="auction" onclick="switchGsSection('auction')">Auction House</button>
+      <div class="gs-presets-bar" id="gsPresetsBar">
+        <span class="gs-presets-lbl">Preset</span>
+        <button type="button" class="gs-preset-pill" data-preset="kaitun" onclick="applyGsPreset('kaitun')" title="4-Mythic Combo Banner Sniper">Kaitun v1</button>
+        <button type="button" class="gs-preset-pill" data-preset="kaitun_v2" onclick="applyGsPreset('kaitun_v2')" title="Fast Power + Raid progression">Kaitun v2</button>
+        <button type="button" class="gs-preset-pill" data-preset="endgame_farm" onclick="applyGsPreset('endgame_farm')" title="Equip Secret &amp; Divine team">Endgame</button>
+        <button type="button" class="gs-preset-pill" data-preset="fast_gems" onclick="applyGsPreset('fast_gems')" title="Raid + World Boss gems focus">Fast Gems</button>
+        <button type="button" class="gs-preset-pill" data-preset="fast_level" onclick="applyGsPreset('fast_level')" title="Infinity wave leveling">Fast Level</button>
+        <button type="button" class="gs-preset-pill" data-preset="trade_farmer" onclick="applyGsPreset('trade_farmer')" title="Cap gear at Legend to keep Mythic+ free">Trade Farmer</button>
+        <button type="button" class="gs-preset-pill" data-preset="balanced" onclick="applyGsPreset('balanced')" title="All modes enabled">Balanced</button>
+      </div>
+
+      <div class="gs-layout">
+        <aside class="gs-sidebar">
+          <div class="gs-search-wrap">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="text" id="gsFilterInput" class="gs-search-input" placeholder="Search settings..." oninput="renderGameSettings()" />
           </div>
+          <nav class="gs-nav" id="gsNav">
+            <button class="gs-nav-btn active" data-sec="general" onclick="switchGsSection('general')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>General</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="story" onclick="switchGsSection('story')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>Story &amp; Wave</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="raid" onclick="switchGsSection('raid')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg>Raid</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="events" onclick="switchGsSection('events')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>Rush &amp; Arena</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="summon" onclick="switchGsSection('summon')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2l2.6 6.2L21 9.5l-4.8 4.2 1.4 6.3L12 16.8 6.4 20l1.4-6.3L3 9.5l6.4-1.3L12 2Z"/></svg>Summon &amp; Team</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="gear" onclick="switchGsSection('gear')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3 4.5 6.2v5.3c0 4.6 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.2 7.5-9.8V6.2L12 3Z"/></svg>Gear &amp; Crests</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="pets" onclick="switchGsSection('pets')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="14" r="5"/><circle cx="7.5" cy="8.5" r="1.5"/><circle cx="16.5" cy="8.5" r="1.5"/><circle cx="12" cy="6.5" r="1.5"/></svg>Pets</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="social" onclick="switchGsSection('social')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>Guild &amp; Daily</span>
+            </button>
+            <button class="gs-nav-btn" data-sec="auction" onclick="switchGsSection('auction')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m14 13-7.5 7.5c-.83.83-2.17.83-3 0 0 0 0 0 0 0a2.12 2.12 0 0 1 0-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></svg>Auction House</span>
+            </button>
+          </nav>
+        </aside>
 
-          <div id="gsBody" class="gs-body"></div>
+        <div id="gsBody" class="gs-body"></div>
+      </div>
+
+      <div id="gsSaveBar" class="gs-save-bar hidden">
+        <span class="gs-save-bar-msg"><i class="gs-save-dot"></i>You have unsaved changes</span>
+        <div class="btn-group">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="discardGsChanges()">Discard</button>
+          <button type="button" class="btn btn-cyan btn-sm" onclick="saveGameSettings()">Save Changes</button>
         </div>
       </div>
     </section>
