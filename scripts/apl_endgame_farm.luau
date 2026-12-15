@@ -755,6 +755,7 @@ local function extractUnopenedHeroId(rawKey, requireAffix)
     return nil
 end
 
+local UNOPENED_DIAG_DONE = false
 local cachedPetsMod = nil
 local triedPetsMod = false
 local function collectUnopenedUnits(data)
@@ -807,7 +808,6 @@ local function collectUnopenedUnits(data)
         end
     end
 
-local UNOPENED_DIAG_DONE = false
     -- 2) Pure-Remote PlayerData scan (works even with ROVE_NO_GAME_SCRIPTS=1!)
     local diagHits = {}
     for k, v in pairs(data) do
