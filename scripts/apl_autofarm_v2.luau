@@ -630,6 +630,142 @@ if battleRE and battleRE.OnClientEvent then
     end)
 end
 
+local KNOWN_NON_UNOPENED_KEYS = {
+    owned = true, lv = true, evo = true, dupes = true, kills = true, cxp = true, bond = true,
+    crests = true, equip = true, baseForm = true, skin = true, medals = true, secretTold = true,
+    autoKeep = true, team = true, teams = true, erTeams = true, pbs = true, ms = true,
+    quest = true, prog = true, foods = true, ingr = true, frags = true, scrolls = true,
+    passOwn = true, passes = true, tshop = true, opts = true, ah = true, daily = true,
+    offline = true, wb = true, rush = true, tav = true, pity = true, reforgePityR = true,
+    petBag = true, petIndex = true, gear = true, mapEggs = true, story = true, storyHard = true,
+    storyNight = true, storyAbyss = true, duels = true, run = true, took = true, db = true,
+    codes = true, erushBeat = true, gr = true, crestSkip = true, _synced = true,
+}
+
+local UNOPENED_LOGGED_KEYS = {}
+local function extractUnopenedHeroId(rawKey, requireAffix)
+    if type(rawKey) ~= "string" or #rawKey == 0 then return nil end
+    local low = rawKey:lower()
+    if not requireAffix and HERO_RARITY[low] then return low end
+    local stripped = low
+        :gsub("^char[:_]", "")
+        :gsub("^unit[:_]", "")
+        :gsub("^secret[:_]", "")
+        :gsub("^sec[:_]", "")
+        :gsub("^unopened[:_]", "")
+        :gsub("^limited[:_]", "")
+        :gsub("^lim[:_]", "")
+        :gsub("^divine[:_]", "")
+        :gsub("^div[:_]", "")
+        :gsub("^bag[:_]", "")
+        :gsub("^box[:_]", "")
+        :gsub("^capsule[:_]", "")
+        :gsub("^cap[:_]", "")
+        :gsub("^s_", "")
+        :gsub("^u_", "")
+        :gsub("^c_", "")
+        :gsub("_bag$", "")
+        :gsub("_box$", "")
+        :gsub("_egg$", "")
+        :gsub("_unit$", "")
+        :gsub("_item$", "")
+        :gsub("_stack$", "")
+        :gsub("_token$", "")
+        :gsub("_card$", "")
+        :gsub("bags?$", "")
+        :gsub("units?$", "")
+    if stripped ~= low and HERO_RARITY[stripped] then
+        return stripped
+    end
+    -- Also match camelCase / flat fields like secretMoonfang, unitDespair, charHerox
+    for _, pfx in ipairs({ "secret", "unit", "char", "unopened", "limited", "divine" }) do
+        if low:sub(1, #pfx) == pfx and #low > #pfx then
+            local tail = low:sub(#pfx + 1):gsub("^[_:%-]+", "")
+            if HERO_RARITY[tail] then return tail end
+        end
+    end
+    return nil
+end
+
+local cachedPetsMod = nil
+local triedPetsMod = false
+local function collectUnopenedUnits(data)
+    local out = {} -- hid -> { count = N, stackKey = k }
+    if type(data) ~= "table" then return out end
+    local function addUnit(hid, qty, srcKey)
+        local n = math.floor(tonumber(qty) or 0)
+        if not hid or n < 1 then return end
+        local low = tostring(hid):lower()
+        if not HERO_RARITY[low] then return end
+        local cur = out[low]
+        if not cur then
+            out[low] = { count = n, stackKey = srcKey or ("char:" .. low) }
+        elseif n > cur.count then
+            cur.count = n
+        end
+        if srcKey and not UNOPENED_LOGGED_KEYS[srcKey] then
+            UNOPENED_LOGGED_KEYS[srcKey] = true
+            logBot("Unopened unit terdeteksi [" .. tostring(srcKey) .. "]: " .. prettyName(low) .. " x" .. tostring(n))
+        end
+    end
+
+    -- 1) Official RS.Shared.Pets.UnitStacks / SecretStacks / LimitedStacks if requireable
+    if not triedPetsMod then
+        triedPetsMod = true
+        local sh = RS:FindFirstChild("Shared")
+        local pm = sh and sh:FindFirstChild("Pets")
+        if pm then
+            local ok, mod = pcall(require, pm)
+            if ok and type(mod) == "table" then cachedPetsMod = mod end
+        end
+    end
+    if type(cachedPetsMod) == "table" and type(cachedPetsMod.Eggs) == "function" then
+        for _, listName in ipairs({ "UnitStacks", "SecretStacks", "LimitedStacks", "Stacks" }) do
+            local stList = cachedPetsMod[listName]
+            if type(stList) == "function" then
+                local okL, resL = pcall(stList)
+                stList = okL and resL or nil
+            end
+            if type(stList) == "table" then
+                for _, entry in pairs(stList) do
+                    if type(entry) == "table" and type(entry.char) == "string" and entry.key then
+                        local okE, cnt = pcall(cachedPetsMod.Eggs, data, entry.key)
+                        if okE and tonumber(cnt) and tonumber(cnt) > 0 then
+                            addUnit(entry.char, cnt, tostring(entry.key))
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2) Pure-Remote PlayerData scan (works even with ROVE_NO_GAME_SCRIPTS=1!)
+    for k, v in pairs(data) do
+        local ks = tostring(k)
+        if not KNOWN_NON_UNOPENED_KEYS[ks] then
+            if type(v) == "number" and v >= 1 then
+                local hid = extractUnopenedHeroId(ks, true)
+                if hid then addUnit(hid, v, ks) end
+            elseif type(v) == "table" then
+                for sk, sv in pairs(v) do
+                    if type(sv) == "number" and sv >= 1 then
+                        local hid = extractUnopenedHeroId(tostring(sk), false)
+                        if hid then addUnit(hid, sv, ks .. "." .. tostring(sk)) end
+                    elseif type(sv) == "table" then
+                        local ch = sv.char or sv.hero or sv.unit or sv.id or sv.k
+                        local hid = type(ch) == "string" and extractUnopenedHeroId(ch, false) or nil
+                        if hid then
+                            local cnt = tonumber(sv.n or sv.count or sv.qty or sv.amount) or 1
+                            addUnit(hid, cnt, ks .. "." .. tostring(sk))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
 local GEMS_TRACKER = {
     startAt = 0,
     lastGems = nil,
@@ -789,19 +925,30 @@ local function pushStats(data)
         end
     end
 
+    local unopenedParts = {}
+    local unopenedMap = collectUnopenedUnits(data)
+    for hid, info in pairs(unopenedMap) do
+        local rar = getHeroRarity(hid)
+        table.insert(unopenedParts, string.format(
+            '{"id":"%s","name":"%s","rarity":"%s","count":%d}',
+            esc(hid), esc(prettyName(hid)), esc(rar), math.floor(tonumber(info.count) or 1)
+        ))
+    end
+
     local primaryStr = (heroesCount > 0)
         and string.format("%s | %d gems | %d heroes", storyTxt, gems, heroesCount)
         or string.format("%d gems | W%d | %d kills", gems, wave, kills)
 
     local extraJson = string.format(
-        '{"gems":%d,"gems_per_hour":%d,"gems_earned":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s]}',
+        '{"gems":%d,"gems_per_hour":%d,"gems_earned":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s],"unopened_units":[%s]}',
         gems, gemsPerHour, math.floor(GEMS_TRACKER.earnedTotal), ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus,
         table.concat(heroParts, ","),
         table.concat(gearParts, ","),
         table.concat(petParts, ","),
         table.concat(itemParts, ","),
         table.concat(eqHeroParts, ","),
-        table.concat(eqGearParts, ",")
+        table.concat(eqGearParts, ","),
+        table.concat(unopenedParts, ",")
     )
     report(
         primaryStr,
