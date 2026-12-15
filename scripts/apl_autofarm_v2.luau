@@ -1521,6 +1521,24 @@ local function doAutoRedeemCodes(data)
     end
 end
 
+local officialMeta = nil
+local function loadOfficialMeta()
+    if officialMeta then return officialMeta end
+    local shared = RS:FindFirstChild("Shared")
+    local mod = shared and shared:FindFirstChild("Meta")
+    if mod then
+        local ok, tbl = pcall(require, mod)
+        if ok and type(tbl) == "table" then
+            officialMeta = tbl
+        end
+    end
+    return officialMeta
+end
+pcall(loadOfficialMeta)
+
+local claimedLocalCache = {}
+local lastMailClaimAt = 0
+
 local function doClaimsAndDaily(data)
     if F.autoDaily then
         local daily = rawget(data, "daily")
@@ -1529,26 +1547,123 @@ local function doClaimsAndDaily(data)
             if ok and type(res) == "table" and res.ok == true then logBot("Claim(daily) OK") end
         end
     end
+
     if F.autoClaim or F.autoMissions then
+        -- 1) Bulk Mission + Bonus claims
         local ok, res = safeInvoke("Claim", "all")
         if ok and type(res) == "table" and res.ok == true then logBot("Claim(all) OK") end
         local q = rawget(data, "quest")
-        if type(q) == "table" and q.bonus == false then safeInvoke("Claim", "bonus") end
-        -- Claim Index Collection Milestones (own8..own70 -> +33,000+ free Gems & Eggs!)
-        local ownedCnt = countTable(rawget(data, "owned"))
+        if type(q) == "table" and q.bonus == false then
+            local bok, bres = safeInvoke("Claim", "bonus")
+            if bok and type(bres) == "table" and bres.ok == true then logBot("Claim(bonus) OK") end
+        end
+
+        -- 2) Dynamic ALL Milestones & Achievements from official RS.Shared.Meta (covers Summon/5M Secret, Kill, Wave, Level, Raid, Index!)
+        local meta = loadOfficialMeta()
         local claimedMs = rawget(data, "milestones")
+        local claimedAch = rawget(data, "achievements") or rawget(data, "ach")
+        local claimedAny = 0
+
+        local function isMsDone(ms)
+            if type(ms) ~= "table" or type(ms.id) ~= "string" then return false end
+            if claimedLocalCache["ms:" .. ms.id] then return false end
+            if type(claimedMs) == "table" and claimedMs[ms.id] == true then return false end
+            if type(claimedAch) == "table" and claimedAch[ms.id] == true then return false end
+            if meta and type(meta.MilestoneProgress) == "function" then
+                local pok, cur, goal = pcall(meta.MilestoneProgress, data, ms)
+                if pok and type(cur) == "number" and type(goal) == "number" and goal > 0 then
+                    return cur >= goal
+                end
+            end
+            return false
+        end
+
+        if meta then
+            -- Scan Meta.Milestones (array or keyed table)
+            if type(meta.Milestones) == "table" then
+                for _, ms in pairs(meta.Milestones) do
+                    if isMsDone(ms) then
+                        local mok, mres = safeInvoke("Claim", "milestone", ms.id)
+                        if not (mok and type(mres) == "table" and mres.ok == true) then
+                            mok, mres = safeInvoke("Claim", "ach", ms.id)
+                        end
+                        if mok and type(mres) == "table" and mres.ok == true then
+                            claimedLocalCache["ms:" .. ms.id] = true
+                            claimedAny += 1
+                            logBot("Claim Milestone(" .. tostring(ms.id) .. ") OK!")
+                            if claimedAny >= 10 then break end
+                        end
+                        task.wait(0.2)
+                    end
+                end
+            end
+            -- Scan Meta.Achievements
+            if type(meta.Achievements) == "table" and claimedAny < 12 then
+                for _, ach in pairs(meta.Achievements) do
+                    if isMsDone(ach) then
+                        local aok, ares = safeInvoke("Claim", "ach", ach.id)
+                        if not (aok and type(ares) == "table" and ares.ok == true) then
+                            aok, ares = safeInvoke("Claim", "milestone", ach.id)
+                        end
+                        if not (aok and type(ares) == "table" and ares.ok == true) then
+                            aok, ares = safeInvoke("Claim", "achievement", ach.id)
+                        end
+                        if aok and type(ares) == "table" and ares.ok == true then
+                            claimedLocalCache["ms:" .. ach.id] = true
+                            claimedAny += 1
+                            logBot("Claim Achievement(" .. tostring(ach.id) .. ") OK!")
+                            if claimedAny >= 12 then break end
+                        end
+                        task.wait(0.2)
+                    end
+                end
+            end
+            -- Scan Meta.IndexRewards
+            if type(meta.IndexRewards) == "table" and claimedAny < 15 then
+                local ownedCnt = countTable(rawget(data, "owned"))
+                for _, idxR in pairs(meta.IndexRewards) do
+                    if type(idxR) == "table" and type(idxR.id) == "string" then
+                        local goal = tonumber(idxR.goal) or 999
+                        local already = claimedLocalCache["ms:" .. idxR.id] or (type(claimedMs) == "table" and claimedMs[idxR.id] == true)
+                        if not already and ownedCnt >= goal then
+                            local iok, ires = safeInvoke("Claim", "milestone", idxR.id)
+                            if iok and type(ires) == "table" and ires.ok == true then
+                                claimedLocalCache["ms:" .. idxR.id] = true
+                                claimedAny += 1
+                                logBot("Claim Index(" .. tostring(idxR.id) .. ") OK!")
+                            end
+                            task.wait(0.2)
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 3) Fallback Index Collection Milestones (own8..own80) when Shared.Meta isn't replicated
+        local ownedCnt = countTable(rawget(data, "owned"))
         for _, mid in ipairs(INDEX_MILESTONES) do
             local reqN = tonumber(mid:match("%d+")) or 999
-            local already = type(claimedMs) == "table" and claimedMs[mid] == true
+            local already = claimedLocalCache["ms:" .. mid] or (type(claimedMs) == "table" and claimedMs[mid] == true)
             if ownedCnt >= reqN and not already then
                 local mok, mres = safeInvoke("Claim", "milestone", mid)
                 if mok and type(mres) == "table" and mres.ok == true then
+                    claimedLocalCache["ms:" .. mid] = true
                     logBot("Claim Index Milestone(" .. mid .. ") OK!")
                 end
                 task.wait(0.2)
             end
         end
+
+        -- 4) Claim Mailbox rewards every 3 minutes (WB rank, Guild rewards, event gifts)
+        if os.clock() - lastMailClaimAt >= 180 then
+            lastMailClaimAt = os.clock()
+            local mlok, mlres = safeInvoke("Mail", "claimall")
+            if mlok and type(mlres) == "table" and mlres.ok == true then
+                logBot("Mail(claimall) OK!")
+            end
+        end
     end
+
     if F.autoOfflineClaim ~= false then
         local off = rawget(data, "offline")
         if type(off) == "table" and (tonumber(off.secs) or 0) >= 60 then
@@ -1849,6 +1964,7 @@ end
 report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
 pcall(loadOfficialElements)
+pcall(loadOfficialMeta)
 local data = getData()
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
