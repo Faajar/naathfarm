@@ -1246,6 +1246,7 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
   const eqHeroMap = new Map();
   const eqGearMap = new Map();
   const unopenedMap = new Map();
+  const auctionListings = [];
   const rarHolders = {};
   const addItem = (map, kind, id, name, rarity, qty, accId) => {
     const cnt = Number(qty || 0);
@@ -1391,6 +1392,27 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
         lv: cnt,
       });
     }
+    for (const al of ex.auction_listings || []) {
+      auctionListings.push({
+        id: String(al.id || ""),
+        item_id: String(al.item_id || al.id || ""),
+        name: String(al.name || al.item_id || "Item"),
+        kind: String(al.kind || "Item"),
+        rarity: String(al.rarity || "Mythic"),
+        qty: Math.max(1, Number(al.qty || 1)),
+        lv: Math.max(0, Number(al.lv || 0)),
+        start: Number(al.start || 0),
+        cur: Number(al.cur || 0),
+        bids: Number(al.bids || 0),
+        buyout: Number(al.buyout || 0),
+        exp: Number(al.exp || 0),
+        st: String(al.st || "open"),
+        accId: a.id,
+        accLabel: a.label,
+        group_name: a.group_name || "-",
+        accStatus: a.status,
+      });
+    }
   }
 
   const sortByRarTotal = (a, b) => {
@@ -1416,6 +1438,11 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
       return b.total - a.total;
     });
   const unopened_units = [...unopenedMap.values()].sort(sortByRarTotal);
+  auctionListings.sort((a, b) => {
+    if (b.bids !== a.bids) return b.bids - a.bids;
+    if (a.exp !== b.exp) return (a.exp || 9e15) - (b.exp || 9e15);
+    return (b.cur || b.start) - (a.cur || a.start);
+  });
   const all_items = [...heroes, ...gear, ...pets, ...currencies];
   const denom = Math.max(1, n);
   const rarity_dist = ALL_TIERS.map((r) => {
@@ -1447,6 +1474,7 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     equipped_heroes,
     equipped_gear,
     unopened_units,
+    auction_listings: auctionListings,
     all_items,
     rarity_dist,
     gains: useRawGains && rawTs?.gains ? rawTs.gains : { "1h": { gems: 0, story: 0, wave: 0, mythic: 0 }, "24h": { gems: 0, story: 0, wave: 0, mythic: 0 } },
@@ -1712,6 +1740,18 @@ function openInvModal(accountId) {
   const eqHeroes = ex.equipped_heroes || [];
   const eqGear = ex.equipped_gear || [];
   const unopenedUnits = ex.unopened_units || [];
+  const accListings = ex.auction_listings || [];
+  const aucInvHtml = accListings.length > 0
+    ? `<div>
+        <div class="inv-cat-title">🔨 Active Auction Listings <span class="tab-pill">${accListings.length}</span></div>
+        <div class="ws-hold-pills">
+          ${accListings.map((al) => {
+            const pNow = al.cur > 0 ? al.cur : al.start;
+            return `<span class="ws-hold-pill" style="border-color:rgba(250,204,21,0.55);">${renderAplPillIcon(al.item_id, al.kind === "Item" ? "Gear" : al.kind, al.rarity)} ${escHtml(al.name)}${al.qty > 1 ? ` ×${al.qty}` : ""} <strong class="mono" style="color:#fde047;">💎 ${fmtCompact(pNow)}</strong>${al.bids > 0 ? ` <span class="ws-evo-badge">${al.bids} bid</span>` : ""}</span>`;
+          }).join("")}
+        </div>
+      </div>`
+    : "";
   const unopenedHtml = unopenedUnits.length > 0
     ? `<div>
         <div class="inv-cat-title">📦 Unopened Units (In Bag) <span class="tab-pill">${unopenedUnits.reduce((s, x) => s + Number(x.count || 1), 0)}</span></div>
@@ -1763,6 +1803,7 @@ function openInvModal(accountId) {
     .forEach(([k, v]) => currList.push({ name: k, count: v }));
 
   const html =
+    aucInvHtml +
     unopenedHtml +
     eqHeroHtml +
     eqGearHtml +
@@ -2183,6 +2224,7 @@ function renderTrackStatsView() {
   const eqHeroes = ts.equipped_heroes || [];
   const eqGear = ts.equipped_gear || [];
   const unopenedUnits = ts.unopened_units || [];
+  const auctionListings = ts.auction_listings || [];
   const allItems = ts.all_items || [];
 
   const visibleHeroes = heroes.filter((x) => isTierVisible(x.rarity));
@@ -2198,13 +2240,14 @@ function renderTrackStatsView() {
   setTxt("gwBadgeBag", currencies.length + visibleUnopened.length);
   setTxt("gwBadgePets", visiblePets.length);
   setTxt("gwBadgeUnopened", visibleUnopened.reduce((s, x) => s + Number(x.total || 0), 0));
+  setTxt("gwBadgeAuction", auctionListings.length);
   setTxt("gwBadgeEquipped", visibleEqHeroes.length + visibleEqGear.length);
   setTxt("tsTabAccCount", accounts.length);
   setTxt("tsTabItemCount", visibleAllItems.length);
 
   renderGwTierBar();
 
-  const gwTitles = { heroes: "Heroes", gear: "Gear", bag: "Bag", pets: "Pets", unopened: "Unopened Units (In Bag)", equipped: "Equipped Team & Gear", progress: "Progress" };
+  const gwTitles = { heroes: "Heroes", gear: "Gear", bag: "Bag", pets: "Pets", unopened: "Unopened Units (In Bag)", auction: "Active Auction Listings", equipped: "Equipped Team & Gear", progress: "Progress" };
   setTxt("gwTitlePill", gwTitles[gwTab] || "Heroes");
   const footerRight = document.getElementById("gwFooterRight");
   if (footerRight) footerRight.innerHTML = `${GEM_SVG} ${fmtCompact(ts.total_gems || 0)}`;
@@ -2330,6 +2373,87 @@ function renderTrackStatsView() {
         <div class="ws-gw-split">
           <div class="ws-gw-list-scroll">${groupsHtml || `<div class="muted-xs" style="padding:20px;">${emptyMsg}</div>`}</div>
           <div class="ws-gw-side">${inspHtml}${rarBarsHtml}</div>
+        </div>`;
+    } else if (gwTab === "auction") {
+      const fAuc = auctionListings.filter(
+        (x) => !gwQ || `${x.name} ${x.rarity} ${x.accLabel} ${x.group_name}`.toLowerCase().includes(gwQ)
+      );
+      const sellerCnt = new Set(fAuc.map((x) => x.accId)).size;
+      const totalBids = fAuc.reduce((s, x) => s + Number(x.bids || 0), 0);
+      const totalVal = fAuc.reduce((s, x) => s + Math.max(Number(x.cur || 0), Number(x.start || 0)), 0);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const fmtRem = (expTs) => {
+        if (!expTs || expTs <= 0) return "-";
+        const rem = expTs - nowSec;
+        if (rem <= 0) return "Settling…";
+        const h = Math.floor(rem / 3600);
+        const m = Math.floor((rem % 3600) / 60);
+        const s = rem % 60;
+        if (h > 0) return `${h}h ${m}m`;
+        if (m > 0) return `${m}m ${String(s).padStart(2, "0")}s`;
+        return `${s}s`;
+      };
+      setTxt(
+        "gwFooterLeft",
+        `${fAuc.length} active listings · ${sellerCnt} seller accounts · ${fmtNum(totalBids)} bids · est. ${fmtCompact(totalVal)} Gems`
+      );
+      const aucRowsHtml = fAuc.length === 0
+        ? `<div class="muted-xs" style="padding:20px;text-align:center;">Belum ada listing Auction yang sedang berjalan di folder ini. Nyalakan <strong>Auto List Items on Auction</strong> di Game Settings → Auction House (atau listing manual di game).</div>`
+        : fAuc.map((al) => {
+            const rem = al.exp > 0 ? al.exp - nowSec : 9999;
+            const statusCls = rem <= 0 || rem <= 300 ? "ending" : al.bids > 0 ? "bidding" : "open";
+            const statusLbl = rem <= 0 ? "SETTLING" : rem <= 300 ? "ENDING" : al.bids > 0 ? `${al.bids} BID${al.bids > 1 ? "S" : ""}` : "OPEN";
+            const spriteKind = al.kind === "Item" ? "Currency" : al.kind;
+            const spriteHtml = al.kind === "Item"
+              ? rpgEmblemSvg(al.name, "Currency", al.rarity)
+              : renderAplSprite(al.item_id, al.name, spriteKind, al.rarity);
+            const priceNow = al.cur > 0 ? al.cur : al.start;
+            return `
+              <div class="ws-auc-row" onclick="openInvModal(${al.accId})">
+                <div class="ws-auc-item-cell">
+                  <div class="ws-auc-sprite">${spriteHtml}</div>
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;font-size:13px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(al.name)}">
+                      ${escHtml(al.name)}${al.lv > 0 ? ` <span class="ws-plus-badge mono" style="padding:1px 5px;font-size:10px;">+${al.lv}</span>` : ""}${al.qty > 1 ? ` <span class="mono" style="color:#fde047;">×${al.qty}</span>` : ""}
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+                      <span class="ws-rarity-tag ${rarClass(al.rarity)}" style="font-size:10px;padding:1px 6px;">${escHtml(al.rarity)}</span>
+                      <span class="muted-xs">${escHtml(al.kind)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${renderAccStatusBadge({ status: al.accStatus, last_error: "" }, false)}
+                    <strong class="mono" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(al.accLabel)}</strong>
+                  </div>
+                  <div class="muted-xs">${escHtml(al.group_name)}</div>
+                </div>
+                <div class="mono">
+                  <div style="font-size:13px;font-weight:800;color:${al.bids > 0 ? "#fde047" : "#38bdf8"};" title="Start: ${fmtNum(al.start)} · Current: ${fmtNum(al.cur)}">
+                    💎 ${fmtNum(priceNow)}
+                  </div>
+                  <div class="muted-xs" style="font-size:11px;">
+                    ${al.bids > 0 ? `Start ${fmtCompact(al.start)}` : "No bids yet"}${al.buyout > 0 ? ` · BO ${fmtCompact(al.buyout)}` : ""}
+                  </div>
+                </div>
+                <div class="mono" style="font-size:12.5px;font-weight:700;color:${rem <= 300 ? "#fca5a5" : rem <= 900 ? "#fdba74" : "#cbd5e1"};">
+                  ⏱ ${fmtRem(al.exp)}
+                </div>
+                <div style="text-align:right;">
+                  <span class="ws-auc-pill ${statusCls}">${statusLbl}</span>
+                </div>
+              </div>`;
+          }).join("");
+
+      nextGwHtml = `
+        <div class="ws-gw-list-scroll">
+          <div class="ws-auc-summary">
+            <div class="ws-prog-card"><div class="ws-prog-label">Active Listings</div><div class="ws-prog-val mono" style="color:#fde047;">${fmtNum(fAuc.length)}</div><div class="ws-prog-sub mono">${sellerCnt} seller accounts</div></div>
+            <div class="ws-prog-card"><div class="ws-prog-label">Total Bids</div><div class="ws-prog-val mono" style="color:#34d399;">${fmtNum(totalBids)}</div><div class="ws-prog-sub mono">${fAuc.filter((x) => x.bids > 0).length} items with bids</div></div>
+            <div class="ws-prog-card"><div class="ws-prog-label">Total Value</div><div class="ws-prog-val mono" style="color:#38bdf8;">${fmtCompact(totalVal)}</div><div class="ws-prog-sub mono">est. Gems (current/start)</div></div>
+          </div>
+          <div class="ws-prog-act-list">${aucRowsHtml}</div>
         </div>`;
     } else if (gwTab === "unopened") {
       const fUnopened = visibleUnopened.filter(

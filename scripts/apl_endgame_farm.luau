@@ -1031,20 +1031,78 @@ local function pushStats(data)
         ))
     end
 
+    local aucParts = {}
+    local ahTbl = rawget(data, "ah")
+    local aucCd = (type(ahTbl) == "table" and tonumber(rawget(ahTbl, "cd"))) or 0
+    if type(ahTbl) == "table" and type(ahTbl.out) == "table" then
+        for lid, o in pairs(ahTbl.out) do
+            if type(o) == "table" then
+                local g = type(o.g) == "table" and o.g or {}
+                local gk = tostring(g.k or "gear"):lower()
+                local rawT = tostring(g.t or g.id or lid)
+                local itemKind, itemId, itemName, itemRar = "Item", rawT, prettyName(rawT), "Rare"
+                local itemQty = math.max(1, math.floor(tonumber(g.n) or 1))
+                local itemLv = math.floor(tonumber(g.l) or 0)
+                if gk == "gear" then
+                    itemKind = "Gear"
+                    itemId = rawT
+                    itemName = prettyName(rawT)
+                    local rn = tonumber(g.r) or 5
+                    itemRar = GEAR_RAR_LBL[rn] or "Mythic"
+                elseif gk == "pet" then
+                    itemKind = "Pet"
+                    itemId = rawT
+                    itemName = prettyName(rawT)
+                    itemRar = PET_RAR_LABEL[PET_RARITY_NUM[rawT] or 1] or "Legendary"
+                else
+                    local uhid = extractUnopenedHeroId(rawT, false)
+                    if uhid then
+                        itemKind = "Hero"
+                        itemId = uhid
+                        itemName = prettyName(uhid) .. " (Unopened)"
+                        itemRar = getHeroRarity(uhid)
+                    else
+                        itemKind = "Item"
+                        itemId = rawT
+                        itemName = prettyName(rawT)
+                        itemRar = (rawT:lower() == "mtoken") and "Mythic" or "Epic"
+                    end
+                end
+                table.insert(aucParts, string.format(
+                    '{"id":"%s","item_id":"%s","name":"%s","kind":"%s","rarity":"%s","qty":%d,"lv":%d,"start":%d,"cur":%d,"bids":%d,"buyout":%d,"exp":%d,"st":"%s"}',
+                    esc(tostring(o.id or lid)),
+                    esc(itemId),
+                    esc(itemName),
+                    esc(itemKind),
+                    esc(itemRar),
+                    itemQty,
+                    itemLv,
+                    math.floor(tonumber(o.sp or o.p) or 0),
+                    math.floor(tonumber(o.cur) or 0),
+                    math.floor(tonumber(o.nb) or 0),
+                    math.floor(tonumber(o.bo) or 0),
+                    math.floor(tonumber(o.exp) or 0),
+                    esc(tostring(o.st or "open"))
+                ))
+            end
+        end
+    end
+
     local primaryStr = (heroesCount > 0)
         and string.format("%s | %d gems | %d heroes", storyTxt, gems, heroesCount)
         or string.format("%d gems | W%d | %d kills", gems, wave, kills)
 
     local extraJson = string.format(
-        '{"gems":%d,"gems_per_hour":%d,"gems_earned":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s],"unopened_units":[%s]}',
-        gems, gemsPerHour, math.floor(GEMS_TRACKER.earnedTotal), ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus,
+        '{"gems":%d,"gems_per_hour":%d,"gems_earned":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"auction_cd":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s],"unopened_units":[%s],"auction_listings":[%s]}',
+        gems, gemsPerHour, math.floor(GEMS_TRACKER.earnedTotal), ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus, math.floor(aucCd),
         table.concat(heroParts, ","),
         table.concat(gearParts, ","),
         table.concat(petParts, ","),
         table.concat(itemParts, ","),
         table.concat(eqHeroParts, ","),
         table.concat(eqGearParts, ","),
-        table.concat(unopenedParts, ",")
+        table.concat(unopenedParts, ","),
+        table.concat(aucParts, ",")
     )
     report(
         primaryStr,
@@ -2143,7 +2201,16 @@ local function doAuctionHouse(data)
     if not data then return end
     local wantList = (F.autoAuctionList == true)
     local wantMail = (F.autoAuctionClaimMail ~= false) and wantList
-    if not wantList and not wantMail then return end
+    local ahPre = rawget(data, "ah")
+    local hasActiveListings = (type(ahPre) == "table" and type(ahPre.out) == "table" and countTable(ahPre.out) > 0)
+    -- Even when auto-list is OFF, periodically refresh Auction("mine") if the account has manual active listings!
+    if not wantList and not wantMail then
+        if hasActiveListings and (os.clock() - AUC_STATE.lastMineAt >= 120) then
+            AUC_STATE.lastMineAt = os.clock()
+            safeInvoke("Auction", "mine")
+        end
+        return
+    end
 
     local curLv = math.floor(tonumber(rawget(data, "level") or (lp and lp:GetAttribute("Level")) or 1) or 1)
     if curLv < AUC_CFG.minLevel then
