@@ -1195,7 +1195,44 @@ function onTsFolderChange() {
   renderTrackStatsView();
 }
 
+const liveGphTracker = new Map();
+
+function updateLiveGphTracker(accounts) {
+  const now = Date.now() / 1000;
+  const winCut = now - 900; // 15-min rolling window
+  for (const a of accounts || []) {
+    const ex = a.extra || {};
+    const gems = Number(ex.gems || 0);
+    if (!a.id) continue;
+    let tr = liveGphTracker.get(a.id);
+    if (!tr) {
+      tr = { startAt: now, lastGems: gems, samples: [] };
+      liveGphTracker.set(a.id, tr);
+    } else {
+      const dg = gems - tr.lastGems;
+      if (dg > 0) tr.samples.push({ t: now, d: dg });
+      tr.lastGems = gems;
+      while (tr.samples.length > 0 && tr.samples[0].t < winCut) tr.samples.shift();
+    }
+  }
+}
+
+function getAccountGph(a) {
+  if (!a) return 0;
+  const ex = a.extra || {};
+  const reported = Math.floor(Number(ex.gems_per_hour || 0));
+  if (reported > 0) return reported;
+  const tr = liveGphTracker.get(a.id);
+  if (!tr || tr.samples.length === 0) return 0;
+  const now = Date.now() / 1000;
+  const elapsed = Math.min(900, Math.max(15, now - tr.startAt));
+  let sum = 0;
+  for (const s of tr.samples) sum += s.d;
+  return sum > 0 ? Math.floor((sum * 3600) / elapsed) : 0;
+}
+
 function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
+  updateLiveGphTracker(scopedAccs);
   const n = scopedAccs.length;
   let running = 0, totalGems = 0, totalOre = 0, totalMythic = 0;
   let sumStory = 0, bestStory = 0, sumWave = 0, maxWave = 0, sumLv = 0, bestLv = 0;
@@ -1235,7 +1272,7 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     const lv = Number(ex.level || 0);
     const pwr = Number(ex.power || 0);
     const mplus = Number(ex.mythic_plus || 0);
-    const gph = Number(ex.gems_per_hour || 0);
+    const gph = getAccountGph(a);
 
     totalGems += gems;
     totalOre += ore;
@@ -1437,6 +1474,7 @@ function renderAvgBreakdownModal() {
   const metaMap = {
     level: { title: "Average Level Breakdown", valFn: (a) => Number(a.extra?.level || 0), fmt: (v) => `Lv.${fmtNum(v)}`, avg: ts.avg_level || 0, best: ts.best_level || 0, totalLabel: "Tracked Accounts", totalVal: fmtNum(accs.length) },
     power: { title: "Average Power Breakdown", valFn: (a) => Number(a.extra?.power || 0), fmt: (v) => fmtNum(v), avg: ts.avg_power || 0, best: ts.best_power || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
+    gph:   { title: "Gems / Hour Breakdown", valFn: (a) => getAccountGph(a), fmt: (v) => `${fmtCompact(v)}/h`, avg: accs.length > 0 ? Math.round((ts.gems_per_hour || 0) / accs.length) : 0, best: ts.best_gems_per_hour || 0, totalLabel: "Total Fleet Gems/h", totalVal: `${fmtCompact(ts.gems_per_hour || 0)}/h` },
     story: { title: "Average Story Breakdown", valFn: (a) => Number(a.extra?.story || 0), fmt: (v) => fmtNum(v), avg: ts.avg_story || 0, best: ts.best_story || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
     wave:  { title: "Average Best Wave Breakdown", valFn: (a) => Number(a.extra?.best_wave || a.extra?.wave || 0), fmt: (v) => `W${fmtNum(v)}`, avg: ts.avg_best_wave || 0, best: ts.max_best_wave || 0, totalLabel: "Total Power", totalVal: fmtCompact(ts.total_power || 0) },
   };
@@ -1482,12 +1520,13 @@ function renderAvgBreakdownModal() {
   if (tbody) {
     tbody.innerHTML =
       rows.length === 0
-        ? `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;">Tidak ada akun di scope ini.</td></tr>`
+        ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;">Tidak ada akun di scope ini.</td></tr>`
         : rows
             .map((a, idx) => {
               const ex = a.extra || {};
               const lv = Number(ex.level || 0);
               const pwr = Number(ex.power || 0);
+              const gph = getAccountGph(a);
               const story = Number(ex.story || 0);
               const bw = Number(ex.best_wave || ex.wave || 0);
               const pct = Math.min(100, Math.round((cfg.valFn(a) / maxVal) * 100));
@@ -1511,6 +1550,10 @@ function renderAvgBreakdownModal() {
                   <td class="mono" style="font-weight:700;color:${metric === "power" ? "#fb923c" : "#e2e8f0"};" title="${fmtNum(pwr)}">
                     ⚔ ${fmtNum(pwr)}
                     ${metric === "power" ? `<div class="ws-mini-bar"><div class="ws-mini-bar-fill" style="width:${pct}%;background:linear-gradient(90deg,#f97316,#fde047);"></div></div>` : ""}
+                  </td>
+                  <td class="mono" style="font-weight:700;color:${gph > 0 ? "#38bdf8" : "var(--muted)"};" title="${fmtNum(gph)} Gems/hour">
+                    ${gph > 0 ? `+${fmtCompact(gph)}/h` : "-"}
+                    ${metric === "gph" ? `<div class="ws-mini-bar"><div class="ws-mini-bar-fill" style="width:${pct}%;background:linear-gradient(90deg,#38bdf8,#34d399);"></div></div>` : ""}
                   </td>
                   <td class="mono muted-xs">
                     Story ${fmtNum(story)} · W${fmtNum(bw)}
@@ -1620,7 +1663,9 @@ function openInvModal(accountId) {
   const ex = acc.extra || {};
   document.getElementById("invModalTitle").textContent = `${acc.label} — Inventory Snapshot`;
   const ramSuffix = isOwner && acc.ram_mb > 0 ? ` · RAM ${acc.ram_mb} MB` : "";
-  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · ⚔ ${fmtNum(ex.power || 0)} Power · Lv.${ex.level || 0} · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0}${ramSuffix}`;
+  const gphVal = getAccountGph(acc);
+  const gphSuffix = gphVal > 0 ? ` · ⚡ +${fmtCompact(gphVal)}/h` : "";
+  document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems${gphSuffix} · ⚔ ${fmtNum(ex.power || 0)} Power · Lv.${ex.level || 0} · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0}${ramSuffix}`;
 
   const eqHeroes = ex.equipped_heroes || [];
   const eqGear = ex.equipped_gear || [];
@@ -2334,6 +2379,7 @@ function renderTrackStatsView() {
                 const ex = a.extra || {};
                 const lv = Number(ex.level || 0);
                 const pwr = Number(ex.power || 0);
+                const gph = getAccountGph(a);
                 const act = a.activity || a.status || "-";
                 return `
                   <div class="ws-prog-act-row" onclick="openInvModal(${a.id})">
@@ -2343,6 +2389,7 @@ function renderTrackStatsView() {
                     </div>
                     <div class="mono" style="color:#fde047;font-weight:700;font-size:12.5px;">Lv.${fmtNum(lv)}</div>
                     <div class="mono" style="color:#fb923c;font-weight:700;font-size:12.5px;" title="Power: ${fmtNum(pwr)}">⚔ ${fmtCompact(pwr)}</div>
+                    <div class="mono" style="color:${gph > 0 ? "#38bdf8" : "var(--muted)"};font-weight:700;font-size:12px;" title="${fmtNum(gph)} Gems/hour">${gph > 0 ? `+${fmtCompact(gph)}/h` : "-"}</div>
                     <div class="ws-prog-act-activity" title="${escHtml(act)}">${escHtml(act)}</div>
                   </div>`;
               })
@@ -2370,10 +2417,10 @@ function renderTrackStatsView() {
             <div class="ws-prog-val mono">${ts.avg_story || 0}</div>
             <div class="ws-prog-sub mono">best ${ts.best_story || 0}</div>
           </div>
-          <div class="ws-prog-card">
-            <div class="ws-prog-label">Gems / h</div>
-            <div class="ws-prog-val mono" style="color:#38bdf8;">${fmtCompact(ts.gems_per_hour || 0)}</div>
-            <div class="ws-prog-sub mono">best ${fmtCompact(ts.best_gems_per_hour || 0)}</div>
+          <div class="ws-prog-card clickable" onclick="openAvgBreakdownModal('gph')" title="Klik untuk detail Gems/h semua akun">
+            <div class="ws-prog-label">Gems / h ↗</div>
+            <div class="ws-prog-val mono" style="color:#38bdf8;">${fmtCompact(ts.gems_per_hour || 0)}/h</div>
+            <div class="ws-prog-sub mono">avg ${fmtCompact(progAccs.length > 0 ? Math.round((ts.gems_per_hour || 0) / progAccs.length) : 0)} · best ${fmtCompact(ts.best_gems_per_hour || 0)}</div>
           </div>
         </div>
         <div class="ws-prog-act-box">
@@ -2425,6 +2472,7 @@ function renderTrackStatsView() {
     list.sort((a, b) => {
       const ea = a.extra || {};
       const eb = b.extra || {};
+      if (sortBy === "gph") return getAccountGph(b) - getAccountGph(a);
       if (sortBy === "power") return (eb.power || 0) - (ea.power || 0);
       if (sortBy === "level") return (eb.level || 0) - (ea.level || 0);
       if (sortBy === "story") return (eb.story || 0) - (ea.story || 0);
@@ -2484,7 +2532,10 @@ function renderTrackStatsView() {
                 </div>
               </div>
             </td>
-            <td class="mono text-cyan" style="font-weight:700;">${GEM_SVG} ${fmtNum(ex.gems || 0)}</td>
+            <td class="mono text-cyan" style="font-weight:700;">
+              <div>${GEM_SVG} ${fmtNum(ex.gems || 0)}</div>
+              <div style="font-size:11px;font-weight:600;color:${getAccountGph(a) > 0 ? "#34d399" : "var(--muted)"};margin-top:2px;" title="${fmtNum(getAccountGph(a))} Gems/hour">${getAccountGph(a) > 0 ? `+${fmtCompact(getAccountGph(a))}/h` : "- /h"}</div>
+            </td>
             <td class="mono" style="font-weight:600;">${fmtNum(ex.story || 0)}</td>
             <td class="mono" style="font-weight:600;">${fmtNum(ex.best_wave || ex.wave || 0)}</td>
             <td class="mono"><span class="ws-rarity-tag rar-Mythic">${fmtNum(ex.mythic_plus || 0)}</span></td>
@@ -2580,6 +2631,7 @@ function renderProfilePills() {
 
 function renderOverview() {
   if (!state) return;
+  updateLiveGphTracker(state.accounts);
   const s = state.summary;
   const h = state.host || { cpu_pct: 0 };
   const sp = state.smartproxy || {};
@@ -2670,7 +2722,10 @@ function renderOverview() {
       <tr>
         <td class="mono" style="font-weight:600;">${escHtml(a.label)}${spareTag}${demoTag}</td>
         <td style="color:var(--muted);">${escHtml(a.group_name)}</td>
-        <td class="mono">${escHtml(a.primary_metric)}</td>
+        <td class="mono">
+          <div>${escHtml(a.primary_metric)}</div>
+          ${getAccountGph(a) > 0 ? `<div style="font-size:11px;color:#34d399;font-weight:600;">⚡ +${fmtCompact(getAccountGph(a))}/h</div>` : ""}
+        </td>
         <td class="mono" style="color:var(--muted);">${escHtml(a.secondary_metric)}</td>
         <td>${escHtml(a.activity)}</td>
         <td class="mono nf-owner-only">${a.ram_mb > 0 ? a.ram_mb.toFixed(1) + " MB" : "-"}</td>
