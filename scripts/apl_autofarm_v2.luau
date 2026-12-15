@@ -79,7 +79,7 @@ _regList("Divine", "soulking")
 
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
-local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6, Divine = 7 }
+local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Limited = 6, Secret = 7, Divine = 8 }
 local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3, Legendary = 4 }
 local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5 }
 

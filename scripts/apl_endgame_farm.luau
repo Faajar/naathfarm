@@ -27,9 +27,7 @@ local _wasEndgameConfigured = tostring(O.mode or ""):find("Endgame") ~= nil
 O.mode = "Endgame Farm"
 F.useSecretDivine = true
 F.keepSummonedSecretInBag = true
-F.autoUnequipAboveCap = false
 O.heroMaxEquipRarity = "Any (All Rarities)"
-O.equipPet = "Best"
 if not _wasEndgameConfigured then
     F.autoStory = true
     F.autoHardNightmare = false
@@ -38,7 +36,8 @@ if not _wasEndgameConfigured then
     F.smartBannerSniper = true
     F.autoBestTeam = true
     F.autoLevelTeam = true
-    F.autoGear = false
+    F.autoGear = true
+    F.autoUnequipAboveCap = false
     F.autoUpgradeGear = true
     F.autoLimitBreakGear = true
     F.autoReforgeGear = true
@@ -79,10 +78,12 @@ if not _wasEndgameConfigured then
     O.summonBanner = "standard"
     O.summonSize = "x50"
     O.targetMythicCombo = "dark_light_any"
+    O.gearMaxEquipRarity = "Max Mythic (Keep Secret/Divine Free)"
     O.gearUpgradeMinRarity = "Epic+"
     O.salvageUpTo = "Epic"
     O.reforgeTargetGrade = "A"
     O.crestMinTier = "Legendary+"
+    O.equipPet = "Max Mythic (Keep Divine Free)"
     T.summonUntilPower = 0
     T.gemsToKeep = 0
     T.maxGearLevel = 10
@@ -153,7 +154,7 @@ _regList("Divine", "soulking")
 
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
 local RARITY_BY_NUM = { [1] = "Common", [2] = "Uncommon", [3] = "Rare", [4] = "Epic", [5] = "Legendary", [6] = "Mythic", [7] = "Secret", [8] = "Divine" }
-local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6, Divine = 7 }
+local GEAR_RAR_NUM = { Common = 1, Uncommon = 2, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Limited = 6, Secret = 7, Divine = 8 }
 local PET_SELL_NUM = { Common = 1, Rare = 2, Epic = 3, Legendary = 4 }
 local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5 }
 
