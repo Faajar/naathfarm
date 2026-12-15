@@ -1017,15 +1017,21 @@ local function doLevelAndAwaken(data)
             local curLv = tonumber(lvTbl[hid]) or 1
             local hRank = RARITY_RANK[getHeroRarity(hid)] or 3
             local isEvo = (evoTbl[hid] == true)
-            if curLv < 100 then
-                if (tonumber(dupesTbl[hid]) or 0) > 0 then
+            -- Always merge Dupes on active team heroes (even at Lv 100+, never on Secret/Divine!)
+            if (F.useSecretDivine or not isSecretOrDivineHero(hid)) then
+                local dCnt = tonumber(dupesTbl[hid]) or 0
+                for _ = 1, math.min(dCnt, 8) do
                     local ok, res = safeInvoke("Level", "dupe", hid)
                     if ok and type(res) == "table" and res.ok == true then
                         curLv = tonumber(res.lv) or curLv
                         logBot("Level(dupe," .. hid .. ") -> Lv." .. tostring(curLv))
-                        task.wait(0.3)
+                        task.wait(0.25)
+                    else
+                        break
                     end
                 end
+            end
+            if curLv < 100 then
                 local allowScroll = (not kv2) or (hRank >= RARITY_RANK.Mythic) or (curLv < 60 and not isEvo)
                 if allowScroll then
                     for _, stier in ipairs({ "l", "m", "s" }) do
