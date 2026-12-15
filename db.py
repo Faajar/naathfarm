@@ -103,6 +103,7 @@ DEFAULT_GAME_SETTINGS = {
         "autoRedeemBuiltinCodes": True,
         "fightSecretBoss": False,
         "useSecretDivine": False,
+        "keepSummonedSecretInBag": True,
     },
     "options": {
         "mode": "Auto Balanced",

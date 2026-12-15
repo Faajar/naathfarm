@@ -845,9 +845,74 @@ end
 -- ============================================================================
 -- TEAM, UPGRADES, BLACKSMITH, CRESTS, PETS, SOCIAL MODULES
 -- ============================================================================
+local function isEndgameMode()
+    local m = tostring(O.mode or "")
+    return m:find("Endgame") ~= nil
+end
+
 local function isKaitunV2Mode()
     local m = tostring(O.mode or "")
-    return m:find("v2") ~= nil or m:find("Fast Power") ~= nil
+    return m:find("v2") ~= nil or m:find("Fast Power") ~= nil or m:find("Endgame") ~= nil
+end
+
+-- Tracks Secret/Divine units ALREADY owned before summoning vs NEW Secrets pulled from Summon!
+-- In Endgame Farm: pre-existing Secret/Divine units ARE equipped on the team,
+-- while any NEW Secret/Divine obtained from Summon (and all Secret/Divine dupes) stay untouched in the bag!
+local SECRET_GUARD = {
+    initialized = false,
+    initialOwned = {},
+    summonedKeepInBag = {},
+}
+
+local function snapshotInitialSecrets(data)
+    if SECRET_GUARD.initialized or not data then return end
+    local owned = rawget(data, "owned")
+    if type(owned) ~= "table" then return end
+    local pre = {}
+    for hid in pairs(owned) do
+        if isSecretOrDivineHero(hid) then
+            local low = tostring(hid):lower()
+            SECRET_GUARD.initialOwned[low] = true
+            table.insert(pre, hid)
+        end
+    end
+    SECRET_GUARD.initialized = true
+    if #pre > 0 and F.useSecretDivine then
+        logBot("Endgame Secret Team ready: pre-existing Secret/Divine allowed -> " .. table.concat(pre, ", "))
+    end
+end
+
+local function markNewSummonedSecrets(data, rollRes)
+    if F.keepSummonedSecretInBag == false then return end
+    if not SECRET_GUARD.initialized then snapshotInitialSecrets(data) end
+    local function flagIfNew(hid)
+        if type(hid) ~= "string" or #hid == 0 then return end
+        local low = hid:lower()
+        if isSecretOrDivineHero(low) and not SECRET_GUARD.initialOwned[low] and not SECRET_GUARD.summonedKeepInBag[low] then
+            SECRET_GUARD.summonedKeepInBag[low] = true
+            logBot("SECRET BARU DARI SUMMON (" .. prettyName(low) .. ") -> di-KEEP di tas (tidak dipakai ke tim)!")
+        end
+    end
+    -- Scan roll response table recursively for any Secret/Divine hero IDs
+    local function scanRes(t, depth)
+        if type(t) ~= "table" or depth > 4 then return end
+        for k, v in pairs(t) do
+            if type(v) == "string" then flagIfNew(v)
+            elseif type(v) == "table" then scanRes(v, depth + 1) end
+            if type(k) == "string" then flagIfNew(k) end
+        end
+    end
+    if type(rollRes) == "table" then scanRes(rollRes, 0) end
+    -- Also cross-check live data.owned against initial snapshot
+    local owned = data and rawget(data, "owned")
+    if type(owned) == "table" then
+        for hid in pairs(owned) do flagIfNew(tostring(hid)) end
+    end
+end
+
+local function isSummonedSecretLocked(hid)
+    if F.keepSummonedSecretInBag == false then return false end
+    return SECRET_GUARD.summonedKeepInBag[tostring(hid or ""):lower()] == true
 end
 
 local function scoreHero(data, hid, entry, targetBossElem)
@@ -861,8 +926,13 @@ local function scoreHero(data, hid, entry, targetBossElem)
     local dupes = (type(rawget(data, "dupes")) == "table" and tonumber(data.dupes[hid])) or 0
     local base = rScore + isEvo * 6000 + hLv * 80 + math.min(dupes, 50) * 15
     if isKaitunV2Mode() then
-        -- Kaitun v2: Always prioritize Mythics first (no combo lock), and strongly prioritize Dark/Light element!
-        if rnk == RARITY_RANK.Mythic then
+        -- Endgame Farm / Kaitun v2:
+        -- Divine > Secret (when allowed!) > Mythic (Dark/Light first) > Legendary Dark/Light!
+        if rnk >= RARITY_RANK.Divine then
+            base += 180000
+        elseif rnk == RARITY_RANK.Secret then
+            base += 130000
+        elseif rnk == RARITY_RANK.Mythic then
             base += 60000
             if isDarkLightElem(hid) then base += 18000 end
         elseif rnk == RARITY_RANK.Legendary and isDarkLightElem(hid) then
@@ -943,10 +1013,13 @@ end
 local function countOwnedDarkLightLegPlus(data)
     local owned = data and rawget(data, "owned")
     if type(owned) ~= "table" then return 0 end
+    local maxRnk = F.useSecretDivine and RARITY_RANK.Divine or RARITY_RANK.Mythic
+    local endgame = isEndgameMode()
     local cnt = 0
     for hid, entry in pairs(owned) do
         local rnk = RARITY_RANK[getHeroRarity(hid, entry)] or 3
-        if rnk >= RARITY_RANK.Legendary and rnk <= RARITY_RANK.Mythic and isDarkLightElem(hid) then
+        local countsForTeam = isDarkLightElem(hid) or (endgame and rnk >= RARITY_RANK.Secret)
+        if rnk >= RARITY_RANK.Legendary and rnk <= maxRnk and countsForTeam and not isSummonedSecretLocked(hid) then
             cnt += 1
         end
     end
@@ -991,16 +1064,20 @@ local function syncBestTeam(data)
     local ranked, fallback = {}, {}
     local scoreById = {}
     local eligibleSet = {}
+    if not SECRET_GUARD.initialized then snapshotInitialSecrets(data) end
+    markNewSummonedSecrets(data, nil)
     for hid, entry in pairs(owned) do
         local rar = getHeroRarity(hid, entry)
         local rnk = RARITY_RANK[rar] or 3
         local sc = scoreHero(data, hid, entry, targetBossElem)
         local row = { id = hid, score = sc }
-        table.insert(fallback, row)
-        if rnk <= maxRank then
-            table.insert(ranked, row)
-            scoreById[hid] = sc
-            eligibleSet[tostring(hid):lower()] = hid
+        if not isSummonedSecretLocked(hid) then
+            table.insert(fallback, row)
+            if rnk <= maxRank then
+                table.insert(ranked, row)
+                scoreById[hid] = sc
+                eligibleSet[tostring(hid):lower()] = hid
+            end
         end
     end
     if #ranked == 0 then
@@ -1119,8 +1196,9 @@ local function doLevelAndAwaken(data)
             local curLv = tonumber(lvTbl[hid]) or 1
             local hRank = RARITY_RANK[getHeroRarity(hid)] or 3
             local isEvo = (evoTbl[hid] == true)
-            -- Always merge Dupes on active team heroes (even at Lv 100+, never on Secret/Divine!)
-            if (F.useSecretDivine or not isSecretOrDivineHero(hid)) then
+            -- Always merge Dupes on active team heroes (NEVER merge dupes on Secret/Divine when keepSummonedSecretInBag is on!)
+            local allowDupeMerge = (not isSecretOrDivineHero(hid)) or (F.useSecretDivine and F.keepSummonedSecretInBag == false)
+            if allowDupeMerge then
                 local dCnt = tonumber(dupesTbl[hid]) or 0
                 for _ = 1, math.min(dCnt, 8) do
                     local ok, res = safeInvoke("Level", "dupe", hid)
@@ -2159,10 +2237,12 @@ end
 report("Booting APL v2.7...", tostring(O.mode or "Auto Balanced"), "Syncing Data")
 task.wait(4)
 local data = getData()
+snapshotInitialSecrets(data)
 pushStats(data)
 local primaryMode = tostring(O.mode or "Auto Balanced")
-local isKaitun = primaryMode:find("Kaitun") ~= nil
-local isKaitunV2 = primaryMode:find("v2") ~= nil or primaryMode:find("Fast Power") ~= nil
+local isEndgame = primaryMode:find("Endgame") ~= nil
+local isKaitun = primaryMode:find("Kaitun") ~= nil or isEndgame
+local isKaitunV2 = primaryMode:find("v2") ~= nil or primaryMode:find("Fast Power") ~= nil or isEndgame
 local isInfMode = (primaryMode == "Infinite Wave" or primaryMode == "Fast Level (Infinity)" or primaryMode == "Secret Hunt")
 logBot("v2.7 active | mode=" .. primaryMode .. " | gearCap=" .. tostring(O.gearMaxEquipRarity or "Any") .. " | lv=" .. tostring(getPlayerLevel(data)) .. " | gems=" .. tostring(data and rawget(data, "gems")))
 
@@ -2236,6 +2316,7 @@ local function doSummonStep(data)
         if type(daily) == "table" and tonumber(daily.freeAt) and os.time() >= tonumber(daily.freeAt) then
             local ok, res = safeInvoke("Roll", "free")
             if ok and type(res) == "table" and res.ok == true then
+                markNewSummonedSecrets(data, res)
                 logBot("Free x10 Summon claimed!")
                 task.wait(1)
                 syncBestTeam(data)
@@ -2274,6 +2355,7 @@ local function doSummonStep(data)
                 LOOP.spentGems += minCost
                 gems = curGems - minCost
                 didEarly = true
+                markNewSummonedSecrets(data, res)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) #" .. burst .. " OK")
                 end
@@ -2336,6 +2418,7 @@ local function doSummonStep(data)
                     LOOP.spentGems += pCost
                     gems = curGems - pCost
                     didAny = true
+                    markNewSummonedSecrets(data, res)
                     if burst == 1 or burst % 10 == 0 then
                         logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
                     end
@@ -2394,6 +2477,7 @@ local function doSummonStep(data)
                 LOOP.spentGems += minCost
                 gems = curGems - minCost
                 didEarly = true
+                markNewSummonedSecrets(data, res)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", standard) #" .. burst .. " OK")
                 end
@@ -2438,6 +2522,7 @@ local function doSummonStep(data)
                     end
                     LOOP.spentGems += pCost
                     gems = curGems - pCost
+                    markNewSummonedSecrets(data, res)
                     if burst == 1 or burst % 10 == 0 then
                         logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
                     end
@@ -2485,6 +2570,7 @@ local function doSummonStep(data)
         LOOP.spentGems += minCost
         gems = curGems - minCost
         didAnyPull = true
+        markNewSummonedSecrets(data, res)
         if burst == 1 or burst % 10 == 0 then
             logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
         end
@@ -2615,7 +2701,7 @@ local function doBattleStep(data, now)
                 started = true
                 LOOP.storyFailCount = 0
                 if isKaitunV2 then
-                    currentActivity = "Kaitun v2 P1 · Story " .. stageLabel(math.min(65, kNorm + 1)) .. " (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
+                    currentActivity = (isEndgame and "Endgame P1 · Story " or "Kaitun v2 P1 · Story ") .. stageLabel(math.min(65, kNorm + 1)) .. " (DL:" .. dlCount .. "/4, Gear:" .. minPurpleGear .. "/2)"
                 else
                     currentActivity = "Kaitun P1 · Story (" .. stageLabel(math.min(65, kNorm + 1)) .. " · Lv." .. kLv .. "/15)"
                 end
@@ -2634,7 +2720,7 @@ local function doBattleStep(data, now)
             if not started and kPwr >= 20000 and (now - LOOP.lastRaidAt >= 180) and tryStartRaid(data) then
                 started = true
                 LOOP.lastRaidAt = now
-                currentActivity = "Kaitun · Early Raid Gear (Lv." .. kLv .. "/55)"
+                currentActivity = (isEndgame and "Endgame · Early Raid Gear (Lv." or "Kaitun · Early Raid Gear (Lv.") .. kLv .. "/55)"
             end
             if not started then
                 if w ~= LOOP.lastObservedWave then
@@ -2646,7 +2732,7 @@ local function doBattleStep(data, now)
                     logBot("Kaitun P2 stall at W" .. w .. " -> reset cap W" .. snap)
                     LOOP.lastWaveAdvanceAt = now
                 end
-                currentActivity = (isKaitunV2 and "Kaitun v2 · Infinity Lv." or "Kaitun P2 · Leveling Lv.") .. kLv .. "/55 (W" .. w .. ")"
+                currentActivity = (isEndgame and "Endgame · Infinity Lv." or (isKaitunV2 and "Kaitun v2 · Infinity Lv." or "Kaitun P2 · Leveling Lv.")) .. kLv .. "/55 (W" .. w .. ")"
             end
         elseif not isKaitunV2 and kHard < 65 and kPwr >= 60000 and LOOP.storyFailCount < 2 then
             if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
@@ -2662,7 +2748,7 @@ local function doBattleStep(data, now)
             if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
             if not started and tryStartRaid(data) then started = true; LOOP.lastRaidAt = now end
             if not started then
-                currentActivity = "Kaitun v2 · Spam Raid + 5M Summon (Lv." .. kLv .. ")"
+                currentActivity = (isEndgame and "Endgame · Spam Raid + 5M Summon (Lv." or "Kaitun v2 · Spam Raid + 5M Summon (Lv.") .. kLv .. ")"
             end
         else
             if not started and (now - LOOP.lastSideAt >= 45) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
