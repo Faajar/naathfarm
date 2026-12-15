@@ -16,6 +16,7 @@ let tsHolderFilterIds = null; // Set<number> | null
 let lastScopedAccounts = [];
 let lastScopedFolderLabel = "All Folders";
 let avgBreakdownMetric = "power"; // "level" | "power" | "story" | "wave"
+let eqUsageSelection = null; // { kind: "hero" | "gear", id: string } | null
 let resultsSubTab = "trackstats"; // "performance" | "trackstats"
 let selectedVaultId = null; // null = All Vaults
 let selectedGameId = null; // null = first game (Anime Pixel Legends)
@@ -1157,6 +1158,8 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
   const gearMap = new Map();
   const petMap = new Map();
   const currMap = new Map();
+  const eqHeroMap = new Map();
+  const eqGearMap = new Map();
   const rarHolders = {};
   const addItem = (map, kind, id, name, rarity, qty, accId) => {
     const cnt = Number(qty || 0);
@@ -1219,6 +1222,63 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     for (const p of ex.pets || []) {
       addItem(petMap, "Pet", p.id || p.name, p.name || p.id, p.rarity || "Common", p.count || 1, a.id);
     }
+    for (const eh of ex.equipped_heroes || []) {
+      const id = String(eh.id || eh.name || "");
+      if (!id) continue;
+      let row = eqHeroMap.get(id);
+      if (!row) {
+        row = { id, name: String(eh.name || id), kind: "Hero", rarity: String(eh.rarity || "Rare"), total: 0, accounts: 0, holders: [], usages: [], maxLv: 0, sumLv: 0 };
+        eqHeroMap.set(id, row);
+      }
+      const ulv = Number(eh.lv || 1);
+      row.total += 1;
+      row.sumLv += ulv;
+      if (ulv > row.maxLv) row.maxLv = ulv;
+      if (!row.holders.includes(a.id)) {
+        row.holders.push(a.id);
+        row.accounts = row.holders.length;
+      }
+      row.usages.push({
+        accId: a.id,
+        label: a.label,
+        group_name: a.group_name || "-",
+        status: a.status,
+        accLv: lv,
+        accPower: pwr,
+        activity: a.activity || a.status || "-",
+        lv: ulv,
+        evo: Boolean(eh.evo),
+      });
+    }
+    for (const eg of ex.equipped_gear || []) {
+      const id = String(eg.id || eg.name || "");
+      if (!id) continue;
+      let row = eqGearMap.get(id);
+      if (!row) {
+        row = { id, name: String(eg.name || id), kind: "Gear", rarity: String(eg.rarity || "Epic"), total: 0, accounts: 0, holders: [], usages: [], maxLv: 0, minLv: 999 };
+        eqGearMap.set(id, row);
+      }
+      const glv = Math.max(0, Number(eg.lv || 0));
+      row.total += 1;
+      if (glv > row.maxLv) row.maxLv = glv;
+      if (glv < row.minLv) row.minLv = glv;
+      if (!row.holders.includes(a.id)) {
+        row.holders.push(a.id);
+        row.accounts = row.holders.length;
+      }
+      row.usages.push({
+        accId: a.id,
+        label: a.label,
+        group_name: a.group_name || "-",
+        status: a.status,
+        accLv: lv,
+        accPower: pwr,
+        activity: a.activity || a.status || "-",
+        lv: glv,
+        hero: String(eg.hero || "-"),
+        grade: String(eg.grade || ""),
+      });
+    }
   }
 
   const sortByRarTotal = (a, b) => {
@@ -1231,6 +1291,18 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
   const gear = [...gearMap.values()].sort(sortByRarTotal);
   const pets = [...petMap.values()].sort(sortByRarTotal);
   const currencies = [...currMap.values()].sort((a, b) => (b.total || 0) - (a.total || 0));
+  const equipped_heroes = [...eqHeroMap.values()]
+    .map((r) => ({ ...r, avgLv: r.total > 0 ? Math.round(r.sumLv / r.total) : 1 }))
+    .sort(sortByRarTotal);
+  const equipped_gear = [...eqGearMap.values()]
+    .map((r) => ({ ...r, minLv: r.minLv === 999 ? 0 : r.minLv }))
+    .sort((a, b) => {
+      const ra = ALL_TIERS.indexOf(a.rarity);
+      const rb = ALL_TIERS.indexOf(b.rarity);
+      if (ra !== rb) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
+      if (b.maxLv !== a.maxLv) return b.maxLv - a.maxLv;
+      return b.total - a.total;
+    });
   const all_items = [...heroes, ...gear, ...pets, ...currencies];
   const denom = Math.max(1, n);
   const rarity_dist = ALL_TIERS.map((r) => {
@@ -1259,6 +1331,8 @@ function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     gear,
     pets,
     currencies,
+    equipped_heroes,
+    equipped_gear,
     all_items,
     rarity_dist,
     gains: useRawGains && rawTs?.gains ? rawTs.gains : { "1h": { gems: 0, story: 0, wave: 0, mythic: 0 }, "24h": { gems: 0, story: 0, wave: 0, mythic: 0 } },
@@ -1401,6 +1475,97 @@ function renderAvgBreakdownModal() {
   }
 }
 
+function openEquippedUsageModal(kind, id) {
+  eqUsageSelection = { kind, id };
+  const modal = document.getElementById("equippedUsageModal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  renderEquippedUsageModal();
+}
+
+function closeEquippedUsageModal() {
+  eqUsageSelection = null;
+  document.getElementById("equippedUsageModal")?.classList.add("hidden");
+}
+
+function renderEquippedUsageModal() {
+  const modal = document.getElementById("equippedUsageModal");
+  if (!modal || modal.classList.contains("hidden") || !eqUsageSelection) return;
+  const ts = lastScopedTrackStats || {};
+  const isGear = eqUsageSelection.kind === "gear";
+  const pool = isGear ? (ts.equipped_gear || []) : (ts.equipped_heroes || []);
+  const item = pool.find((x) => x.id === eqUsageSelection.id);
+
+  if (!item) {
+    setTxt("eqUsageTitle", "Equipped Breakdown");
+    setTxt("eqUsageSub", "Item ini tidak lagi dipakai di folder yang dipilih.");
+    const body = document.getElementById("eqUsageBody");
+    if (body) body.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:20px;">Tidak ada akun yang memakai item ini.</td></tr>`;
+    return;
+  }
+
+  const icon = isGear ? "⚔" : "⭐";
+  setTxt("eqUsageTitle", `${icon} ${item.name} (${item.rarity})`);
+  setTxt("eqUsageSub", `Dipakai oleh ${item.accounts} akun (${item.total}× total) · ${lastScopedFolderLabel}`);
+
+  const headRow = document.getElementById("eqUsageHeadRow");
+  if (headRow) {
+    headRow.innerHTML = isGear
+      ? `<th style="width:42px;">#</th><th>Account</th><th>Enhance &amp; Hero</th><th>Account Lv &amp; Power</th><th>Activity</th>`
+      : `<th style="width:42px;">#</th><th>Account</th><th>Unit Level</th><th>Account Lv &amp; Power</th><th>Activity</th>`;
+  }
+
+  const sumEl = document.getElementById("eqUsageSummary");
+  if (sumEl) {
+    if (isGear) {
+      sumEl.innerHTML = `
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Rarity</div><div class="ws-avg-pill-val"><span class="ws-rarity-tag ${rarClass(item.rarity)}">${escHtml(item.rarity)}</span></div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Highest Enhance</div><div class="ws-avg-pill-val mono" style="color:#fde047;">+${item.maxLv}</div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Total Worn</div><div class="ws-avg-pill-val mono" style="color:#fb923c;">×${item.total}</div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Accounts</div><div class="ws-avg-pill-val mono text-cyan">${item.accounts}</div></div>`;
+    } else {
+      sumEl.innerHTML = `
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Rarity</div><div class="ws-avg-pill-val"><span class="ws-rarity-tag ${rarClass(item.rarity)}">${escHtml(item.rarity)}</span></div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Avg Unit Lv</div><div class="ws-avg-pill-val mono" style="color:#fde047;">Lv.${item.avgLv || 1}</div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Highest Unit Lv</div><div class="ws-avg-pill-val mono" style="color:#fb923c;">Lv.${item.maxLv || 1}</div></div>
+        <div class="ws-avg-pill"><div class="ws-avg-pill-label">Accounts</div><div class="ws-avg-pill-val mono text-cyan">${item.accounts}</div></div>`;
+    }
+  }
+
+  const usages = [...(item.usages || [])].sort((a, b) => (b.lv - a.lv) || (b.accPower - a.accPower));
+  const tbody = document.getElementById("eqUsageBody");
+  if (tbody) {
+    tbody.innerHTML = usages
+      .map((u, idx) => {
+        const fakeAcc = { status: u.status, last_error: "" };
+        const detailHtml = isGear
+          ? `<span class="ws-plus-badge mono">+${u.lv}</span>${u.grade ? ` <span class="ws-evo-badge mono">${escHtml(u.grade)}</span>` : ""} <span class="muted-xs" style="margin-left:6px;">on <strong style="color:#e2e8f0;">${escHtml(u.hero)}</strong></span>`
+          : `<span class="mono" style="color:#fde047;font-weight:800;">Lv.${fmtNum(u.lv)}</span>${u.evo ? `<span class="ws-evo-badge">EVOLVED</span>` : ""}`;
+        return `
+          <tr style="cursor:pointer;" onclick="closeEquippedUsageModal(); openInvModal(${u.accId});">
+            <td class="mono muted-xs">#${idx + 1}</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:7px;">
+                ${renderAccStatusBadge(fakeAcc, false)}
+                <div>
+                  <strong class="mono" style="font-size:13px;">${escHtml(u.label)}</strong>
+                  <div class="muted-xs">${escHtml(u.group_name)}</div>
+                </div>
+              </div>
+            </td>
+            <td>${detailHtml}</td>
+            <td class="mono">
+              <span style="color:#fde047;font-weight:700;">Lv.${fmtNum(u.accLv)}</span>
+              <span class="muted-xs"> · </span>
+              <span style="color:#fb923c;font-weight:700;">⚔ ${fmtNum(u.accPower)}</span>
+            </td>
+            <td class="muted-xs" style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(u.activity)}">${escHtml(u.activity)}</td>
+          </tr>`;
+      })
+      .join("");
+  }
+}
+
 function openInvModal(accountId) {
   const acc = state?.accounts?.find((a) => a.id === accountId);
   if (!acc) return;
@@ -1408,6 +1573,25 @@ function openInvModal(accountId) {
   document.getElementById("invModalTitle").textContent = `${acc.label} — Inventory Snapshot`;
   const ramSuffix = isOwner && acc.ram_mb > 0 ? ` · RAM ${acc.ram_mb} MB` : "";
   document.getElementById("invModalSub").textContent = `💎 ${fmtNum(ex.gems || 0)} Gems · ⚔ ${fmtNum(ex.power || 0)} Power · Lv.${ex.level || 0} · Story ${ex.story || 0} · Best Wave ${ex.best_wave || ex.wave || 0}${ramSuffix}`;
+
+  const eqHeroes = ex.equipped_heroes || [];
+  const eqGear = ex.equipped_gear || [];
+  const eqHeroHtml = eqHeroes.length > 0
+    ? `<div>
+        <div class="inv-cat-title">Active Team (Equipped Units) <span class="tab-pill">${eqHeroes.length}</span></div>
+        <div class="ws-hold-pills">
+          ${eqHeroes.map((h) => `<span class="ws-hold-pill">${rarDot(h.rarity)} ${escHtml(h.name)} <strong class="mono" style="color:#fde047;">Lv.${fmtNum(h.lv || 1)}</strong>${h.evo ? `<span class="ws-evo-badge">EVO</span>` : ""}</span>`).join("")}
+        </div>
+      </div>`
+    : "";
+  const eqGearHtml = eqGear.length > 0
+    ? `<div>
+        <div class="inv-cat-title">Equipped Gear <span class="tab-pill">${eqGear.length}</span></div>
+        <div class="ws-hold-pills">
+          ${eqGear.map((g) => `<span class="ws-hold-pill">${rarDot(g.rarity)} ${escHtml(g.name)} <span class="ws-plus-badge mono" style="padding:1px 5px;font-size:10.5px;">+${Number(g.lv || 0)}</span> <span class="muted-xs">(${escHtml(g.hero || "-")})</span></span>`).join("")}
+        </div>
+      </div>`
+    : "";
 
   const renderSection = (title, list, isCurr = false) => {
     if (!list || list.length === 0) return "";
@@ -1435,6 +1619,8 @@ function openInvModal(accountId) {
     .forEach(([k, v]) => currList.push({ name: k, count: v }));
 
   const html =
+    eqHeroHtml +
+    eqGearHtml +
     renderSection("Hero", ex.heroes || []) +
     renderSection("Pet", ex.pets || []) +
     renderSection("Gear", ex.gear || []) +
@@ -1849,23 +2035,28 @@ function renderTrackStatsView() {
   const gear = ts.gear || [];
   const pets = ts.pets || [];
   const currencies = ts.currencies || [];
+  const eqHeroes = ts.equipped_heroes || [];
+  const eqGear = ts.equipped_gear || [];
   const allItems = ts.all_items || [];
 
   const visibleHeroes = heroes.filter((x) => isTierVisible(x.rarity));
   const visibleGear = gear.filter((x) => isTierVisible(x.rarity));
   const visiblePets = pets.filter((x) => isTierVisible(x.rarity));
+  const visibleEqHeroes = eqHeroes.filter((x) => isTierVisible(x.rarity));
+  const visibleEqGear = eqGear.filter((x) => isTierVisible(x.rarity));
   const visibleAllItems = allItems.filter((x) => isTierVisible(x.rarity));
 
   setTxt("gwBadgeHeroes", visibleHeroes.length);
   setTxt("gwBadgeGear", visibleGear.length);
   setTxt("gwBadgeBag", currencies.length);
   setTxt("gwBadgePets", visiblePets.length);
+  setTxt("gwBadgeEquipped", visibleEqHeroes.length + visibleEqGear.length);
   setTxt("tsTabAccCount", accounts.length);
   setTxt("tsTabItemCount", visibleAllItems.length);
 
   renderGwTierBar();
 
-  const gwTitles = { heroes: "Heroes", gear: "Gear", bag: "Bag", pets: "Pets", progress: "Progress" };
+  const gwTitles = { heroes: "Heroes", gear: "Gear", bag: "Bag", pets: "Pets", equipped: "Equipped Team & Gear", progress: "Progress" };
   setTxt("gwTitlePill", gwTitles[gwTab] || "Heroes");
   const footerRight = document.getElementById("gwFooterRight");
   if (footerRight) footerRight.innerHTML = `${GEM_SVG} ${fmtCompact(ts.total_gems || 0)}`;
@@ -2013,6 +2204,70 @@ function renderTrackStatsView() {
           <div class="ws-rarity-group">
             <div class="ws-rarity-hdr"><span class="ws-rarity-tag rar-Rare">Currencies &amp; Resources</span><span class="ws-rarity-line"></span><span class="ws-rarity-cnt mono">${fCurr.length}</span></div>
             <div class="ws-sprite-grid">${currCards || `<div class="muted-xs">No resources yet.</div>`}</div>
+          </div>
+        </div>`;
+    } else if (gwTab === "equipped") {
+      const fEqHeroes = visibleEqHeroes.filter(
+        (x) => !gwQ || x.name.toLowerCase().includes(gwQ) || x.rarity.toLowerCase().includes(gwQ)
+      );
+      const fEqGear = visibleEqGear.filter(
+        (x) => !gwQ || x.name.toLowerCase().includes(gwQ) || x.rarity.toLowerCase().includes(gwQ)
+      );
+      setTxt(
+        "gwFooterLeft",
+        `${fEqHeroes.length} equipped units · ${fEqGear.length} equipped gear types · click any card to see accounts`
+      );
+
+      const eqHeroCards = fEqHeroes
+        .map((it) => {
+          const color = RARITY_COLOR[it.rarity] || "#94a3b8";
+          return `
+            <div class="ws-sprite-card card-${escHtml(it.rarity)}" onclick="openEquippedUsageModal('hero','${escHtml(it.id)}')">
+              <span class="ws-sprite-plus mono" style="background:linear-gradient(135deg,#4f46e5,#7c3aed);">Lv.${it.avgLv || 1}</span>
+              <span class="ws-sprite-qty mono">×${it.total}</span>
+              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, "Hero", it.rarity)}</div>
+              <div class="ws-sprite-name" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+              <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
+            </div>`;
+        })
+        .join("");
+
+      const eqGearCards = fEqGear
+        .map((it) => {
+          const color = RARITY_COLOR[it.rarity] || "#94a3b8";
+          const plusTxt = it.minLv === it.maxLv ? `+${it.maxLv}` : `+${it.minLv}..+${it.maxLv}`;
+          return `
+            <div class="ws-sprite-card card-${escHtml(it.rarity)}" onclick="openEquippedUsageModal('gear','${escHtml(it.id)}')">
+              <span class="ws-sprite-plus mono">${plusTxt}</span>
+              <span class="ws-sprite-qty mono">×${it.total}</span>
+              <div class="ws-sprite-avatar" style="background:radial-gradient(circle at 30% 25%, ${color}55, #140c2c 80%);border-color:${color}aa;">${rpgEmblemSvg(it.name, "Gear", it.rarity)}</div>
+              <div class="ws-sprite-name" title="${escHtml(it.name)} (${plusTxt})">${escHtml(it.name)}</div>
+              <div class="ws-sprite-acc">${it.accounts} ${it.accounts === 1 ? "account" : "accounts"}</div>
+            </div>`;
+        })
+        .join("");
+
+      nextGwHtml = `
+        <div class="ws-gw-list-scroll">
+          <div class="ws-rarity-group">
+            <div class="ws-rarity-hdr">
+              <span class="ws-rarity-tag rar-Mythic">Equipped Units (Active Team)</span>
+              <span class="ws-rarity-line"></span>
+              <span class="ws-rarity-cnt mono">${fEqHeroes.length}</span>
+            </div>
+            <div class="ws-sprite-grid">
+              ${eqHeroCards || `<div class="muted-xs" style="padding:10px 4px;">Belum ada data unit yang dipakai (restart tab akun agar kirim snapshot terbaru).</div>`}
+            </div>
+          </div>
+          <div class="ws-rarity-group" style="margin-top:16px;">
+            <div class="ws-rarity-hdr">
+              <span class="ws-rarity-tag rar-Legendary">Equipped Gear (with +Enhance)</span>
+              <span class="ws-rarity-line"></span>
+              <span class="ws-rarity-cnt mono">${fEqGear.length}</span>
+            </div>
+            <div class="ws-sprite-grid">
+              ${eqGearCards || `<div class="muted-xs" style="padding:10px 4px;">Belum ada data gear yang dipakai (restart tab akun agar kirim snapshot terbaru).</div>`}
+            </div>
           </div>
         </div>`;
     } else if (gwTab === "progress") {
@@ -2221,8 +2476,9 @@ function renderTrackStatsView() {
     patchHtmlKeepScroll(itBody, itemsHtml, "tsItemsTableBody");
   }
 
-  // Keep open Average Breakdown modal synced live
+  // Keep open Average Breakdown & Equipped Usage modals synced live
   renderAvgBreakdownModal();
+  renderEquippedUsageModal();
 }
 
 function syncDropdowns() {

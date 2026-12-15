@@ -627,20 +627,58 @@ local function pushStats(data)
         end
     end
 
+    local GEAR_RAR_LBL = { [1] = "Common", [2] = "Rare", [3] = "Epic", [4] = "Legendary", [5] = "Mythic", [6] = "Limited", [7] = "Secret", [8] = "Divine" }
     local gearCounts, gearRar = {}, {}
     local gt = rawget(data, "gear")
     if type(gt) == "table" then
         for _, gv in pairs(gt) do
             if type(gv) == "table" and type(gv.t) == "string" then
                 gearCounts[gv.t] = (gearCounts[gv.t] or 0) + 1
-                local rn = tonumber(gv.r) or 5
-                gearRar[gv.t] = RARITY_BY_NUM[rn + 1] or "Legendary"
+                local rn = tonumber(gv.r) or 4
+                gearRar[gv.t] = GEAR_RAR_LBL[rn] or RARITY_BY_NUM[rn + 1] or "Legendary"
             end
         end
     end
     local gearParts = {}
     for tid, cnt in pairs(gearCounts) do
         table.insert(gearParts, string.format('{"id":"%s","name":"%s","rarity":"%s","count":%d}', esc(tid), esc(prettyName(tid)), esc(gearRar[tid] or "Legendary"), cnt))
+    end
+
+    -- Active Equipped Units & Equipped Gear (with exact +level & wearer hero!)
+    local eqHeroParts, eqGearParts = {}, {}
+    local teamRaw = rawget(data, "team")
+    local lvMap = rawget(data, "lv") or {}
+    local evoMap = rawget(data, "evo") or {}
+    local equipMap = rawget(data, "equip") or {}
+    if type(teamRaw) == "table" then
+        for _, hid in ipairs(teamRaw) do
+            if type(hid) == "string" and #hid > 0 then
+                local hEntry = type(ownedTbl) == "table" and ownedTbl[hid] or nil
+                local hRar = getHeroRarity(hid, hEntry)
+                local hLv = math.max(1, math.floor(tonumber(type(lvMap) == "table" and lvMap[hid] or 1) or 1))
+                local hEvo = (type(evoMap) == "table" and evoMap[hid]) and true or false
+                table.insert(eqHeroParts, string.format(
+                    '{"id":"%s","name":"%s","rarity":"%s","lv":%d,"evo":%s}',
+                    esc(hid), esc(prettyName(hid)), esc(hRar), hLv, hEvo and "true" or "false"
+                ))
+                local slots = type(equipMap) == "table" and equipMap[hid] or nil
+                if type(slots) == "table" and type(gt) == "table" then
+                    for _, gid in pairs(slots) do
+                        local gv = type(gid) == "string" and gt[gid] or nil
+                        if type(gv) == "table" and type(gv.t) == "string" then
+                            local rn = tonumber(gv.r) or 1
+                            local gRar = GEAR_RAR_LBL[rn] or "Common"
+                            local gLv = math.max(0, math.floor(tonumber(gv.l) or 0))
+                            local gGrade = tostring(gv.g or gv.grade or "")
+                            table.insert(eqGearParts, string.format(
+                                '{"id":"%s","name":"%s","rarity":"%s","lv":%d,"hero":"%s","grade":"%s"}',
+                                esc(gv.t), esc(prettyName(gv.t)), esc(gRar), gLv, esc(prettyName(hid)), esc(gGrade)
+                            ))
+                        end
+                    end
+                end
+            end
+        end
     end
 
     local petParts = {}
@@ -682,12 +720,14 @@ local function pushStats(data)
         or string.format("%d gems | W%d | %d kills", gems, wave, kills)
 
     local extraJson = string.format(
-        '{"gems":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s}}',
+        '{"gems":%d,"ore":%d,"wave":%d,"best_wave":%d,"story":%d,"kills":%d,"level":%d,"power":%d,"battles":%d,"heroes_count":%d,"mythic_plus":%d,"heroes":[%s],"gear":[%s],"pets":[%s],"items":{%s},"equipped_heroes":[%s],"equipped_gear":[%s]}',
         gems, ore, wave, bestWave, storyTotal, kills, lvl, pwr, math.floor(battleCount), heroesCount, mythicPlus,
         table.concat(heroParts, ","),
         table.concat(gearParts, ","),
         table.concat(petParts, ","),
-        table.concat(itemParts, ",")
+        table.concat(itemParts, ","),
+        table.concat(eqHeroParts, ","),
+        table.concat(eqGearParts, ",")
     )
     report(
         primaryStr,
@@ -1368,7 +1408,11 @@ local function doGearAndBlacksmith(data)
         for _, cand in ipairs(upCands) do
             local ok, res = safeInvoke("Gear", "upgrade", cand.id)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Gear upgrade " .. cand.id .. " (r=" .. tostring(cand.r) .. ") -> +" .. tostring(res.l or (cand.l + 1)))
+                local newLv = tonumber(res.l) or (cand.l + 1)
+                if type(gearTbl[cand.id]) == "table" then
+                    gearTbl[cand.id].l = newLv
+                end
+                logBot("Gear upgrade " .. cand.id .. " (r=" .. tostring(cand.r) .. ") -> +" .. tostring(newLv))
                 upgraded += 1
                 task.wait(0.25)
                 if upgraded >= 5 then break end

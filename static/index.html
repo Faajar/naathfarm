@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261215u" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215v" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -510,6 +510,16 @@
             </span>
             <span>Bag</span>
           </button>
+          <button class="ws-gw-tab tab-equipped" data-gw="equipped" onclick="switchGwTab('equipped')">
+            <span class="ws-gw-badge mono" id="gwBadgeEquipped">0</span>
+            <span class="ws-gw-ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3L4.5 6.2v5.3c0 4.6 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.2 7.5-9.8V6.2L12 3Z" fill="#38bdf8" stroke="#1b1235" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M9 12l2.1 2.2L15.5 9.5" stroke="#fef08a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>Equipped</span>
+          </button>
           <button class="ws-gw-tab tab-progress" data-gw="progress" onclick="switchGwTab('progress')">
             <span class="ws-gw-ico">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
@@ -619,6 +629,36 @@
       </div>
       </div><!-- /resSubTrack -->
     </section>
+
+    <!-- Equipped Unit / Gear Usage Breakdown Modal -->
+    <div id="equippedUsageModal" class="modal-backdrop hidden" onclick="if(event.target.id==='equippedUsageModal') closeEquippedUsageModal()">
+      <div class="modal-drawer ws-avg-modal-card" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <div>
+            <h3 id="eqUsageTitle">Equipped Breakdown</h3>
+            <p id="eqUsageSub" class="muted-xs" style="margin-top:2px;">Akun yang sedang memakai unit / gear ini.</p>
+          </div>
+          <button class="btn-icon" onclick="closeEquippedUsageModal()">✕</button>
+        </div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="ws-avg-summary-strip" id="eqUsageSummary"></div>
+          <div class="table-wrap" style="max-height:56vh;overflow-y:auto;">
+            <table class="data-table">
+              <thead>
+                <tr id="eqUsageHeadRow">
+                  <th>#</th>
+                  <th>Account</th>
+                  <th>Detail</th>
+                  <th>Account Lv &amp; Power</th>
+                  <th>Activity</th>
+                </tr>
+              </thead>
+              <tbody id="eqUsageBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Average Breakdown Modal (All Accounts Level / Power / Story / Wave) -->
     <div id="avgBreakdownModal" class="modal-backdrop hidden" onclick="if(event.target.id==='avgBreakdownModal') closeAvgBreakdownModal()">
@@ -1803,6 +1843,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261215u"></script>
+  <script src="/static/app.js?v=20261215v"></script>
 </body>
 </html>
