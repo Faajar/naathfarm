@@ -639,9 +639,14 @@ end
 
 local partyRE = Remotes and Remotes:FindFirstChild("Party")
 if partyRE and partyRE.OnClientEvent then
+    local _pDiag = 0
     table.insert(_HOT.conns, partyRE.OnClientEvent:Connect(function(a1, a2)
         if _G.__NAATH_GEN ~= _HOT.gen then return end
         local st, tbl = parseRemoteArgs(a1, a2)
+        if BATTLE_STATE.kind == "raid" and _pDiag < 3 then
+            _pDiag += 1
+            logBot("[RAID_EV] Party#" .. _pDiag .. " a1=" .. serializeShort(a1) .. " a2=" .. serializeShort(a2))
+        end
         local innerSt = (type(tbl) == "table") and tostring(tbl.state or tbl.op or ""):lower() or ""
         local winVal = (type(tbl) == "table") and tbl.win or nil
         if st == "fight" or innerSt == "fight" then
@@ -665,11 +670,17 @@ end
 
 local battleRE = Remotes and Remotes:FindFirstChild("Battle")
 if battleRE and battleRE.OnClientEvent then
+    local _bDiag = 0
+    local _bSkip = { bstats = true, st = true, energy = true, gearcd = true, hit = true, dmg = true, atk = true, ult = true, hp = true, pos = true, anim = true, cast = true, buff = true, fx = true, proj = true, tick = true, move = true, cd = true, shield = true, heal = true, status = true, spawn = true, die = true, death = true }
     table.insert(_HOT.conns, battleRE.OnClientEvent:Connect(function(a1, a2)
         if _G.__NAATH_GEN ~= _HOT.gen then return end
         lastBattleEventAt = os.clock()
         battleCount += 1
         local opStr, tbl = parseRemoteArgs(a1, a2)
+        if BATTLE_STATE.kind == "raid" and not _bSkip[opStr] and _bDiag < 3 then
+            _bDiag += 1
+            logBot("[RAID_EV] Battle#" .. _bDiag .. " op=" .. tostring(opStr) .. " a2=" .. serializeShort(a2))
+        end
         local payload = type(tbl) == "table" and tbl or {}
         local ended = (
             payload.win ~= nil or payload.done == true or payload.drops ~= nil
@@ -2235,7 +2246,10 @@ if type(AUC_STATE) ~= "table" then
     _HOT.persist.aucState = AUC_STATE
 else
     AUC_STATE.lastSkipSig = ""
-    AUC_STATE.waitStreak = AUC_STATE.waitStreak or 0
+    AUC_STATE.waitStreak = 0
+    AUC_STATE.snipeTries = 0
+    AUC_STATE.cooldownUntil = 0
+    AUC_STATE.diagDone = false
 end
 
 local function doAuctionHouse(data)
@@ -2280,7 +2294,7 @@ local function doAuctionHouse(data)
     end
 
     if not wantList then return end
-    local minGap = (AUC_STATE.snipingFull and F.auctionSpamWhenFull ~= false) and 2.5 or 20
+    local minGap = (AUC_STATE.snipingFull and F.auctionSpamWhenFull ~= false) and 2.3 or 20
     if now < AUC_STATE.cooldownUntil or (now - AUC_STATE.lastListAt < minGap) then return end
 
     -- 2) Only refresh Auction("mine") if we actually have active listings (and on its own tick, never right before list!)
@@ -2567,21 +2581,13 @@ local function doAuctionHouse(data)
     end
 
     AUC_STATE.lastListAt = now
-    local payload = { k = pick.k, id = pick.id, p = startPrice, h = hours }
-    if pick.k == "stack" then payload.n = pick.n end
-    if buyout then payload.b = buyout end
-
-    local ok, res = safeInvoke("Auction", "list", payload)
-    if not (ok and type(res) == "table" and res.ok == true) then
-        local errMsg = (type(res) == "table" and res.msg) and tostring(res.msg):lower() or ""
-        local hardStop = errMsg:find("full") or errMsg:find("cap") or errMsg:find("2000") or errMsg:find("shard") or errMsg:find("slot") or errMsg:find("cooldown") or errMsg:find("fee") or errMsg:find("gem") or errMsg:find("level") or errMsg:find("lock") or errMsg:find("equip") or errMsg:find("region") or errMsg:find("closed") or errMsg:find("mail") or errMsg:find("fast") or errMsg:find("wait")
-        if not hardStop then
-            -- Safe fallback: 2-arg form (refTable, optsTable)
-            local refTbl = { k = pick.k, id = pick.id, n = (pick.k == "stack") and pick.n or nil }
-            local optTbl = { p = startPrice, h = hours, b = buyout }
-            ok, res = safeInvoke("Auction", "list", refTbl, optTbl)
-        end
-    end
+    -- Verified official APL Auction("list") 2-arg signature: (refTable, optsTable)
+    -- Never send 1-arg first or it wastes ListGap (2s) and causes "Wait a moment"!
+    local refTbl = { k = pick.k, id = pick.id }
+    if pick.k == "stack" then refTbl.n = pick.n end
+    local optTbl = { p = startPrice, h = hours }
+    if buyout then optTbl.b = buyout end
+    local ok, res = safeInvoke("Auction", "list", refTbl, optTbl)
 
     if ok and type(res) == "table" and res.ok == true then
         local tries = AUC_STATE.snipeTries + 1
@@ -2616,7 +2622,7 @@ local function doAuctionHouse(data)
                 or (AUC_STATE.waitStreak == 1 and 4.0 or (AUC_STATE.waitStreak == 2 and 7.5 or 11.0))
             AUC_STATE.cooldownUntil = now + waitSec
             if AUC_STATE.snipeTries <= 2 or AUC_STATE.snipeTries % 15 == 0 then
-                logBot("Auction rate-wait (" .. msg .. ", res=" .. serializeShort(res) .. ") -> retry #" .. tostring(AUC_STATE.snipeTries) .. " in " .. tostring(waitSec) .. "s untuk " .. pick.label)
+                logBot("Auction rate-wait (" .. msg .. ") -> retry #" .. tostring(AUC_STATE.snipeTries) .. " in " .. tostring(waitSec) .. "s untuk " .. pick.label)
             end
         elseif isGlobalFull and F.auctionSpamWhenFull ~= false then
             AUC_STATE.snipingFull = true
