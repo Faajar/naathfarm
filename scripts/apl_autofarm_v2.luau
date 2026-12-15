@@ -1117,7 +1117,7 @@ local function doGearAndBlacksmith(data)
         local rIdx = 1
         for _, hid in ipairs(team) do
             local slots = type(equipTbl[hid]) == "table" and equipTbl[hid] or {}
-            if countTable(slots) < 4 and rIdx <= #ranked then
+            if countTable(slots) < 2 and rIdx <= #ranked then
                 local bestGid = ranked[rIdx].id
                 rIdx += 1
                 local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
@@ -1128,7 +1128,7 @@ local function doGearAndBlacksmith(data)
                     task.wait(0.3)
                 end
             elseif rIdx <= #ranked then
-                -- Check if any worn piece is weaker than our best allowed unequipped piece
+                -- Both 2 slots filled: swap weakest worn piece if we have a stronger allowed unequipped piece
                 local weakSlot, weakGid, weakScore = nil, nil, 9e18
                 for sk, gid in pairs(slots) do
                     local sc = scoreGear(gearTbl[gid])
@@ -1138,8 +1138,14 @@ local function doGearAndBlacksmith(data)
                     local bestGid = ranked[rIdx].id
                     rIdx += 1
                     local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
+                    if not (ok and type(res) == "table" and res.ok == true) and weakSlot then
+                        safeInvoke("Gear", "unequip", hid, weakSlot)
+                        task.wait(0.25)
+                        ok, res = safeInvoke("Gear", "equip", hid, bestGid)
+                    end
                     if ok and type(res) == "table" and res.ok == true then
                         wornSet[bestGid] = true
+                        wornSet[weakGid] = nil
                         table.insert(wornList, bestGid)
                         logBot("Gear swap " .. bestGid .. " over " .. tostring(weakGid) .. " -> " .. hid)
                         task.wait(0.3)
@@ -1263,7 +1269,7 @@ local function doGearAndBlacksmith(data)
         end
         if F.smartSalvageLegend ~= false and maxRar < 4 then
             local team = getTeamArray(data)
-            local teamSlotsNeeded = math.max(4, #team * 4)
+            local teamSlotsNeeded = math.max(2, #team * 2)
             local wornLegMaxed = 0
             for _, hid in ipairs(team) do
                 local slots = equipTbl[hid]
