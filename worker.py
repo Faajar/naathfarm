@@ -57,7 +57,16 @@ class ManagedWorker:
 
     def append_log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
-        self.logs.append(f"[{ts}] {line}")
+        entry = f"[{ts}] {line[:600]}"
+        self.logs.append(entry)
+        try:
+            log_dir = SCRIPTS_DIR.parent / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            lf = log_dir / f"acc_{self.account_id}.log"
+            with lf.open("a", encoding="utf-8", errors="replace") as fh:
+                fh.write(entry + "\n")
+        except Exception:
+            pass
 
 
 _PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
@@ -1124,6 +1133,7 @@ class FleetManager:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                     env=env,
+                    limit=8 * 1024 * 1024,
                 )
                 worker.append_log(f"Proses PID {worker.process.pid} dimulai.")
                 marked_running = False
@@ -1461,13 +1471,17 @@ end
                 if isinstance(cv, str) and cv.strip():
                     err_parts.append(cv.strip())
 
+        ts_hits = 0
+
         def _process_output_blob(blob: str) -> None:
+            nonlocal ts_hits
             for sub in blob.splitlines():
                 sub = sub.strip()
                 if not sub:
                     continue
                 if TRACKSTATS_PREFIX in sub:
                     self._parse_trackstats_line(account_id, sub)
+                    ts_hits += 1
                 elif "[LOG]" in sub:
                     if worker is not None:
                         worker.append_log(sub)
@@ -1533,6 +1547,12 @@ end
                     elif isinstance(out_val, str) and out_val:
                         _process_output_blob(out_val)
 
+        if worker is not None:
+            ls_dbg = data.get("live_session") or data.get("live")
+            ls_keys = list(ls_dbg.keys())[:10] if isinstance(ls_dbg, dict) else []
+            worker.append_log(
+                f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)} live_keys={ls_keys}"
+            )
         if err_parts:
             return ok, " | ".join(err_parts)[:220], stage
         if ok is False:
