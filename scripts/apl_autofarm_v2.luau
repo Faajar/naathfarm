@@ -489,6 +489,13 @@ local BATTLE_STATE = {
     storyRetryAfter = 0,
     storyAuto = false,
     kind = "",
+    storyStage = 0,
+    storyDiff = "normal",
+    storyClearedBefore = 0,
+    storyIsFallback = false,
+    storyLossStreak = 0,
+    storyFallbackUntil = 0,
+    storyFallbackPower = 0,
     raidFastRequeue = false,
     requeueBusy = false,
 }
@@ -538,8 +545,17 @@ if battleRE and battleRE.OnClientEvent then
                 else
                     BATTLE_STATE.inSpecial = false
                     if payload.win == false and (payload.kind == "story" or payload.mode == "story" or BATTLE_STATE.kind == "story" or currentActivity:find("Story")) then
-                        BATTLE_STATE.storyRetryAfter = os.clock() + 45
-                        logBot("Story loss -> farm Infinity/upgrade 45s lalu retry Story")
+                        if not BATTLE_STATE.storyIsFallback then
+                            BATTLE_STATE.storyLossStreak += 1
+                            if BATTLE_STATE.storyLossStreak >= 2 then
+                                BATTLE_STATE.storyFallbackUntil = os.clock() + 180
+                                BATTLE_STATE.storyFallbackPower = getCurrentPower(getData())
+                                logBot("Story " .. stageLabel(math.max(1, BATTLE_STATE.storyStage)) .. " kalah " .. BATTLE_STATE.storyLossStreak .. "x (Pwr " .. BATTLE_STATE.storyFallbackPower .. ") -> Smart Fallback 3m / sampai Pwr +15%")
+                            else
+                                BATTLE_STATE.storyRetryAfter = os.clock() + 15
+                                logBot("Story " .. stageLabel(math.max(1, BATTLE_STATE.storyStage)) .. " kalah (1/2) -> retry 15s")
+                            end
+                        end
                     end
                 end
             end
@@ -1170,50 +1186,103 @@ local function doGearAndBlacksmith(data)
     end
 
     -- 1) Equip best allowed unequipped gear (r <= gearCap) into empty slots or swap weaker worn gear
+    -- Supports official Gear("equip", hid, slotIdx, gid) + fallbacks and enforces SameNameSlot rule!
     if F.autoGear and gearCap > 0 then
         local team = getTeamArray(data)
         local ranked = {}
         for gid, gv in pairs(gearTbl) do
             if type(gv) == "table" and not wornSet[gid] and (tonumber(gv.r) or 1) <= gearCap then
-                table.insert(ranked, { id = gid, score = scoreGear(gv), r = tonumber(gv.r) or 1 })
+                table.insert(ranked, { id = gid, t = tostring(gv.t or ""), score = scoreGear(gv), r = tonumber(gv.r) or 1 })
             end
         end
         table.sort(ranked, function(a, b) return a.score > b.score end)
-        local rIdx = 1
-        for _, hid in ipairs(team) do
-            local slots = type(equipTbl[hid]) == "table" and equipTbl[hid] or {}
-            if countTable(slots) < 2 and rIdx <= #ranked then
-                local bestGid = ranked[rIdx].id
-                rIdx += 1
-                local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
-                if ok and type(res) == "table" and res.ok == true then
-                    wornSet[bestGid] = true
-                    table.insert(wornList, bestGid)
-                    logBot("Gear equip " .. bestGid .. " (r=" .. tostring(ranked[rIdx - 1].r) .. ") -> " .. hid)
-                    task.wait(0.3)
-                end
-            elseif rIdx <= #ranked then
-                -- Both 2 slots filled: swap weakest worn piece if we have a stronger allowed unequipped piece
-                local weakSlot, weakGid, weakScore = nil, nil, 9e18
-                for sk, gid in pairs(slots) do
-                    local sc = scoreGear(gearTbl[gid])
-                    if sc < weakScore then weakScore = sc; weakSlot = sk; weakGid = gid end
-                end
-                if weakGid and ranked[rIdx].score > weakScore + 500 then
-                    local bestGid = ranked[rIdx].id
-                    rIdx += 1
-                    local ok, res = safeInvoke("Gear", "equip", hid, bestGid)
-                    if not (ok and type(res) == "table" and res.ok == true) and weakSlot then
-                        safeInvoke("Gear", "unequip", hid, weakSlot)
-                        task.wait(0.25)
-                        ok, res = safeInvoke("Gear", "equip", hid, bestGid)
+
+        local function tryEquipGear(hid, slotIdx, gid)
+            local ok, res = safeInvoke("Gear", "equip", hid, slotIdx, gid)
+            if ok and type(res) == "table" and res.ok == true then return true, res end
+            ok, res = safeInvoke("Gear", "equip", hid, gid, slotIdx)
+            if ok and type(res) == "table" and res.ok == true then return true, res end
+            ok, res = safeInvoke("Gear", "equip", hid, gid)
+            if ok and type(res) == "table" and res.ok == true then return true, res end
+            ok, res = safeInvoke("Gear", "equip", gid, hid, slotIdx)
+            if ok and type(res) == "table" and res.ok == true then return true, res end
+            ok, res = safeInvoke("Gear", "equip", gid, hid)
+            if ok and type(res) == "table" and res.ok == true then return true, res end
+            return false, res
+        end
+
+        local function heroHasTemplate(slots, tmpl, ignoreSlot)
+            if #tmpl == 0 then return false end
+            for sk, gid in pairs(slots) do
+                if sk ~= ignoreSlot and type(gid) == "string" then
+                    local gv = gearTbl[gid]
+                    if type(gv) == "table" and tostring(gv.t or "") == tmpl then
+                        return true
                     end
-                    if ok and type(res) == "table" and res.ok == true then
-                        wornSet[bestGid] = true
-                        wornSet[weakGid] = nil
-                        table.insert(wornList, bestGid)
-                        logBot("Gear swap " .. bestGid .. " over " .. tostring(weakGid) .. " -> " .. hid)
-                        task.wait(0.3)
+                end
+            end
+            return false
+        end
+
+        local equipErrLogged = false
+        for _, hid in ipairs(team) do
+            if type(equipTbl[hid]) ~= "table" then equipTbl[hid] = {} end
+            local slots = equipTbl[hid]
+            -- Fill up to 2 empty slots per hero in one pass
+            for slotIdx = 1, 2 do
+                local curGid = slots[slotIdx] or slots[tostring(slotIdx)]
+                if type(curGid) ~= "string" or not gearTbl[curGid] then
+                    local chosenIdx = nil
+                    for idx, cand in ipairs(ranked) do
+                        if not wornSet[cand.id] and not heroHasTemplate(slots, cand.t, slotIdx) then
+                            chosenIdx = idx
+                            break
+                        end
+                    end
+                    if chosenIdx then
+                        local cand = ranked[chosenIdx]
+                        local ok, res = tryEquipGear(hid, slotIdx, cand.id)
+                        if ok then
+                            wornSet[cand.id] = true
+                            slots[slotIdx] = cand.id
+                            table.insert(wornList, cand.id)
+                            logBot("Gear equip " .. cand.id .. " (r=" .. tostring(cand.r) .. ", slot=" .. slotIdx .. ") -> " .. hid)
+                            task.wait(0.25)
+                        elseif not equipErrLogged then
+                            equipErrLogged = true
+                            logBot("Gear equip failed (" .. hid .. ", slot=" .. slotIdx .. ", " .. cand.id .. ") -> " .. serializeShort(res))
+                        end
+                    end
+                end
+            end
+
+            -- Both 2 slots filled: swap weakest worn piece if we have a stronger allowed unequipped piece
+            local weakSlot, weakGid, weakScore = nil, nil, 9e18
+            for slotIdx = 1, 2 do
+                local gid = slots[slotIdx] or slots[tostring(slotIdx)]
+                if type(gid) == "string" and gearTbl[gid] then
+                    local sc = scoreGear(gearTbl[gid])
+                    if sc < weakScore then weakScore = sc; weakSlot = slotIdx; weakGid = gid end
+                end
+            end
+            if weakGid and weakSlot then
+                for _, cand in ipairs(ranked) do
+                    if not wornSet[cand.id] and cand.score > weakScore + 500 and not heroHasTemplate(slots, cand.t, weakSlot) then
+                        local ok, res = tryEquipGear(hid, weakSlot, cand.id)
+                        if not ok then
+                            safeInvoke("Gear", "unequip", hid, weakSlot)
+                            task.wait(0.2)
+                            ok, res = tryEquipGear(hid, weakSlot, cand.id)
+                        end
+                        if ok then
+                            wornSet[cand.id] = true
+                            wornSet[weakGid] = nil
+                            slots[weakSlot] = cand.id
+                            table.insert(wornList, cand.id)
+                            logBot("Gear swap " .. cand.id .. " (r=" .. tostring(cand.r) .. ") over " .. tostring(weakGid) .. " -> " .. hid)
+                            task.wait(0.25)
+                        end
+                        break
                     end
                 end
             end
@@ -1364,15 +1433,33 @@ local function doGearAndBlacksmith(data)
     end
 
     -- 4) Bulk Salvage low-rarity unequipped gear
-    -- Protects unworn Legendary dupes while worn Legendary+ gears are still < +10!
-    -- Escalates to <=Legendary ONLY once all 8 worn slots (4 heroes x 2 slots) hit +10 OR bag >= 90/100!
+    -- Protects Epic/Legendary gear while team slots are empty or unmaxed!
+    -- Escalates to <=Legendary ONLY once all 8 worn slots hit +10 (or bag >= 98 AND all 8 slots already filled)!
     if F.autoSalvage then
         local maxRarName = tostring(O.salvageUpTo or "Epic")
         local maxRar = GEAR_RAR_NUM[maxRarName] or 3
         local totalBag = countTable(gearTbl)
+        local team = getTeamArray(data)
+        local teamSlotsNeeded = math.max(2, #team * 2)
+        local totalWornSlots = 0
+        local wornLegMaxed = 0
+        for _, hid in ipairs(team) do
+            local slots = equipTbl[hid]
+            if type(slots) == "table" then
+                for _, gid in pairs(slots) do
+                    local gv = gearTbl[gid]
+                    if type(gv) == "table" then
+                        totalWornSlots += 1
+                        if (tonumber(gv.r) or 1) >= 4 and (tonumber(gv.l) or 0) >= maxLv then
+                            wornLegMaxed += 1
+                        end
+                    end
+                end
+            end
+        end
+
+        local _, has2Each = getTeamMinEpicGearCount(data)
         if kv2 and maxRar >= 3 then
-            local _, has2Each = getTeamMinEpicGearCount(data)
-            -- Keep unworn Epic dupes while team still wears Epic pieces < +10 (until full Legendary or bag >= 80/100)
             local hasUnmaxedEpic = false
             for _, gid in ipairs(wornList) do
                 local gv = gearTbl[gid]
@@ -1381,42 +1468,55 @@ local function doGearAndBlacksmith(data)
                     break
                 end
             end
-            if (not has2Each or hasUnmaxedEpic) and totalBag < 80 then
+            -- Protect Epic gear whenever team still lacks 2 Epic+/unit OR wears unmaxed Epics (only salvage <= Rare first!)
+            if (not has2Each or hasUnmaxedEpic) then
                 maxRar = 2
-                maxRarName = "Rare (Keeping Epic Dupes)"
+                maxRarName = "Rare (Keeping Epic+)"
             end
         end
+
+        -- Never escalate to <= Legendary while team hasn't filled all 8 slots or still needs 2 Epic+/unit!
         if F.smartSalvageLegend ~= false and maxRar < 4 then
-            local team = getTeamArray(data)
-            local teamSlotsNeeded = math.max(2, #team * 2)
-            local wornLegMaxed = 0
-            for _, hid in ipairs(team) do
-                local slots = equipTbl[hid]
-                if type(slots) == "table" then
-                    for _, gid in pairs(slots) do
-                        local gv = gearTbl[gid]
-                        if type(gv) == "table" and (tonumber(gv.r) or 1) >= 4 and (tonumber(gv.l) or 0) >= maxLv then
-                            wornLegMaxed += 1
-                        end
-                    end
-                end
-            end
-            if wornLegMaxed >= teamSlotsNeeded or totalBag >= 90 then
+            if wornLegMaxed >= teamSlotsNeeded then
                 maxRar = 4
                 maxRarName = "Legendary (Smart +10)"
+            elseif totalBag >= 98 and totalWornSlots >= teamSlotsNeeded and (not kv2 or has2Each) then
+                maxRar = 4
+                maxRarName = "Legendary (Bag Full)"
             end
         end
-        local toSalvage = 0
-        for gid, gv in pairs(gearTbl) do
-            if type(gv) == "table" and not wornSet[gid] and not gv.lk then
-                if (tonumber(gv.r) or 1) <= maxRar then toSalvage += 1 end
+
+        local function countSalvageable(capR)
+            local n = 0
+            for gid, gv in pairs(gearTbl) do
+                if type(gv) == "table" and not wornSet[gid] and not gv.lk then
+                    if (tonumber(gv.r) or 1) <= capR then n += 1 end
+                end
             end
+            return n
         end
+
+        local toSalvage = countSalvageable(maxRar)
+        -- Emergency step-up: if bag >= 92 and 0 Rare/Common left to free space, allow salvaging excess Epic (never Legendary!)
+        if toSalvage == 0 and totalBag >= 92 and maxRar < 3 then
+            maxRar = 3
+            maxRarName = "Epic (Bag Emergency)"
+            toSalvage = countSalvageable(maxRar)
+        end
+
         local minBatch = totalBag >= 85 and 1 or 5
         if toSalvage >= minBatch then
             local ok, res = safeInvoke("Gear", "salvageall", maxRar)
             if ok and type(res) == "table" and res.ok == true then
-                logBot("Gear salvageall(<=" .. maxRarName .. ", bag=" .. totalBag .. ") -> " .. serializeShort(res))
+                -- Immediately prune locally salvaged gear from directData.gear cache so totalBag stays accurate!
+                local pruned = 0
+                for gid, gv in pairs(gearTbl) do
+                    if type(gv) == "table" and not wornSet[gid] and not gv.lk and (tonumber(gv.r) or 1) <= maxRar then
+                        gearTbl[gid] = nil
+                        pruned += 1
+                    end
+                end
+                logBot("Gear salvageall(<=" .. maxRarName .. ", bag=" .. totalBag .. ", pruned=" .. pruned .. ") -> " .. serializeShort(res))
             end
         end
     end
@@ -1899,15 +1999,29 @@ local function tryStartRaid(data)
     return false
 end
 
-local function tryStartStory(data)
+local function getStoryTableForDiff(data, diff)
+    local d = tostring(diff or "normal"):lower()
+    if d == "hard" then return rawget(data, "storyHard") end
+    if d == "night" or d == "nightmare" then return rawget(data, "storyNight") end
+    if d == "abyss" then return rawget(data, "storyAbyss") end
+    return rawget(data, "story")
+end
+
+local function tryStartStory(data, overrideStage, overrideDiff, isFallbackRun)
     if not F.autoStory then return false end
     local stageIdx, diff = resolveStoryTarget(data)
-    currentActivity = "Story " .. diff:gsub("^%l", string.upper) .. " " .. stageLabel(stageIdx)
+    if overrideStage then stageIdx = math.max(1, math.min(65, math.floor(overrideStage))) end
+    if overrideDiff then diff = overrideDiff end
+    local clearedBefore = getHighestCleared(getStoryTableForDiff(data, diff))
+    currentActivity = (isFallbackRun and "Story Fallback · " or "Story ") .. diff:gsub("^%l", string.upper) .. " " .. stageLabel(stageIdx)
     local ok, res = safeInvoke("Story", "start", stageIdx, diff)
-    logBot("Story(" .. stageIdx .. "," .. diff .. ") -> " .. serializeShort(res))
+    logBot((isFallbackRun and "StoryFallback(" or "Story(") .. stageIdx .. "," .. diff .. ") -> " .. serializeShort(res))
     if ok and type(res) == "table" and res.ok ~= false then
         BATTLE_STATE.kind = "story"
         BATTLE_STATE.storyStage = stageIdx
+        BATTLE_STATE.storyDiff = diff
+        BATTLE_STATE.storyClearedBefore = clearedBefore
+        BATTLE_STATE.storyIsFallback = isFallbackRun == true
         return true
     end
     return false
@@ -2339,13 +2453,54 @@ local function doSummonStep(data)
 end
 
 local function doBattleStep(data, now)
-    -- If our current Story stage already cleared in PlayerData, unlock immediately to push next stage!
-    if BATTLE_STATE.inSpecial and BATTLE_STATE.kind == "story" and (BATTLE_STATE.storyStage or 0) > 0 then
-        local cNow = getHighestCleared(rawget(data, "story"))
-        if cNow >= BATTLE_STATE.storyStage then
-            BATTLE_STATE.inSpecial = false
-            BATTLE_STATE.untilAt = 0
+    -- 1) Detect Story win OR silent loss/timeout (even if Battle payload omits win=false!)
+    if BATTLE_STATE.kind == "story" and (BATTLE_STATE.storyStage or 0) > 0 then
+        local cNow = getHighestCleared(getStoryTableForDiff(data, BATTLE_STATE.storyDiff))
+        if BATTLE_STATE.inSpecial then
+            if not BATTLE_STATE.storyIsFallback and cNow >= BATTLE_STATE.storyStage then
+                -- Cleared push stage! Reset loss streak and immediately push next stage!
+                BATTLE_STATE.inSpecial = false
+                BATTLE_STATE.untilAt = 0
+                BATTLE_STATE.storyLossStreak = 0
+                BATTLE_STATE.storyFallbackUntil = 0
+            elseif now >= BATTLE_STATE.untilAt then
+                -- Timed out without clearing -> count as Story loss/stall!
+                BATTLE_STATE.inSpecial = false
+                BATTLE_STATE.untilAt = 0
+                if not BATTLE_STATE.storyIsFallback and cNow <= BATTLE_STATE.storyClearedBefore then
+                    BATTLE_STATE.storyLossStreak += 1
+                    if BATTLE_STATE.storyLossStreak >= 2 then
+                        local curPwr = getCurrentPower(data)
+                        BATTLE_STATE.storyFallbackUntil = now + 180
+                        BATTLE_STATE.storyFallbackPower = curPwr
+                        local kN = getHighestCleared(rawget(data, "story"))
+                        local _, has2Eq = getTeamMinEpicGearCount(data)
+                        local fbLabel = (isKaitunV2 and kN >= 5 and not has2Eq)
+                            and ("Boss " .. stageLabel(math.floor(kN / 5) * 5))
+                            or "Infinity Wave"
+                        logBot("Story " .. stageLabel(BATTLE_STATE.storyStage) .. " gagal/stuck " .. BATTLE_STATE.storyLossStreak .. "x (Pwr " .. curPwr .. ") -> Fallback " .. fbLabel .. " 3m / Pwr +15%")
+                    else
+                        logBot("Story " .. stageLabel(BATTLE_STATE.storyStage) .. " belum clear (percobaan 1/2) -> coba sekali lagi")
+                    end
+                end
+            end
         end
+    end
+
+    -- 2) Early wake-up from Story Fallback if team Power grew >= +15%!
+    if BATTLE_STATE.storyFallbackUntil > now then
+        local curPwr = getCurrentPower(data)
+        if BATTLE_STATE.storyFallbackPower > 0 and curPwr >= math.floor(BATTLE_STATE.storyFallbackPower * 1.15) then
+            BATTLE_STATE.storyFallbackUntil = 0
+            BATTLE_STATE.storyLossStreak = 0
+            BATTLE_STATE.storyIsFallback = false
+            logBot("Power naik +15% (" .. BATTLE_STATE.storyFallbackPower .. " -> " .. curPwr .. ") -> Retry Push Story!")
+        end
+    elseif BATTLE_STATE.storyFallbackUntil > 0 and now >= BATTLE_STATE.storyFallbackUntil then
+        BATTLE_STATE.storyFallbackUntil = 0
+        BATTLE_STATE.storyLossStreak = 0
+        BATTLE_STATE.storyIsFallback = false
+        logBot("Cooldown Story Fallback selesai -> Retry Push Story!")
     end
 
     local isFastRaidPhase = BATTLE_STATE.raidFastRequeue and (
@@ -2353,7 +2508,7 @@ local function doBattleStep(data, now)
         or primaryMode == "Fast Gems"
         or (isKaitunV2 and getPlayerLevel(data) >= 55)
     )
-    local isFastStoryPush = (BATTLE_STATE.kind == "story" and not BATTLE_STATE.inSpecial)
+    local isFastStoryPush = (BATTLE_STATE.kind == "story" and not BATTLE_STATE.inSpecial and now >= BATTLE_STATE.storyFallbackUntil)
     local minGap = (isFastRaidPhase or isFastStoryPush) and 1.2 or ((primaryMode == "Raid Focus" or primaryMode == "Fast Gems" or isKaitun) and 5 or 10)
     local readyForBattle = (not BATTLE_STATE.inSpecial) or (now >= BATTLE_STATE.untilAt)
     local canStart = (now - joinedAt >= 6) and readyForBattle and (now - LOOP.lastBattleStartAt >= minGap)
@@ -2382,8 +2537,30 @@ local function doBattleStep(data, now)
         local dlCount = countOwnedDarkLightLegPlus(data)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
         local kv2NeedStory = isKaitunV2 and (dlCount < 4 or not teamHas2PurpleEach)
+        local inStoryFallback = now < BATTLE_STATE.storyFallbackUntil
 
-        if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 and now >= BATTLE_STATE.storyRetryAfter then
+        if ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and inStoryFallback then
+            -- HYBRID SMART FALLBACK:
+            -- If kNorm >= 5 & still need 2 Epic+ gear/unit -> farm highest cleared Boss Stage (1-5, 2-5, ...)
+            -- Otherwise (kNorm < 5 or gear ready) -> farm Infinity Wave for fast XP/Gems/Summon!
+            local remSec = math.max(1, math.ceil(BATTLE_STATE.storyFallbackUntil - now))
+            if BATTLE_STATE.storyAuto then
+                safeFire("Setting", "storyAuto", false)
+                BATTLE_STATE.storyAuto = false
+            end
+            if not started and (now - LOOP.lastSideAt >= 60) and tryStartWorldBoss() then started = true; LOOP.lastSideAt = now end
+            if not started and isKaitunV2 and kNorm >= 5 and not teamHas2PurpleEach then
+                local bossStage = math.floor(kNorm / 5) * 5
+                if tryStartStory(data, bossStage, "normal", true) then
+                    started = true
+                    currentActivity = "Fallback Boss " .. stageLabel(bossStage) .. " (Gear:" .. minPurpleGear .. "/2 · " .. remSec .. "s)"
+                end
+            end
+            if not started then
+                BATTLE_STATE.kind = "infinity"
+                currentActivity = "Fallback Infinity W" .. w .. " (Retry " .. stageLabel(math.min(65, kNorm + 1)) .. " · " .. remSec .. "s)"
+            end
+        elseif ((isKaitunV2 and kv2NeedStory) or (not isKaitunV2 and kLv < 15)) and kNorm < 65 and LOOP.storyFailCount < 3 and now >= BATTLE_STATE.storyRetryAfter then
             -- Keep server storyAuto OFF during push so it never repeats 1-1; we explicitly push cleared+1!
             if BATTLE_STATE.storyAuto then
                 safeFire("Setting", "storyAuto", false)
@@ -2471,7 +2648,14 @@ local function doBattleStep(data, now)
             currentActivity = "Fast Gems · Infinity W" .. tostring(w)
         end
     elseif primaryMode == "Story Push" then
-        if not started and tryStartStory(data) then started = true end
+        if now < BATTLE_STATE.storyFallbackUntil then
+            local w = math.floor(tonumber(rawget(data, "wave")) or 1)
+            local remSec = math.max(1, math.ceil(BATTLE_STATE.storyFallbackUntil - now))
+            BATTLE_STATE.kind = "infinity"
+            currentActivity = "Story Fallback · Infinity W" .. tostring(w) .. " (Retry " .. remSec .. "s)"
+        else
+            if not started and tryStartStory(data) then started = true end
+        end
     elseif primaryMode == "Fast Level (Infinity)" or primaryMode == "Infinite Wave" or primaryMode == "Secret Hunt" then
         local w = math.floor(tonumber(rawget(data, "wave")) or 1)
         if w ~= LOOP.lastObservedWave then
