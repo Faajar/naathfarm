@@ -3259,16 +3259,20 @@ async function runNaathBench() {
 
 async function downloadRove() {
   const btn = document.getElementById("btnDownloadRove");
-  btn.disabled = true;
-  btn.textContent = "Mengunduh...";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Mengunduh...";
+  }
   try {
-    const res = await api("/api/system/download-rove", { method: "POST" });
-    showToast(`Rove (${res.release}) berhasil diunduh!`);
+    await api("/api/system/download-rove", { method: "POST" });
+    showToast("Engine worker berhasil diunduh!");
   } catch (err) {
     showToast(err.message, true);
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Download Rove";
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Download Engine";
+    }
   }
 }
 

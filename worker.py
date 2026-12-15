@@ -1044,7 +1044,7 @@ class FleetManager:
 
         if not dry_run and detect_rove_binary() is None:
             raise ValueError(
-                "Binary 'rove' belum ditemukan. Klik tombol 'Download Rove' di pojok kanan atas atau aktifkan Dry-Run / Demo Mode."
+                "Engine worker lokal belum tersedia dan belum ada VPS Worker yang online."
             )
 
         queued: list[int] = []
@@ -1176,7 +1176,7 @@ class FleetManager:
             profile = worker.profile_override or (db.get_profile(worker.profile_id) if worker.profile_id else None)
             rove_bin = detect_rove_binary()
             if not profile or not rove_bin:
-                db.set_account_status(aid, "issue", "Profile atau binary Rove hilang")
+                db.set_account_status(aid, "issue", "Profile atau engine worker hilang")
                 return
 
             cookie_path = None
@@ -1184,7 +1184,7 @@ class FleetManager:
             try:
                 db.set_account_status(aid, "joining", "", worker.profile_id)
                 db.update_telemetry(aid, activity=worker.activity_label or "Connecting...", restarts=worker.restarts)
-                worker.append_log(f"Menyiapkan sesi Rove (Place ID: {profile['place_id']})...")
+                worker.append_log(f"Menyiapkan sesi NaathFarm (Place ID: {profile['place_id']})...")
 
                 cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
                 ps_link_path = None
@@ -1399,7 +1399,7 @@ class FleetManager:
                         pass
 
     async def _run_demo_worker(self, worker: ManagedWorker) -> None:
-        """Simulated headless tab so the user can test the ZeroFarm dashboard & TrackStats immediately."""
+        """Simulated tab so the user can test the NaathFarm dashboard & TrackStats immediately."""
         aid = worker.account_id
         acc = db.get_account_with_secret(aid)
         if not acc:
@@ -1419,7 +1419,7 @@ class FleetManager:
         try:
             db.set_account_status(aid, "joining", "", worker.profile_id)
             db.update_telemetry(aid, activity="Joining server...", ram_mb=round(base_ram * 0.6, 1))
-            worker.append_log("[DEMO] Handshaking & streaming minimal world (--afk, ROVE_AFK_FPS=2)...")
+            worker.append_log("[DEMO] Handshaking & streaming minimal world (AFK 2 FPS)...")
             await asyncio.sleep(random.uniform(0.5, 1.8))
             if worker.stop_requested:
                 return
@@ -1628,7 +1628,7 @@ do
     local function _nf_push(primary, secondary, activity, raw_log)
         if not _req then return end
         local body = string.format(
-            '{{"node_name":"Rove Live","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}',
+            '{{"node_name":"Local Farm","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}',
             _nf_esc(primary), _nf_esc(secondary), _nf_esc(activity), _nf_esc(raw_log)
         )
         task.spawn(function()
@@ -1643,7 +1643,7 @@ do
     local function _nf_log(raw_log)
         if not _req then return end
         local body = string.format(
-            '{{"node_name":"Rove Live","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","logs":["%s"]}}]}}',
+            '{{"node_name":"Local Farm","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","logs":["%s"]}}]}}',
             _nf_esc(raw_log)
         )
         task.spawn(function()
@@ -1656,7 +1656,7 @@ do
         end)
     end
     -- Initial online ping
-    _nf_push("Connected", "-", "Script Started", "Luau script started inside Rove")
+    _nf_push("Connected", "-", "Script Started", "Luau script started")
     if not _G.__NAATH_PRINT_WRAPPED then
         _G.__NAATH_PRINT_WRAPPED = true
         getfenv(0).print = function(...)
@@ -1827,7 +1827,7 @@ end
                 rej = ls_dbg.get("world_packet_reject_reasons")
                 ms = ls_dbg.get("join_milestones_unix_ms")
                 worker.append_log(
-                    f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)} "
+                    f"[SESSION_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)} "
                     f"players={ls_dbg.get('announced_players_service')} vm_init={er_dbg.get('initialized')} "
                     f"src_sub={er_dbg.get('source_submitted')} init_repl={er_dbg.get('initial_replication_complete')} "
                     f"lp_bound={er_dbg.get('local_player_bound')} tp={ls_dbg.get('teleport_requested')} "
@@ -1835,7 +1835,7 @@ end
                 )
             else:
                 worker.append_log(
-                    f"[ROVE_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)}"
+                    f"[SESSION_SUMMARY] ok={ok} stage={stage} ts_parsed={ts_hits} errs={len(err_parts)}"
                 )
         if err_parts:
             return ok, " | ".join(err_parts)[:220], stage
@@ -1889,7 +1889,7 @@ end
                                 acc = db.get_account_with_secret(aid)
                                 if acc and acc["status"] == "joining":
                                     db.set_account_status(aid, "running", "", worker.profile_id)
-                                    db.update_telemetry(aid, activity="Connected (Rove Live)")
+                                    db.update_telemetry(aid, activity="Connected")
                         except (psutil.NoSuchProcess, psutil.AccessDenied):
                             pass
                 # Auto-Failover & Auto-Recover for dead/suspended VPS Worker nodes

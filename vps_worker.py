@@ -416,7 +416,7 @@ def main() -> None:
     bin_path = Path(args.bin) if args.bin else detect_rove_binary()
     if not bin_path or not bin_path.is_file():
         if not args.once:
-            raise SystemExit("Worker binary tidak ditemukan. Jalankan rove-slim/build_linux.sh atau set ROVE_BIN=/path/to/rove")
+            raise SystemExit("Engine worker binary tidak ditemukan. Pastikan binary worker sudah terpasang atau set --bin /path/to/worker")
         bin_path = Path("rove")
 
     agent = VpsWorkerAgent(

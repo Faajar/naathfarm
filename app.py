@@ -2191,7 +2191,7 @@ async def spawn_demo_fleet(payload: DemoSpawnRequest):
 
     new_ids: list[int] = []
     spare_count = max(2, payload.count // 12)
-    prefixes = ["rove_tab", "farm_bot", "afk_node"]
+    prefixes = ["naath_tab", "farm_bot", "afk_node"]
     prefix = random.choice(prefixes)
 
     for i in range(1, payload.count + 1):
@@ -2285,7 +2285,7 @@ def _apply_remote_tabs(payload: RemotePushPayload) -> list[int]:
         ):
             status = "running"
             if not activity or activity.startswith("Connecting"):
-                activity = "Connected (Colab Live)"
+                activity = "Connected"
 
         aid = None
         if tab.account_id is not None and db.get_account_with_secret(tab.account_id):
@@ -2527,7 +2527,7 @@ async def download_rove_binary():
                         dest = target_dir / "rove.exe"
                         dest.write_bytes(zf.read(member))
                         return str(dest)
-            raise RuntimeError("rove.exe tidak ditemukan di dalam arsip rilis.")
+            raise RuntimeError("Binary engine worker tidak ditemukan di dalam arsip rilis.")
         else:
             dest = target_dir / "rove"
             req = urllib.request.Request(ROVE_LINUX_URL, headers=req_headers)
@@ -2538,10 +2538,10 @@ async def download_rove_binary():
 
     try:
         saved_path = await asyncio.to_thread(_download)
-        fleet.push_event("success", f"Binary Rove ({ROVE_RELEASE_TAG}) siap di {saved_path}")
+        fleet.push_event("success", f"Engine worker siap di {saved_path}")
         return {"ok": True, "path": saved_path, "release": ROVE_RELEASE_TAG}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Gagal download Rove: {exc}")
+        raise HTTPException(status_code=500, detail=f"Gagal download engine worker: {exc}")
 
 
 @app.websocket("/ws")
