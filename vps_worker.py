@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import secrets
 import shutil
 import signal
@@ -46,6 +47,55 @@ from proxy_bridge import SmartProxyBridge
 IS_WINDOWS = platform.system().lower() == "windows"
 IS_LINUX = platform.system().lower() == "linux"
 TRACKSTATS_PREFIX = "[TRACKSTATS]"
+
+FATAL_ERROR_MARKERS = (
+    "http 401",
+    "unauthorized",
+    "invalid cookie",
+    "could not verify the account session",
+    "account_authenticated\": false",
+    "account_challenge_required",
+    "challenge_required",
+    "captcha",
+    "two_step",
+    "two-step",
+    "facelock",
+    "face_lock",
+    "security_question",
+    "security_lock",
+    "account_locked",
+    "account locked",
+    "moderated",
+    "banned",
+    "terminated",
+    "account_deleted",
+    "error 280",
+    "out of date",
+)
+RAM_GUARD_HIGH_PCT = float(os.environ.get("NAATH_RAM_GUARD_PCT", "90.0"))
+RAM_GUARD_RESUME_PCT = float(os.environ.get("NAATH_RAM_RESUME_PCT", "85.0"))
+CPU_GUARD_HIGH_PCT = float(os.environ.get("NAATH_CPU_GUARD_PCT", "93.0"))
+CPU_GUARD_RESUME_PCT = float(os.environ.get("NAATH_CPU_RESUME_PCT", "88.0"))
+RAM_SHED_CRITICAL_PCT = float(os.environ.get("NAATH_RAM_SHED_PCT", "95.0"))
+TAB_MAX_RAM_MB = float(os.environ.get("NAATH_TAB_MAX_RAM_MB", "380.0"))
+MAX_TRANSIENT_RETRIES = int(os.environ.get("NAATH_MAX_RECONNECT_RETRIES", "20"))
+OOM_EXIT_CODES = {-9, 137, -1073741819, 3221225477, -1073741571, 3221225725}
+_RECONNECT_BACKOFF_STEPS = (5.0, 10.0, 20.0, 35.0, 60.0)
+
+
+def _is_fatal_error(err_msg: str) -> bool:
+    if not err_msg:
+        return False
+    low = err_msg.lower()
+    return any(m in low for m in FATAL_ERROR_MARKERS)
+
+
+def _compute_backoff(attempt: int, exit_code: int | None = None) -> float:
+    idx = max(0, min(attempt - 1, len(_RECONNECT_BACKOFF_STEPS) - 1))
+    wait_s = _RECONNECT_BACKOFF_STEPS[idx] + random.uniform(0.5, 3.5)
+    if exit_code in OOM_EXIT_CODES:
+        wait_s += 15.0
+    return round(wait_s, 1)
 
 
 class VpsWorkerAgent:
@@ -76,6 +126,8 @@ class VpsWorkerAgent:
         self._account_proxies: dict[int, str] = {}
         self._pending_events: list[tuple[str, str]] = []
         self._stop_event = threading.Event()
+        self._critical_ram_ticks: int = 0
+        self._last_ram_shed_at: float = 0.0
 
         # Background asyncio loop exclusively for the local SmartProxyBridge
         self._bridge = SmartProxyBridge(resolve_upstream=self._resolve_upstream)
@@ -450,6 +502,44 @@ end
         for aid in aids:
             self.stop_worker(aid)
 
+    def _sleep_interruptible(self, w: dict[str, Any], seconds: float) -> bool:
+        deadline = time.monotonic() + max(0.0, seconds)
+        while time.monotonic() < deadline:
+            if w["stop"] or self._stop_event.is_set():
+                return False
+            time.sleep(min(1.0, max(0.05, deadline - time.monotonic())))
+        return not (w["stop"] or self._stop_event.is_set())
+
+    def _wait_for_resource_headroom(self, w: dict[str, Any]) -> bool:
+        announced = False
+        while not w["stop"] and not self._stop_event.is_set():
+            try:
+                ram_pct = float(psutil.virtual_memory().percent)
+                cpu_pct = float(psutil.cpu_percent(interval=None))
+            except Exception:
+                return True
+            ram_thresh = RAM_GUARD_RESUME_PCT if announced else RAM_GUARD_HIGH_PCT
+            cpu_thresh = CPU_GUARD_RESUME_PCT if announced else CPU_GUARD_HIGH_PCT
+            if ram_pct < ram_thresh and cpu_pct < cpu_thresh:
+                if announced:
+                    with self._lock:
+                        w["logs"].append(
+                            f"RAM/CPU {self.node_name} kembali aman ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU) — lanjut reconnect."
+                        )
+                return True
+            with self._lock:
+                w["status"] = "waiting"
+                w["activity"] = f"RAM/CPU Guard ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU)"
+                w["ram_mb"] = 0.0
+                if not announced:
+                    announced = True
+                    msg = f"Resource Guard ({self.node_name}): menahan {w['label']} ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU) sampai lega."
+                    w["logs"].append(msg)
+                    self._pending_events.append(("warn", msg))
+            if not self._sleep_interruptible(w, 4.0 + random.uniform(0.0, 2.0)):
+                return False
+        return False
+
     def _run_tab_loop(self, acc: dict[str, Any], profile: dict[str, Any]) -> None:
         aid = int(acc["account_id"])
         label = str(acc.get("label") or f"acc_{aid}")
@@ -472,6 +562,10 @@ end
             "stop": False,
             "proc": None,
             "start_ts": time.time(),
+            "restarts": 0,
+            "consecutive_failures": 0,
+            "recycle_reason": "",
+            "high_ram_ticks": 0,
         }
         with self._lock:
             self._workers[aid] = w
@@ -558,9 +652,16 @@ end
                     if local_url:
                         env["ROVE_PROXY"] = local_url
 
-                w["status"] = "joining"
-                w["activity"] = f"Joining Place {profile['place_id']} ({self.node_name})..."
-                w["start_ts"] = time.time()
+                if not self._wait_for_resource_headroom(w):
+                    break
+
+                with self._lock:
+                    w["status"] = "joining"
+                    w["activity"] = f"Joining Place {profile['place_id']} ({self.node_name})..."
+                    w["start_ts"] = time.time()
+                    w["last_error"] = ""
+                    w["recycle_reason"] = ""
+                    w["high_ram_ticks"] = 0
 
                 proc = subprocess.Popen(
                     cmd,
@@ -574,6 +675,7 @@ end
                 w["proc"] = proc
 
                 assert proc.stdout is not None
+                summary_ok: bool | None = None
                 for raw in proc.stdout:
                     line = raw.strip()
                     if not line:
@@ -590,6 +692,7 @@ end
                                     if isinstance(ex, dict):
                                         w["extra"] = ex
                                     w["status"] = "running"
+                                    w["consecutive_failures"] = 0
                             except Exception:
                                 pass
                             w["logs"].append(line[:240] + ("..." if len(line) > 240 else ""))
@@ -599,6 +702,8 @@ end
                                 if isinstance(sj, dict):
                                     st = str(sj.get("stage") or "")
                                     er = str(sj.get("error") or sj.get("message") or "")
+                                    if isinstance(sj.get("ok"), bool):
+                                        summary_ok = sj.get("ok")
                                     if sj.get("ok") is False:
                                         w["last_error"] = (er or f"Sesi gagal di stage: {st}")[:180]
                                     w["logs"].append(f"[ROVE_SUMMARY] ok={sj.get('ok')} stage={st} err={er[:120]}")
@@ -609,25 +714,100 @@ end
                             low = line.lower()
                             if any(k in low for k in ("connected", "joined", "world")):
                                 w["status"] = "running"
-                            elif any(k in low for k in ("401", "403", "moderated", "unauthorized", "invalid cookie", "challenge_required", "captcha")):
+                                w["consecutive_failures"] = 0
+                            elif not line.startswith("[LOG]") and _is_fatal_error(line):
                                 w["last_error"] = line[:180]
 
                 rc = proc.wait()
                 self._cleanup_cookie(aid)
                 if w["stop"] or self._stop_event.is_set():
-                    w["status"] = "stopped"
-                    w["activity"] = "Stopped"
-                    w["ram_mb"] = 0.0
+                    with self._lock:
+                        w["status"] = "stopped"
+                        w["activity"] = "Stopped"
+                        w["ram_mb"] = 0.0
                     break
-                if rc == 0 and profile.get("auto_restart", True):
-                    w["status"] = "waiting"
-                    w["activity"] = "Auto-rejoin (3s)..."
-                    time.sleep(3)
+
+                elapsed = time.time() - float(w.get("start_ts") or time.time())
+                recycle_reason = str(w.get("recycle_reason") or "")
+                w["recycle_reason"] = ""
+                err_msg = str(w.get("last_error") or "")
+
+                # 1) Graceful Resource/Memory-Leak Recycle -> pause until RAM/CPU safe, then reconnect
+                if recycle_reason:
+                    with self._lock:
+                        w["restarts"] += 1
+                        w["consecutive_failures"] = 0
+                        w["status"] = "waiting"
+                        w["activity"] = f"Recycled ({recycle_reason})..."
+                        w["ram_mb"] = 0.0
+                        w["logs"].append(f"Resource Guard recycle ({recycle_reason}) — auto-reconnect setelah lega...")
+                    if not self._sleep_interruptible(w, 5.0 + random.uniform(0.5, 3.0)):
+                        break
                     continue
-                w["status"] = "issue" if rc != 0 else "stopped"
-                w["activity"] = f"Exited ({rc})"
-                w["ram_mb"] = 0.0
+
+                # 2) Normal session duration finish -> quick 3s rejoin
+                session_secs = int(profile.get("session_seconds", 86400))
+                completed_normally = (
+                    rc == 0
+                    and summary_ok is not False
+                    and elapsed >= max(10, session_secs - 15)
+                )
+                if completed_normally and profile.get("auto_restart", True):
+                    with self._lock:
+                        w["restarts"] += 1
+                        w["consecutive_failures"] = 0
+                        w["status"] = "waiting"
+                        w["activity"] = "Auto-rejoin (3s)..."
+                        w["ram_mb"] = 0.0
+                    if not self._sleep_interruptible(w, 3.0):
+                        break
+                    continue
+
+                # 3) Fatal account/auth error -> stop immediately, do not retry
+                if _is_fatal_error(err_msg):
+                    with self._lock:
+                        w["status"] = "issue"
+                        w["activity"] = "Account Issue"
+                        w["ram_mb"] = 0.0
+                        self._pending_events.append(("error", f"{label} ({self.node_name}): {err_msg}"))
+                    break
+
+                # 4) Transient DC / Kick / Network Blip / OOM -> resilient exponential-backoff reconnect!
+                if profile.get("auto_restart", True):
+                    if elapsed >= 45.0:
+                        w["consecutive_failures"] = 0
+                    w["restarts"] += 1
+                    w["consecutive_failures"] += 1
+                    fails = w["consecutive_failures"]
+                    if fails > MAX_TRANSIENT_RETRIES:
+                        with self._lock:
+                            w["status"] = "issue"
+                            w["activity"] = f"Exited ({rc})"
+                            w["ram_mb"] = 0.0
+                            w["last_error"] = err_msg or f"DC berulang {MAX_TRANSIENT_RETRIES}x (exit {rc})"
+                            self._pending_events.append(
+                                ("error", f"{label} ({self.node_name}) berhenti setelah {MAX_TRANSIENT_RETRIES}x gagal reconnect (exit {rc})")
+                            )
+                        break
+                    backoff = _compute_backoff(fails, rc)
+                    oom_tag = " [OOM]" if rc in OOM_EXIT_CODES else ""
+                    with self._lock:
+                        w["status"] = "waiting"
+                        w["activity"] = f"Reconnecting #{fails} ({backoff:.0f}s){oom_tag}..."
+                        w["ram_mb"] = 0.0
+                        w["logs"].append(f"DC/Exit {rc}{oom_tag} — auto-reconnect #{fails} dalam {backoff:.0f}s...")
+                        if fails in (1, 5, 10):
+                            self._pending_events.append(
+                                ("warn", f"{label} ({self.node_name}) DC{oom_tag} — auto-reconnect #{fails} dalam {backoff:.0f}s.")
+                            )
+                    if not self._sleep_interruptible(w, backoff):
+                        break
+                    continue
+
                 with self._lock:
+                    w["status"] = "issue" if rc != 0 else "stopped"
+                    w["activity"] = f"Exited ({rc})"
+                    w["ram_mb"] = 0.0
                     self._pending_events.append(("error" if rc != 0 else "info", f"{label} selesai (exit {rc})"))
                 break
             except Exception as exc:
@@ -652,13 +832,30 @@ end
 
     def poll_once(self) -> dict[str, Any]:
         vm = psutil.virtual_memory()
+        now = time.time()
         tabs_payload: list[dict[str, Any]] = []
+        to_terminate: list[subprocess.Popen[str]] = []
         with self._lock:
+            heaviest: tuple[float, dict[str, Any], subprocess.Popen[str]] | None = None
             for aid, w in self._workers.items():
                 proc = w.get("proc")
                 if proc and proc.poll() is None:
-                    w["ram_mb"] = self._read_rss_mb(proc.pid)
-                    w["uptime_sec"] = int(time.time() - w["start_ts"])
+                    rss_mb = self._read_rss_mb(proc.pid)
+                    w["ram_mb"] = rss_mb
+                    w["uptime_sec"] = int(now - w["start_ts"])
+                    if heaviest is None or rss_mb > heaviest[0]:
+                        heaviest = (rss_mb, w, proc)
+                    # Per-tab memory-leak guard (3 consecutive ticks >= TAB_MAX_RAM_MB)
+                    if TAB_MAX_RAM_MB > 0 and rss_mb >= TAB_MAX_RAM_MB and not w.get("recycle_reason") and not w.get("stop"):
+                        w["high_ram_ticks"] = int(w.get("high_ram_ticks", 0)) + 1
+                        if w["high_ram_ticks"] >= 3:
+                            w["recycle_reason"] = f"RAM tab {rss_mb:.0f} MB"
+                            msg = f"Memory Guard ({self.node_name}): {w['label']} bengkak ({rss_mb:.0f} MB) — recycle & auto-reconnect."
+                            w["logs"].append(msg)
+                            self._pending_events.append(("warn", msg))
+                            to_terminate.append(proc)
+                    else:
+                        w["high_ram_ticks"] = 0
                 logs_batch = w["logs"][-40:]
                 w["logs"].clear()
                 tab_item: dict[str, Any] = {
@@ -677,7 +874,33 @@ end
                 if w.get("extra") is not None:
                     tab_item["extra"] = w["extra"]
                 tabs_payload.append(tab_item)
+
+            # Host RAM critical protection (>=95% for 2 ticks): shed single heaviest tab cleanly
+            if float(vm.percent) >= RAM_SHED_CRITICAL_PCT and heaviest is not None:
+                self._critical_ram_ticks += 1
+                if self._critical_ram_ticks >= 2 and (now - self._last_ram_shed_at) >= 20.0:
+                    top_mb, top_w, top_proc = heaviest
+                    if not top_w.get("recycle_reason") and not top_w.get("stop"):
+                        self._last_ram_shed_at = now
+                        self._critical_ram_ticks = 0
+                        top_w["recycle_reason"] = f"VPS RAM {vm.percent:.0f}%"
+                        msg = (
+                            f"VPS RAM penuh ({vm.percent:.0f}%) di {self.node_name}: "
+                            f"recycle sementara {top_w['label']} ({top_mb:.0f} MB) hingga RAM < {RAM_GUARD_RESUME_PCT:.0f}%."
+                        )
+                        top_w["logs"].append(msg)
+                        self._pending_events.append(("warn", msg))
+                        to_terminate.append(top_proc)
+            else:
+                self._critical_ram_ticks = 0
+
             ev_level, ev_msg = self._pending_events.pop(0) if self._pending_events else ("info", None)
+
+        for p in to_terminate:
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
         body = {
             "node_name": self.node_name,

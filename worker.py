@@ -28,23 +28,68 @@ from vault import CookieVault
 TRACKSTATS_PREFIX = "[TRACKSTATS]"
 LOGS_DIR = SCRIPTS_DIR.parent / "logs"
 FATAL_ERROR_MARKERS = (
-    "401",
-    "403",
+    "http 401",
     "unauthorized",
     "invalid cookie",
+    "could not verify the account session",
     "account_authenticated\": false",
     "account_challenge_required",
     "challenge_required",
     "captcha",
     "two_step",
+    "two-step",
     "facelock",
+    "face_lock",
     "security_question",
+    "security_lock",
+    "account_locked",
+    "account locked",
     "moderated",
     "banned",
-    "locked",
+    "terminated",
+    "account_deleted",
     "error 280",
     "out of date",
 )
+
+# Auto-Reconnect & Resource Protection Watchdog defaults (overridable via env vars)
+RAM_GUARD_HIGH_PCT = float(os.environ.get("NAATH_RAM_GUARD_PCT", "90.0"))
+RAM_GUARD_RESUME_PCT = float(os.environ.get("NAATH_RAM_RESUME_PCT", "85.0"))
+CPU_GUARD_HIGH_PCT = float(os.environ.get("NAATH_CPU_GUARD_PCT", "93.0"))
+CPU_GUARD_RESUME_PCT = float(os.environ.get("NAATH_CPU_RESUME_PCT", "88.0"))
+RAM_SHED_CRITICAL_PCT = float(os.environ.get("NAATH_RAM_SHED_PCT", "95.0"))
+TAB_MAX_RAM_MB = float(os.environ.get("NAATH_TAB_MAX_RAM_MB", "380.0"))
+MAX_TRANSIENT_RETRIES = int(os.environ.get("NAATH_MAX_RECONNECT_RETRIES", "20"))
+OOM_EXIT_CODES = {-9, 137, -1073741819, 3221225477, -1073741571, 3221225725}
+_RECONNECT_BACKOFF_STEPS = (5.0, 10.0, 20.0, 35.0, 60.0)
+
+
+def is_fatal_account_error(err_msg: str) -> bool:
+    """True only for non-recoverable account/auth errors (banned, expired cookie, captcha, 2FA, facelock)."""
+    if not err_msg:
+        return False
+    code, _ = classify_issue_reason(err_msg)
+    if code in ("facelock", "2fa", "captcha", "banned", "expired"):
+        return True
+    low = err_msg.lower()
+    return any(
+        m in low
+        for m in (
+            "account_authenticated\": false",
+            "error 280",
+            "out of date",
+            "security_question",
+        )
+    )
+
+
+def compute_reconnect_backoff(attempt: int, exit_code: int | None = None) -> float:
+    """Exponential backoff (5s -> 10s -> 20s -> 35s -> 60s) + jitter; extra cooldown on OOM kills."""
+    idx = max(0, min(attempt - 1, len(_RECONNECT_BACKOFF_STEPS) - 1))
+    wait_s = _RECONNECT_BACKOFF_STEPS[idx] + random.uniform(0.5, 3.5)
+    if exit_code in OOM_EXIT_CODES:
+        wait_s += 15.0
+    return round(wait_s, 1)
 
 
 @dataclass
@@ -61,6 +106,8 @@ class ManagedWorker:
     stop_requested: bool = False
     restarts: int = 0
     consecutive_failures: int = 0
+    recycle_reason: str = ""
+    high_ram_ticks: int = 0
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=500))
 
     def append_log(self, line: str) -> None:
@@ -157,6 +204,8 @@ class FleetManager:
         self._running = False
         self.on_trade_line: Any = None
         self._last_gateway_rotate: dict[int, float] = {}
+        self._critical_ram_ticks: int = 0
+        self._last_ram_shed_at: float = 0.0
         self.proxy_bridge = SmartProxyBridge(
             resolve_upstream=self.resolve_account_upstream_proxy,
             on_traffic=self._on_proxy_traffic,
@@ -1293,6 +1342,12 @@ class FleetManager:
                 if IS_LINUX and profile.get("use_tmpfs") and Path("/dev/shm").exists():
                     env["TMPDIR"] = "/dev/shm"
 
+                # Guard host RAM/CPU headroom before spawning or reconnecting a tab
+                if not await self._wait_for_resource_headroom(worker, label):
+                    break
+
+                worker.recycle_reason = ""
+                worker.high_ram_ticks = 0
                 worker.started_at = time.time()
                 worker.process = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -1354,7 +1409,7 @@ class FleetManager:
                         worker.consecutive_failures = 0
                         db.set_account_status(aid, "running", "", worker.profile_id)
                         db.update_telemetry(aid, activity="Connected")
-                    if any(m in low for m in FATAL_ERROR_MARKERS):
+                    if not line.startswith("[LOG]") and any(m in low for m in FATAL_ERROR_MARKERS):
                         last_err_line = line[:180]
 
                 exit_code = await worker.process.wait()
@@ -1364,22 +1419,40 @@ class FleetManager:
                     break
 
                 elapsed = time.time() - worker.started_at
-                is_fatal = any(m in last_err_line.lower() for m in FATAL_ERROR_MARKERS)
+                recycle_reason = worker.recycle_reason
+                worker.recycle_reason = ""
+                is_fatal = is_fatal_account_error(last_err_line)
                 session_completed_normally = (
                     exit_code == 0
                     and summary_ok is not False
                     and elapsed >= max(10, int(profile["session_seconds"]) - 15)
                 )
 
+                # 1) Graceful Resource/Memory-Leak Recycle -> wait for headroom & auto-reconnect cleanly
+                if recycle_reason:
+                    worker.restarts += 1
+                    worker.consecutive_failures = 0
+                    worker.append_log(f"Resource Guard recycle ({recycle_reason}) — auto-reconnect setelah RAM/CPU aman...")
+                    db.set_account_status(aid, "waiting", "", worker.profile_id)
+                    db.update_telemetry(aid, activity=f"Recycled ({recycle_reason})", ram_mb=0.0, cpu_pct=0.0, restarts=worker.restarts)
+                    if not await self._sleep_interruptible(worker, 5.0 + random.uniform(0.5, 3.0)):
+                        break
+                    continue
+
+                # 2) Normal session duration reached -> quick 3s rejoin
                 if session_completed_normally and profile.get("auto_restart"):
                     worker.restarts += 1
                     worker.consecutive_failures = 0
                     worker.append_log("Batas durasi sesi tercapai — auto-restart dalam 3 detik...")
                     self.push_event("info", f"{label} auto-rejoin (sesi selesai).", aid)
-                    await asyncio.sleep(3.0)
+                    db.set_account_status(aid, "waiting", "", worker.profile_id)
+                    db.update_telemetry(aid, activity="Auto-rejoin (3s)...", ram_mb=0.0, cpu_pct=0.0, restarts=worker.restarts)
+                    if not await self._sleep_interruptible(worker, 3.0):
+                        break
                     continue
 
-                if is_fatal or worker.consecutive_failures >= 2:
+                # 3) Fatal account/auth error -> never loop; stop cleanly & optionally auto-swap
+                if is_fatal:
                     err_msg = last_err_line or f"Exit code {exit_code}"
                     _, iss_lbl = classify_issue_reason(err_msg)
                     db.set_account_status(aid, "issue", err_msg, worker.profile_id)
@@ -1389,13 +1462,46 @@ class FleetManager:
                         await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                     break
 
-                if profile.get("auto_restart"):
+                # 4) Transient DC / Kick / Network Blip / OOM -> resilient exponential-backoff reconnect!
+                if profile.get("auto_restart", True):
+                    # Reset failure streak if the tab had been stably online >= 45s before disconnecting
+                    if elapsed >= 45.0:
+                        worker.consecutive_failures = 0
                     worker.restarts += 1
                     worker.consecutive_failures += 1
-                    backoff = min(15.0, 3.0 * worker.consecutive_failures)
+                    if worker.consecutive_failures > MAX_TRANSIENT_RETRIES:
+                        err_msg = last_err_line or f"DC berulang {MAX_TRANSIENT_RETRIES}x (exit {exit_code})"
+                        _, iss_lbl = classify_issue_reason(err_msg)
+                        db.set_account_status(aid, "issue", err_msg, worker.profile_id)
+                        db.update_telemetry(aid, activity=iss_lbl, ram_mb=0.0, cpu_pct=0.0)
+                        self.push_event("error", f"{label} berhenti setelah {MAX_TRANSIENT_RETRIES}x gagal reconnect: {err_msg}", aid)
+                        if profile.get("auto_swap"):
+                            await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
+                        break
+
+                    backoff = compute_reconnect_backoff(worker.consecutive_failures, exit_code)
+                    oom_tag = " [OOM]" if exit_code in OOM_EXIT_CODES else ""
+                    reason_hint = f" ({last_err_line[:60]})" if last_err_line else f" (exit {exit_code})"
+                    worker.append_log(
+                        f"DC/Terputus{oom_tag}{reason_hint} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s..."
+                    )
+                    if worker.consecutive_failures in (1, 5, 10):
+                        self.push_event(
+                            "warn",
+                            f"{label} DC{oom_tag} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s.",
+                            aid,
+                        )
                     db.set_account_status(aid, "waiting", last_err_line, worker.profile_id)
-                    db.update_telemetry(aid, activity=f"Reconnecting ({backoff:.0f}s)...", restarts=worker.restarts)
-                    await asyncio.sleep(backoff)
+                    db.update_telemetry(
+                        aid,
+                        activity=f"Reconnecting #{worker.consecutive_failures} ({backoff:.0f}s){oom_tag}...",
+                        ram_mb=0.0,
+                        cpu_pct=0.0,
+                        restarts=worker.restarts,
+                    )
+                    if not await self._sleep_interruptible(worker, backoff):
+                        break
+                    continue
                 else:
                     err_msg = last_err_line or f"Exit {exit_code}"
                     _, iss_lbl = classify_issue_reason(err_msg)
@@ -1889,13 +1995,61 @@ end
         except json.JSONDecodeError:
             pass
 
+    async def _sleep_interruptible(self, worker: ManagedWorker, seconds: float) -> bool:
+        """Sleep up to `seconds`, waking early if stop_requested or fleet stops. Returns False if stopped."""
+        deadline = time.monotonic() + max(0.0, seconds)
+        while time.monotonic() < deadline:
+            if worker.stop_requested or not self._running:
+                return False
+            await asyncio.sleep(min(1.0, max(0.05, deadline - time.monotonic())))
+        return not (worker.stop_requested or not self._running)
+
+    async def _wait_for_resource_headroom(self, worker: ManagedWorker, label: str) -> bool:
+        """Pause spawn/reconnect when host RAM or CPU is saturated until safe headroom returns."""
+        aid = worker.account_id
+        announced = False
+        while self._running and not worker.stop_requested:
+            try:
+                ram_pct = float(psutil.virtual_memory().percent)
+                cpu_pct = float(psutil.cpu_percent(interval=None))
+            except Exception:
+                return True
+            ram_thresh = RAM_GUARD_RESUME_PCT if announced else RAM_GUARD_HIGH_PCT
+            cpu_thresh = CPU_GUARD_RESUME_PCT if announced else CPU_GUARD_HIGH_PCT
+            if ram_pct < ram_thresh and cpu_pct < cpu_thresh:
+                if announced:
+                    worker.append_log(f"RAM/CPU kembali aman ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU) — melanjutkan reconnect.")
+                return True
+            if not announced:
+                announced = True
+                worker.append_log(
+                    f"RAM/CPU Guard aktif ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU) — menahan start/reconnect sampai lega."
+                )
+                self.push_event(
+                    "warn",
+                    f"Resource Guard: menahan {label} ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU) sampai sistem lega.",
+                    aid,
+                )
+            db.set_account_status(aid, "waiting", "", worker.profile_id)
+            db.update_telemetry(
+                aid,
+                activity=f"RAM/CPU Guard ({ram_pct:.0f}% RAM · {cpu_pct:.0f}% CPU)",
+                ram_mb=0.0,
+                cpu_pct=0.0,
+                restarts=worker.restarts,
+            )
+            if not await self._sleep_interruptible(worker, 4.0 + random.uniform(0.0, 2.0)):
+                return False
+        return False
+
     async def _monitor_loop(self) -> None:
-        """Periodically samples real per-process RSS/CPU & uptime for live Rove workers."""
+        """Periodically samples real per-process RSS/CPU & uptime, plus RAM/memory-leak watchdog."""
         while self._running:
             try:
                 now = time.time()
+                heaviest: tuple[float, int, ManagedWorker] | None = None
                 for aid, worker in list(self.workers.items()):
-                    if worker.dry_run:
+                    if worker.dry_run or worker.stop_requested:
                         continue
                     proc = worker.process
                     if proc and proc.returncode is None:
@@ -1905,14 +2059,64 @@ end
                             cpu_pct = round(p.cpu_percent(interval=None), 1)
                             uptime = int(now - worker.started_at)
                             db.update_telemetry(aid, ram_mb=rss_mb, cpu_pct=cpu_pct, uptime_sec=uptime)
+                            if heaviest is None or rss_mb > heaviest[0]:
+                                heaviest = (rss_mb, aid, worker)
                             # Promote joining -> running once process is stably alive > 8s
                             if uptime >= 8:
                                 acc = db.get_account_with_secret(aid)
                                 if acc and acc["status"] == "joining":
                                     db.set_account_status(aid, "running", "", worker.profile_id)
                                     db.update_telemetry(aid, activity="Connected")
+                            # Per-tab memory-leak watchdog (3 consecutive ticks = ~6s above TAB_MAX_RAM_MB)
+                            if TAB_MAX_RAM_MB > 0 and rss_mb >= TAB_MAX_RAM_MB and not worker.recycle_reason:
+                                worker.high_ram_ticks += 1
+                                if worker.high_ram_ticks >= 3:
+                                    worker.recycle_reason = f"RAM tab {rss_mb:.0f} MB"
+                                    worker.append_log(
+                                        f"Memory-Leak Guard: RAM tab mencapai {rss_mb:.0f} MB (>= {TAB_MAX_RAM_MB:.0f} MB) — recycle bersih."
+                                    )
+                                    self.push_event(
+                                        "warn",
+                                        f"Memory Guard: akun #{aid} bengkak ({rss_mb:.0f} MB) — auto-recycle & reconnect.",
+                                        aid,
+                                    )
+                                    try:
+                                        proc.terminate()
+                                    except Exception:
+                                        pass
+                            else:
+                                worker.high_ram_ticks = 0
                         except (psutil.NoSuchProcess, psutil.AccessDenied):
                             pass
+
+                # Host RAM critical protection (>=95% for 2 ticks): recycle single heaviest tab cleanly
+                try:
+                    host_ram_pct = float(psutil.virtual_memory().percent)
+                except Exception:
+                    host_ram_pct = 0.0
+                if host_ram_pct >= RAM_SHED_CRITICAL_PCT and heaviest is not None:
+                    self._critical_ram_ticks += 1
+                    if self._critical_ram_ticks >= 2 and (now - self._last_ram_shed_at) >= 20.0:
+                        top_mb, top_aid, top_w = heaviest
+                        if not top_w.recycle_reason and top_w.process and top_w.process.returncode is None:
+                            self._last_ram_shed_at = now
+                            self._critical_ram_ticks = 0
+                            top_w.recycle_reason = f"Host RAM {host_ram_pct:.0f}%"
+                            top_w.append_log(
+                                f"Host RAM Critical ({host_ram_pct:.0f}%) — mengistirahatkan sementara tab terberat ({top_mb:.0f} MB) hingga RAM < {RAM_GUARD_RESUME_PCT:.0f}%."
+                            )
+                            self.push_event(
+                                "warn",
+                                f"Host RAM penuh ({host_ram_pct:.0f}%): recycle sementara akun #{top_aid} ({top_mb:.0f} MB) biar sistem tidak hang.",
+                                top_aid,
+                            )
+                            try:
+                                top_w.process.terminate()
+                            except Exception:
+                                pass
+                else:
+                    self._critical_ram_ticks = 0
+
                 # Auto-Failover & Auto-Recover for dead/suspended VPS Worker nodes
                 self.check_remote_failover()
             except Exception:
