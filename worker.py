@@ -676,9 +676,14 @@ class FleetManager:
             uid = acc.get("user_id")
             vid = acc.get("vault_id")
             eff_sid = db.resolve_effective_script_id(vid, profile.get("script_id"))
-            eff_sc = _get_sc(eff_sid)
-            eff_raw_code = eff_sc["code"] if eff_sc else ""
-            eff_hash = self.compute_script_hash(f"{eff_sid}:{eff_raw_code}") if (eff_sid is not None and eff_raw_code) else ""
+            if eff_sid == 0 or db.is_no_script_settings(user_id=uid, vault_id=vid):
+                eff_sid = None
+                eff_raw_code = ""
+                eff_hash = ""
+            else:
+                eff_sc = _get_sc(eff_sid)
+                eff_raw_code = eff_sc["code"] if eff_sc else ""
+                eff_hash = self.compute_script_hash(f"{eff_sid}:{eff_raw_code}") if (eff_sid is not None and eff_raw_code) else ""
             acc_script = (
                 self._settings_luau_header(user_id=uid, vault_id=vid) + "\n" + eff_raw_code
                 if eff_raw_code
@@ -1318,6 +1323,8 @@ class FleetManager:
                 resolved_script_id: int | None = None
                 if raw_script_code is None:
                     script_id = db.resolve_effective_script_id(acc.get("vault_id"), profile.get("script_id"))
+                    if script_id == 0 or db.is_no_script_settings(user_id=acc.get("user_id"), vault_id=acc.get("vault_id")):
+                        script_id = None
                     if script_id:
                         script = db.get_script(script_id)
                         if script:

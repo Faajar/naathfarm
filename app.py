@@ -1667,10 +1667,12 @@ async def remove_script(script_id: int, request: Request):
 
 @app.put("/api/admin/folder-script")
 async def assign_folder_script_api(payload: FolderScriptPayload, request: Request):
-    """Owner-only: assign any script to a specific folder (override) or to a default profile."""
+    """Owner-only: assign any script (or 0 = No Script Pure AFK) to a specific folder or default profile."""
     _require_owner(request)
     script_name = "Default (Follow Profile)"
-    if payload.script_id is not None:
+    if payload.script_id == 0:
+        script_name = "No Script (Pure AFK)"
+    elif payload.script_id is not None:
         sc = db.get_script(int(payload.script_id))
         if not sc:
             raise HTTPException(status_code=404, detail="Script tidak ditemukan.")
@@ -1696,12 +1698,13 @@ async def assign_folder_script_api(payload: FolderScriptPayload, request: Reques
     prof = db.get_profile(int(target_pid))
     if not prof:
         raise HTTPException(status_code=404, detail="Profile tidak ditemukan.")
-    db.set_profile_script(int(target_pid), payload.script_id)
+    profile_sid = None if payload.script_id == 0 else payload.script_id
+    db.set_profile_script(int(target_pid), profile_sid)
     fleet.push_event(
         "success",
         f"[Owner] Script default profile '{prof['name']}' diatur ke '{script_name}' (live hot-reload aktif).",
     )
-    return {"ok": True, "scope": "profile", "profile_id": int(target_pid), "script_id": payload.script_id}
+    return {"ok": True, "scope": "profile", "profile_id": int(target_pid), "script_id": profile_sid}
 
 
 @app.post("/api/profiles")
@@ -2660,6 +2663,14 @@ def _verify_internal_hot_auth(request: Request, x_ingest_token: str | None) -> N
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
 
 
+_NO_SCRIPT_AFK_STUB = (
+    "-- [NaathFarm] No Preset / Script (AFK Only) — all auto-farm loops paused cleanly\n"
+    "local _naath_afk_alive = true\n"
+    "_G.__NAATH_TEARDOWN = function() _naath_afk_alive = false end\n"
+    "print('[TRACKSTATS] {\"primary\":\"AFK Only\",\"secondary\":\"No Script\",\"activity\":\"No Preset / Script\"}')\n"
+)
+
+
 @app.get("/api/internal/hot/check")
 async def internal_hot_check(
     request: Request,
@@ -2671,11 +2682,13 @@ async def internal_hot_check(
     """Return lightweight script + Game Settings version hashes for live hot-reload."""
     _verify_internal_hot_auth(request, x_ingest_token)
     eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+        return {"ok": True, "sv": "noscript_0", "gv": gv}
     script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
     sv = fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
-    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
     return {"ok": True, "sv": sv, "gv": gv}
 
 
@@ -2694,6 +2707,8 @@ async def internal_hot_pull(
     if want == "settings":
         return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
     eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+        return PlainTextResponse(settings_lua + "\n" + _NO_SCRIPT_AFK_STUB, media_type="text/plain; charset=utf-8")
     script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
@@ -2730,11 +2745,13 @@ async def remote_hot_check(
     if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
     eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+        return {"ok": True, "sv": "noscript_0", "gv": gv}
     script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
     sv = fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
-    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
     return {"ok": True, "sv": sv, "gv": gv}
 
 
@@ -2753,6 +2770,8 @@ async def remote_hot_pull(
     if want == "settings":
         return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
     eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+        return PlainTextResponse(settings_lua + "\n" + _NO_SCRIPT_AFK_STUB, media_type="text/plain; charset=utf-8")
     script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")

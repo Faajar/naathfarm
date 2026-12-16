@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217h" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217i" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -824,6 +824,7 @@
 
       <div class="gs-presets-bar" id="gsPresetsBar">
         <span class="gs-presets-lbl">Preset</span>
+        <button type="button" class="gs-preset-pill" data-preset="none" onclick="applyGsPreset('none')" title="Turn off all auto-farm presets &amp; run AFK only (no script)">No Preset / Script</button>
         <button type="button" class="gs-preset-pill" data-preset="kaitun" onclick="applyGsPreset('kaitun')" title="4-Mythic Combo Banner Sniper">Kaitun v1</button>
         <button type="button" class="gs-preset-pill" data-preset="kaitun_v2" onclick="applyGsPreset('kaitun_v2')" title="Fast Power + Raid progression">Kaitun v2</button>
         <button type="button" class="gs-preset-pill" data-preset="endgame_farm" onclick="applyGsPreset('endgame_farm')" title="Equip Secret &amp; Divine team">Endgame</button>
@@ -2088,6 +2089,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217h"></script>
+  <script src="/static/app.js?v=20261217i"></script>
 </body>
 </html>

@@ -834,13 +834,35 @@ def set_vault_script(vault_id: int, script_id: int | None) -> bool:
         return cur.rowcount > 0
 
 
+_SAFE_KEEP_FEATURES = frozenset(
+    {
+        "keepShinyPets",
+        "keepSummonedSecretInBag",
+        "auctionSkipUpgradedGear",
+        "auctionSkipShinyPets",
+    }
+)
+
+
+def is_no_script_settings(user_id: int | None = None, vault_id: int | None = None) -> bool:
+    """True when Game Settings explicitly selects 'No Script (AFK Only)' with no active farm toggles."""
+    gs = get_game_settings(user_id=user_id, vault_id=vault_id)
+    mode = str((gs.get("options") or {}).get("mode") or "")
+    if mode != "No Script (AFK Only)":
+        return False
+    feats = gs.get("features") or {}
+    return not any(bool(v) for k, v in feats.items() if k not in _SAFE_KEEP_FEATURES)
+
+
 def resolve_effective_script_id(vault_id: int | None, fallback_script_id: int | None) -> int | None:
-    """Resolve folder-level Owner script override first, falling back to profile script_id."""
+    """Resolve folder-level Owner script override first (0 = explicit No Script), falling back to profile script_id."""
     if vault_id is not None:
         with get_conn() as conn:
             row = conn.execute("SELECT script_id FROM vaults WHERE id = ?", (int(vault_id),)).fetchone()
             if row and row["script_id"] is not None:
                 sid = int(row["script_id"])
+                if sid == 0:
+                    return 0
                 if conn.execute("SELECT 1 FROM scripts WHERE id = ?", (sid,)).fetchone():
                     return sid
     return int(fallback_script_id) if fallback_script_id is not None else None

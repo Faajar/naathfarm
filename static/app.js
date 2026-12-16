@@ -5281,6 +5281,26 @@ function copyColabSnippet() {
 // ---------- Game Settings PRO (8 Categorized Sections + Multi-Select Boss Chips) ----------
 
 const GS_PRESETS = {
+  none: {
+    label: "No Preset / Script (AFK Only)",
+    features: {
+      autoStory: false, autoHardNightmare: false, autoSummon: false, autoFreeSummon: false, smartBannerSniper: false,
+      autoBestTeam: false, autoLevelTeam: false, autoGear: false, autoUpgradeGear: false, autoLimitBreakGear: false,
+      autoReforgeGear: false, autoUnequipAboveCap: false, autoAwaken: false, autoCrest: false, autoSalvage: false,
+      smartSalvageLegend: false, autoPets: false, autoHatchEggs: false, autoFusePets: false, autoSellCommonPets: false,
+      smartSellLegendPets: false, keepShinyPets: true, autoClaim: false, autoMissions: false, autoDaily: false,
+      autoOfflineClaim: false, autoWorldBoss: false, autoOpenWbBags: false, autoRaid: false, raidAutoRepeat: false,
+      autoBossRush: false, autoElementalRush: false, autoArena: false, autoGuild: false, autoGuildBoss: false,
+      autoGuildDonate: false, autoTavern: false, tavernFreeReroll: false, autoRamen: false, autoBondFocus: false,
+      auto2xSpeed: false, keepAutoUltsOn: false, autoWaveStallReset: false, autoRedeemBuiltinCodes: false,
+      fightSecretBoss: false, useSecretDivine: false, keepSummonedSecretInBag: true, autoAuctionList: false,
+      autoAuctionClaimMail: false, auctionSpamWhenFull: false, auctionSkipUpgradedGear: true, auctionSkipShinyPets: true,
+    },
+    options: {
+      mode: "No Script (AFK Only)",
+    },
+    tuning: {},
+  },
   kaitun: {
     label: "Kaitun v1 (Combo Sniper)",
     features: {
@@ -5526,7 +5546,7 @@ const GS_SCHEMA = {
     {
       sec: "options", key: "mode", type: "select", title: "Farm Mode",
       desc: "Primary loop priority for active accounts.",
-      choices: ["Kaitun v1 (Combo Sniper)", "Kaitun v2 (Fast Power)", "Endgame Farm", "Fast Gems", "Fast Level (Infinity)", "Auto Balanced", "Story Push", "Infinite Wave", "Raid Focus", "Events & Rush", "Secret Hunt"],
+      choices: ["No Script (AFK Only)", "Kaitun v1 (Combo Sniper)", "Kaitun v2 (Fast Power)", "Endgame Farm", "Fast Gems", "Fast Level (Infinity)", "Auto Balanced", "Story Push", "Infinite Wave", "Raid Focus", "Events & Rush", "Secret Hunt"],
     },
     { sec: "features", key: "auto2xSpeed", type: "toggle", title: "2x Battle Speed", desc: "Keep 2x combat speed enabled." },
     { sec: "features", key: "keepAutoUltsOn", type: "toggle", title: "Auto Ultimates", desc: "Trigger ultimates automatically in fights." },
@@ -5982,6 +6002,7 @@ function discardGsChanges() {
 function detectActiveGsPreset() {
   if (!gsDraft) return null;
   const mode = String(gsDraft.options?.mode || "");
+  if (mode === "No Script (AFK Only)") return "none";
   if (mode.includes("Kaitun v1")) return "kaitun";
   if (mode.includes("Kaitun v2")) return "kaitun_v2";
   if (mode === "Endgame Farm") return "endgame_farm";
@@ -6105,11 +6126,12 @@ function getGsActiveScriptMeta() {
 
   const overrideScriptId = v && v.script_id != null ? Number(v.script_id) : null;
   const fallbackScriptId = targetProfile && targetProfile.script_id != null ? Number(targetProfile.script_id) : null;
-  const effectiveScriptId = overrideScriptId ?? fallbackScriptId;
-  const effectiveScript = effectiveScriptId != null
+  const effectiveScriptId = overrideScriptId !== null ? overrideScriptId : fallbackScriptId;
+  const isNoScript = effectiveScriptId === 0;
+  const effectiveScript = effectiveScriptId != null && effectiveScriptId > 0
     ? scripts.find((s) => Number(s.id) === effectiveScriptId) || null
     : null;
-  const fallbackScript = fallbackScriptId != null
+  const fallbackScript = fallbackScriptId != null && fallbackScriptId > 0
     ? scripts.find((s) => Number(s.id) === fallbackScriptId) || null
     : null;
 
@@ -6119,6 +6141,7 @@ function getGsActiveScriptMeta() {
     overrideScriptId,
     fallbackScriptId,
     effectiveScriptId,
+    isNoScript,
     effectiveScript,
     fallbackScript,
     scopeLabel: v ? `Folder: ${v.name}` : (targetProfile ? `Default (${targetProfile.name})` : "Default Profile"),
@@ -6148,7 +6171,7 @@ function syncGsOwnerScriptBar() {
   const scripts = state.scripts || [];
   const defaultLbl = meta.vault
     ? `Default (${meta.fallbackScript ? meta.fallbackScript.name : "Tanpa Script"})`
-    : "-- Tanpa Script --";
+    : "-- No Script (Pure AFK) --";
   const currentVal = meta.vault
     ? (meta.overrideScriptId != null ? String(meta.overrideScriptId) : "")
     : (meta.fallbackScriptId != null ? String(meta.fallbackScriptId) : "");
@@ -6157,6 +6180,7 @@ function syncGsOwnerScriptBar() {
     _lastGsQuickScriptKey = syncKey;
     sel.innerHTML =
       `<option value="">${escHtml(defaultLbl)}</option>` +
+      (meta.vault ? `<option value="0">-- No Script (Pure AFK) --</option>` : "") +
       scripts.map((s) => `<option value="${s.id}">#${s.id} · ${escHtml(s.name)}</option>`).join("");
     sel.value = currentVal;
   }
@@ -6182,8 +6206,8 @@ async function applyGsQuickScript(explicitScriptId = undefined) {
     await refreshOnce();
     syncGsOwnerScriptBar();
     renderGameSettings();
-    const chosen = script_id != null ? (state?.scripts || []).find((s) => Number(s.id) === script_id) : null;
-    const scLabel = chosen ? chosen.name : "Default Profile";
+    const chosen = script_id != null && script_id > 0 ? (state?.scripts || []).find((s) => Number(s.id) === script_id) : null;
+    const scLabel = script_id === 0 ? "No Script (Pure AFK)" : (chosen ? chosen.name : (meta.vault ? "Default Profile" : "No Script (Pure AFK)"));
     showToast(`Script ${meta.scopeLabel} → '${scLabel}' (hot-reload ~12s).`);
   } catch (err) {
     showToast(err.message, true);
@@ -6289,8 +6313,8 @@ function renderGsOwnerScriptsSection() {
   };
 
   const defaultLbl = meta.vault
-    ? `Default (${meta.fallbackScript ? `#${meta.fallbackScript.id} · ${meta.fallbackScript.name}` : "Tanpa Script"})`
-    : "-- Tanpa Script --";
+    ? `Default (${meta.fallbackScript ? `#${meta.fallbackScript.id} · ${meta.fallbackScript.name}` : "No Script"})`
+    : "-- No Script (Pure AFK) --";
   const selVal = meta.vault
     ? (meta.overrideScriptId != null ? String(meta.overrideScriptId) : "")
     : (meta.fallbackScriptId != null ? String(meta.fallbackScriptId) : "");
@@ -6308,13 +6332,14 @@ function renderGsOwnerScriptsSection() {
               </span>
             </div>
             <div class="gs-row-desc">
-              Script aktif: <strong style="color:var(--text);">${escHtml(meta.effectiveScript ? `#${meta.effectiveScript.id} · ${meta.effectiveScript.name}` : "Tanpa Script")}</strong>
+              Script aktif: <strong style="color:var(--text);">${escHtml(meta.isNoScript ? "No Script (Pure AFK)" : meta.effectiveScript ? `#${meta.effectiveScript.id} · ${meta.effectiveScript.name}` : "No Script (Pure AFK)")}</strong>
               · Perubahan otomatis hot-reload ke tab aktif (~12 detik) dan tidak terlihat oleh user biasa.
             </div>
           </div>
           <div class="gs-sc-assign-ctrls">
             <select id="gsSectionScriptSelect" class="gs-ctrl-select" style="min-width:240px;">
               <option value="">${escHtml(defaultLbl)}</option>
+              ${meta.vault ? `<option value="0" ${selVal === "0" ? "selected" : ""}>-- No Script (Pure AFK) --</option>` : ""}
               ${scripts
                 .map((s) => `<option value="${s.id}" ${selVal === String(s.id) ? "selected" : ""}>#${s.id} · ${escHtml(s.name)}</option>`)
                 .join("")}
