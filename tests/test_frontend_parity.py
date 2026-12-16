@@ -102,12 +102,20 @@ class FrontendParityTests(unittest.TestCase):
 
         imp_re = re.compile(r'import\s*\{([^}]+)\}\s*from\s*"([^"]+)"\s*;')
         exp_re = re.compile(r"^export\s+(?:(?:async\s+)?function|const|let|var)\s+([A-Za-z0-9_$]+)\b", re.M)
+        reexp_re = re.compile(r"^export\s*\{([^}]+)\}", re.M)
 
         exports_by_file: dict[str, set[str]] = {}
         graph: dict[str, set[str]] = {}
         for f in js_files:
             rel = f.relative_to(js_dir).as_posix()
-            exports_by_file[rel] = set(exp_re.findall(f.read_text(encoding="utf-8")))
+            txt = f.read_text(encoding="utf-8")
+            exps = set(exp_re.findall(txt))
+            for block in reexp_re.findall(txt):
+                for s in block.split(","):
+                    name = s.strip().split(" as ")[-1].strip()
+                    if name:
+                        exps.add(name)
+            exports_by_file[rel] = exps
             graph[rel] = set()
 
         for f in js_files:
@@ -167,8 +175,8 @@ const imp = (rel) => import(pathToFileURL(path.join(base, rel)).href);
 const mods = [
   "state.js", "format.js", "api.js", "components.js",
   "games/apl.js", "games/choptree.js",
-  "navigation.js", "auth.js", "dashboard.js", "trackstats.js",
-  "accounts.js", "settings.js", "proxies.js", "trade.js",
+  "navigation.js", "auth.js", "dashboard.js", "trackstats_modals.js", "trackstats.js",
+  "accounts.js", "settings_schema.js", "settings.js", "proxies.js", "trade.js",
   "owner_tools.js", "websocket.js", "events.js", "bindings.js", "main.js",
 ];
 for (const m of mods) await imp(m);

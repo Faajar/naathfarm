@@ -23,73 +23,24 @@ from config import (
 )
 import db
 from proxy_bridge import SmartProxyBridge, expand_gateway_template, test_proxy_health
+from runtime_guards import (
+    CPU_GUARD_HIGH_PCT,
+    CPU_GUARD_RESUME_PCT,
+    FATAL_ERROR_MARKERS,
+    MAX_TRANSIENT_RETRIES,
+    OOM_EXIT_CODES,
+    RAM_GUARD_HIGH_PCT,
+    RAM_GUARD_RESUME_PCT,
+    RAM_SHED_CRITICAL_PCT,
+    TAB_MAX_RAM_MB,
+    TRACKSTATS_PREFIX,
+    classify_issue_reason,
+    compute_reconnect_backoff,
+    is_fatal_account_error,
+)
 from vault import CookieVault
 
-TRACKSTATS_PREFIX = "[TRACKSTATS]"
 LOGS_DIR = SCRIPTS_DIR.parent / "logs"
-FATAL_ERROR_MARKERS = (
-    "http 401",
-    "unauthorized",
-    "invalid cookie",
-    "could not verify the account session",
-    "account_authenticated\": false",
-    "account_challenge_required",
-    "challenge_required",
-    "captcha",
-    "two_step",
-    "two-step",
-    "facelock",
-    "face_lock",
-    "security_question",
-    "security_lock",
-    "account_locked",
-    "account locked",
-    "moderated",
-    "banned",
-    "terminated",
-    "account_deleted",
-    "error 280",
-    "out of date",
-)
-
-# Auto-Reconnect & Resource Protection Watchdog defaults (overridable via env vars)
-RAM_GUARD_HIGH_PCT = float(os.environ.get("NAATH_RAM_GUARD_PCT", "90.0"))
-RAM_GUARD_RESUME_PCT = float(os.environ.get("NAATH_RAM_RESUME_PCT", "85.0"))
-CPU_GUARD_HIGH_PCT = float(os.environ.get("NAATH_CPU_GUARD_PCT", "93.0"))
-CPU_GUARD_RESUME_PCT = float(os.environ.get("NAATH_CPU_RESUME_PCT", "88.0"))
-RAM_SHED_CRITICAL_PCT = float(os.environ.get("NAATH_RAM_SHED_PCT", "95.0"))
-TAB_MAX_RAM_MB = float(os.environ.get("NAATH_TAB_MAX_RAM_MB", "380.0"))
-MAX_TRANSIENT_RETRIES = int(os.environ.get("NAATH_MAX_RECONNECT_RETRIES", "20"))
-OOM_EXIT_CODES = {-9, 137, -1073741819, 3221225477, -1073741571, 3221225725}
-_RECONNECT_BACKOFF_STEPS = (5.0, 10.0, 20.0, 35.0, 60.0)
-
-
-def is_fatal_account_error(err_msg: str) -> bool:
-    """True only for non-recoverable account/auth errors (banned, expired cookie, captcha, 2FA, facelock)."""
-    if not err_msg:
-        return False
-    code, _ = classify_issue_reason(err_msg)
-    if code in ("facelock", "2fa", "captcha", "banned", "expired"):
-        return True
-    low = err_msg.lower()
-    return any(
-        m in low
-        for m in (
-            "account_authenticated\": false",
-            "error 280",
-            "out of date",
-            "security_question",
-        )
-    )
-
-
-def compute_reconnect_backoff(attempt: int, exit_code: int | None = None) -> float:
-    """Exponential backoff (5s -> 10s -> 20s -> 35s -> 60s) + jitter; extra cooldown on OOM kills."""
-    idx = max(0, min(attempt - 1, len(_RECONNECT_BACKOFF_STEPS) - 1))
-    wait_s = _RECONNECT_BACKOFF_STEPS[idx] + random.uniform(0.5, 3.5)
-    if exit_code in OOM_EXIT_CODES:
-        wait_s += 15.0
-    return round(wait_s, 1)
 
 
 @dataclass
@@ -124,28 +75,6 @@ class ManagedWorker:
 
 
 _PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
-
-
-def classify_issue_reason(last_error: str, activity: str = "") -> tuple[str, str]:
-    """Classify a Roblox/Rove failure into a clear (code, label) indicator."""
-    raw = f"{last_error or ''} {activity or ''}".lower()
-    if any(k in raw for k in ("facelock", "face_lock", "persona", "biometric", "age_verification", "id_verification", "identity_verification", "security_lock", "account_locked", "account locked")):
-        return "facelock", "Facelock"
-    if any(k in raw for k in ("twostep", "two-step", "two_step", "2fa", "authenticator")):
-        return "2fa", "2FA Required"
-    if any(k in raw for k in ("account_challenge_required", "challenge", "captcha", "arkose", "funcaptcha", "verify your account")):
-        return "captcha", "Captcha"
-    if any(k in raw for k in ("moderated", "banned", "terminated", "account_deleted", "account deleted", "warned")):
-        return "banned", "Banned"
-    if any(k in raw for k in ("expired", "http 401", "401", "unauthorized", "could not verify the account session", "invalid cookie", "invalid_credentials", "authentication_failed", "cookie tidak valid")):
-        return "expired", "Cookie Expired"
-    if any(k in raw for k in ("https request failed", "proxy", "timed out", "timeout", "connection", "socket", "dns", "eof", "reset", "network")):
-        return "proxy", "Proxy Error"
-    if any(k in raw for k in ("private instance", "server is full", "restricted", "cannot join")):
-        return "server", "Server Closed"
-    if any(k in raw for k in ("kicked", "disconnect", "same account launched", "code 273", "code 267", "server closed")):
-        return "kicked", "Disconnected"
-    return "error", "Issue"
 
 
 def resolve_roblox_username_from_cookie(cookie: str, proxy_url: str | None = None) -> tuple[str | None, int | None]:

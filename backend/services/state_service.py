@@ -8,8 +8,8 @@ from backend.runtime import get_runtime
 from backend.services.auth_service import public_user
 from backend.services.trackstats_service import aggregate_trackstats
 import db
+from runtime_guards import classify_issue_reason
 import urnetwork
-from worker import classify_issue_reason
 
 
 def _build_countries_summary(

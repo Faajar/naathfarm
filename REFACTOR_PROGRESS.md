@@ -9,8 +9,8 @@
 | **Phase 1** | Frontend ES Modules (`static/js/`) & modular CSS (`static/css/`) | **DONE** | `16/16` unittest passing in `2.40s` (`node --check`, zero circular imports, 167 inline handlers bound, Node ESM runtime + unit checks, CSS brace & import parity) |
 | **Phase 2** | Backend FastAPI modular architecture (`backend/` routers, services, schemas, deps) | **DONE** | `16/16` unittest passing in `2.51s` (all 83 routes verified, `POST/PUT /api/vaults` restored, RBAC/WS/Hot-Reload verified, `0` circular imports across 61 Python modules) |
 | **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **DONE** | `18/18` unittest passing in `2.51s` (all 66 `db` functions preserved, single `init_db()` verified, non-destructive legacy DB migration verified, AES-256-GCM compatibility verified) |
-| **Phase 4** | Cross-cutting modularity & separation of concerns | **PENDING** | — |
-| **Phase 5** | Code quality, dead-code/unused-import cleanup, typing & logging | **PENDING** | — |
+| **Phase 4** | Cross-cutting modularity & separation of concerns | **DONE** | `18/18` unittest passing in `2.63s` (`runtime_guards.py` extracted, `settings_schema.js` & `trackstats_modals.js` isolated, `state_service.py` decoupled from `worker.py`) |
+| **Phase 5** | Code quality, dead-code/unused-import cleanup, typing & logging | **DONE** | `0` unused top-level imports across 85 Python files, standardized `backend/logging_config.py`, typed backend/database/guard modules |
 | **Phase 6** | Full parity audit, circular-dependency check, final documentation (`ARCHITECTURE.md`, `README.md`, `REFACTOR_REPORT.md`) | **PENDING** | — |
 
 ## Phase Log
@@ -45,3 +45,9 @@
   - Core: `database/connection.py` (WAL + foreign keys + auto-rollback/close + dynamic path binding), `database/defaults.py`, `database/schema.py` (canonical 13-table DDL resolving KI-01), `database/migrations.py` (non-destructive legacy migrations + idempotent seeding), `database/serializers.py`.
   - Repositories (`database/repositories/`): `accounts.py`, `games.py`, `vaults.py`, `scripts.py`, `profiles.py` (resolving KI-06 transparently), `settings.py`, `proxies.py`, `providers.py`, `users.py`.
 - Verified single-call `init_db()` idempotency, non-destructive upgrade of a synthetic legacy pre-`user_id` SQLite database, AES-256-GCM encryption compatibility, and full `unittest` suite (`18/18` OK).
+
+### Phase 4 & Phase 5 — Completed
+- Extracted duplicated worker watchdog thresholds, fatal-auth markers, issue classification (`classify_issue_reason`), and OOM exponential reconnect backoff (`compute_reconnect_backoff`) shared by `worker.py` and `vps_worker.py` into a pure, zero-dependency module `runtime_guards.py`.
+- Decoupled `backend/services/state_service.py` from `worker.py` by importing `classify_issue_reason` directly from `runtime_guards.py`.
+- Separated declarative Game Settings presets/schema (`static/js/settings_schema.js`) from UI logic (`static/js/settings.js`), and isolated TrackStats breakdown/inventory modals (`static/js/trackstats_modals.js`) from main TrackStats rendering (`static/js/trackstats.js`).
+- Removed verified unused imports (`shutil`, `sys` in `vps_worker.py`), verified `0` remaining unused top-level imports across all Python modules, and verified `18/18` tests passing.
