@@ -7044,55 +7044,111 @@ async function clearAllProxies(poolType = "custom") {
 
 // ---------- Auto-Trade Hub ----------
 
-const TRADE_FILTER_DEFS = [
-  { key: "secret_units", label: "Secret Units" },
-  { key: "mythic_units", label: "Mythic Units" },
-  { key: "secret_divine_gear", label: "Secret / Divine Gear" },
-  { key: "mythic_gear", label: "Mythic Gear" },
-  { key: "legendary_pets", label: "Legendary+ Pets" },
-  { key: "shiny_pets", label: "Shiny Pets" },
-  { key: "pet_eggs", label: "Pet Eggs" },
-  { key: "beast_eggs", label: "Beast Eggs" },
-  { key: "wb_bags", label: "WB Bags" },
-  { key: "mythic_tokens", label: "Mythic Tokens" },
-];
-
-let tradeFiltersDraft = {
-  secret_units: true,
-  mythic_units: false,
-  secret_divine_gear: true,
-  mythic_gear: false,
-  legendary_pets: true,
-  shiny_pets: true,
-  pet_eggs: true,
-  beast_eggs: true,
-  wb_bags: true,
-  mythic_tokens: true,
+const TRADE_FILTER_DEFS_BY_MODE = {
+  animepixel: [
+    { key: "secret_units", label: "Secret Units", def: true },
+    { key: "mythic_units", label: "Mythic Units", def: false },
+    { key: "secret_divine_gear", label: "Secret / Divine Gear", def: true },
+    { key: "mythic_gear", label: "Mythic Gear", def: false },
+    { key: "legendary_pets", label: "Legendary+ Pets", def: true },
+    { key: "shiny_pets", label: "Shiny Pets", def: true },
+    { key: "pet_eggs", label: "Pet Eggs", def: true },
+    { key: "beast_eggs", label: "Beast Eggs", def: true },
+    { key: "wb_bags", label: "WB Bags", def: true },
+    { key: "mythic_tokens", label: "Mythic Tokens", def: true },
+  ],
+  choptree: [
+    { key: "eggs", label: "Eggs", def: true },
+    { key: "pets_mounts", label: "Pets & Mounts", def: true },
+    { key: "mutated_fruits", label: "Mutated Fruits (Choco / Gold)", def: true },
+    { key: "mythic_fruits", label: "Mythic+ Fruits", def: true },
+    { key: "event_items", label: "Event / Christmas Items", def: true },
+    { key: "cash", label: "Cash / Coins", def: false },
+  ],
+  universal: [
+    { key: "pets", label: "Pets & Units", def: true },
+    { key: "items", label: "Rare Items", def: true },
+    { key: "currency", label: "Currency / Cash", def: false },
+  ],
 };
+
+let tradeFiltersByMode = {
+  animepixel: Object.fromEntries(TRADE_FILTER_DEFS_BY_MODE.animepixel.map((f) => [f.key, f.def])),
+  choptree: Object.fromEntries(TRADE_FILTER_DEFS_BY_MODE.choptree.map((f) => [f.key, f.def])),
+  universal: Object.fromEntries(TRADE_FILTER_DEFS_BY_MODE.universal.map((f) => [f.key, f.def])),
+};
+let tradeSelectedPlaceId = 127888232241302;
 let _tradeSelectSig = "";
+let _tradeGameSig = "";
+let _tradeScriptSig = "";
+
+function getTradeGamesList() {
+  const all = (state?.games || []).filter((g) => Number(g.place_id || 0) > 0);
+  if (all.length > 0) return all;
+  return [
+    { id: 1, name: "Anime Pixel Legends", place_id: 127888232241302, mode: "animepixel" },
+    { id: 3, name: "Chop a Tree and Grow an Egg", place_id: 86473586185495, mode: "universal" },
+  ];
+}
+
+function getSelectedTradeGame() {
+  const list = getTradeGamesList();
+  return list.find((g) => Number(g.place_id) === Number(tradeSelectedPlaceId)) || list[0];
+}
+
+function getTradeModeKey(game) {
+  if (!game) return "animepixel";
+  if (game.mode === "animepixel" || Number(game.place_id) === 127888232241302) return "animepixel";
+  if (isChopTreeGame(game)) return "choptree";
+  return "universal";
+}
+
+function onTradeGameChange() {
+  const sel = document.getElementById("tradeGameSelect");
+  if (sel && sel.value) {
+    tradeSelectedPlaceId = Number(sel.value) || 127888232241302;
+  }
+  _tradeSelectSig = "";
+  const hint = document.getElementById("tradeQuietHint");
+  if (hint) {
+    hint.innerHTML = `Leave blank to auto-pick a quiet public server, or paste a Roblox Private Server link (<code>roblox.com/share?...</code>) or Job ID.`;
+  }
+  const jidInp = document.getElementById("tradeJobIdInput");
+  if (jidInp) jidInp.value = "";
+  renderTradeView();
+}
 
 function toggleTradeFilter(key) {
-  tradeFiltersDraft[key] = !tradeFiltersDraft[key];
+  const modeKey = getTradeModeKey(getSelectedTradeGame());
+  if (!tradeFiltersByMode[modeKey]) tradeFiltersByMode[modeKey] = {};
+  tradeFiltersByMode[modeKey][key] = !tradeFiltersByMode[modeKey][key];
   renderTradeFilterChips();
 }
 
 function renderTradeFilterChips() {
   const box = document.getElementById("tradeFilterChips");
   if (!box) return;
-  const html = TRADE_FILTER_DEFS.map((f) => {
-    const on = !!tradeFiltersDraft[f.key];
-    return `<button type="button" class="gs-chip ${on ? "active" : ""}" onclick="toggleTradeFilter('${f.key}')">${escHtml(f.label)}</button>`;
-  }).join("");
+  const modeKey = getTradeModeKey(getSelectedTradeGame());
+  const defs = TRADE_FILTER_DEFS_BY_MODE[modeKey] || TRADE_FILTER_DEFS_BY_MODE.universal;
+  const draft = tradeFiltersByMode[modeKey] || {};
+  const html = defs
+    .map((f) => {
+      const on = !!draft[f.key];
+      return `<button type="button" class="gs-chip ${on ? "active" : ""}" onclick="toggleTradeFilter('${f.key}')">${escHtml(f.label)}</button>`;
+    })
+    .join("");
   patchHtmlKeepScroll(box, html, "tradeFilterChips");
 }
 
 function updateTradeSenderHint() {
   const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
   const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
+  const game = getSelectedTradeGame();
   const accounts = state?.accounts || [];
   const eligible = accounts.filter((a) => {
     if (a.id === recId) return false;
-    if (folderVal && String(a.vault_id) !== folderVal) return false;
+    if (folderVal) return String(a.vault_id) === folderVal;
+    if (game && game.id && a.game_id) return Number(a.game_id) === Number(game.id);
     return true;
   });
   const el = document.getElementById("tradeSenderCountHint");
@@ -7101,11 +7157,88 @@ function updateTradeSenderHint() {
 
 function renderTradeView() {
   if (!state) return;
+
+  // Populate Game Selector
+  const tradeGames = getTradeGamesList();
+  const gameSel = document.getElementById("tradeGameSelect");
+  const gSig = tradeGames.map((g) => `${g.id}:${g.place_id}:${g.name}`).join("|");
+  if (gameSel && gSig !== _tradeGameSig) {
+    _tradeGameSig = gSig;
+    if (!tradeGames.some((g) => Number(g.place_id) === Number(tradeSelectedPlaceId))) {
+      tradeSelectedPlaceId = Number(tradeGames[0]?.place_id || 127888232241302);
+    }
+    gameSel.innerHTML = tradeGames
+      .map((g) => `<option value="${g.place_id}">${escHtml(g.name)}</option>`)
+      .join("");
+  }
+  if (gameSel && String(gameSel.value) !== String(tradeSelectedPlaceId)) {
+    gameSel.value = String(tradeSelectedPlaceId);
+  }
+
+  const activeTradeGame = getSelectedTradeGame();
+  const modeKey = getTradeModeKey(activeTradeGame);
   renderTradeFilterChips();
+
+  // Dynamic Protect label & subtitle per game
+  setTxt(
+    "tradeProtectTeamLabel",
+    modeKey === "choptree"
+      ? "Protect equipped axe, active mount & favorite pets"
+      : modeKey === "animepixel"
+      ? "Protect active team, equipped gear & equipped pet"
+      : "Protect equipped / favorite items"
+  );
+  setTxt(
+    "tradePageSub",
+    modeKey === "choptree"
+      ? "Transfer Eggs, Pets, Mounts, Mutated Fruits, and Event Items into one Receiver on a quiet Chop a Tree server."
+      : "Consolidate units, gear, pets, and bags into one receiver on a quiet server."
+  );
+
+  const tr = state.trade || { status: "idle", active: false, logs: [], installed_places: [127888232241302] };
+  const installedPlaces = Array.isArray(tr.installed_places) ? tr.installed_places.map(Number) : [127888232241302];
+  const hasBuiltInScript = installedPlaces.includes(Number(activeTradeGame.place_id));
+
+  // Owner custom Receiver/Sender script selector for games without built-in trade scripts
+  const customRow = document.getElementById("tradeCustomScriptsRow");
+  const noticeEl = document.getElementById("tradeScriptNotice");
+  const showCustomScripts = isOwner && !hasBuiltInScript;
+  customRow?.classList.toggle("hidden", !showCustomScripts);
+  if (showCustomScripts) {
+    const scripts = state.scripts || [];
+    const sSig = scripts.map((s) => `${s.id}:${s.name}`).join("|");
+    const recScSel = document.getElementById("tradeReceiverScriptSelect");
+    const sndScSel = document.getElementById("tradeSenderScriptSelect");
+    if (sSig !== _tradeScriptSig && recScSel && sndScSel) {
+      _tradeScriptSig = sSig;
+      const opts =
+        `<option value="">-- Pilih Script --</option>` +
+        scripts.map((s) => `<option value="${s.id}">#${s.id} ${escHtml(s.name)}</option>`).join("");
+      const prevR = recScSel.value;
+      const prevS = sndScSel.value;
+      recScSel.innerHTML = opts;
+      sndScSel.innerHTML = opts;
+      if (prevR) recScSel.value = prevR;
+      if (prevS) sndScSel.value = prevS;
+    }
+  }
+  if (noticeEl) {
+    if (!hasBuiltInScript) {
+      noticeEl.classList.remove("hidden");
+      noticeEl.innerHTML = isOwner
+        ? `<strong>${escHtml(activeTradeGame.name)}</strong> belum punya file <code>scripts/choptree_trade_receiver.luau</code> &amp; <code>choptree_trade_sender.luau</code>. Pilih Receiver &amp; Sender script di atas (atau simpan file-nya di folder <code>scripts/</code>) sebelum klik Start.`
+        : `Auto-Trade untuk <strong>${escHtml(activeTradeGame.name)}</strong> menunggu Owner memasang Receiver &amp; Sender script.`;
+    } else {
+      noticeEl.classList.add("hidden");
+    }
+  }
 
   const accounts = state.accounts || [];
   const vaults = state.vaults || [];
-  const sig = `${accounts.map((a) => `${a.id}:${a.label}:${a.vault_id}`).join(",")}|${vaults.map((v) => `${v.id}:${v.name}`).join(",")}`;
+  const gameVaults = vaults.filter((v) => !activeTradeGame?.id || !v.game_id || Number(v.game_id) === Number(activeTradeGame.id));
+  const gameAccounts = accounts.filter((a) => !activeTradeGame?.id || !a.game_id || Number(a.game_id) === Number(activeTradeGame.id));
+  const recPool = gameAccounts.length > 0 ? gameAccounts : accounts;
+  const sig = `${activeTradeGame.place_id}|${recPool.map((a) => `${a.id}:${a.label}:${a.vault_id}`).join(",")}|${gameVaults.map((v) => `${v.id}:${v.name}:${v.total_accounts}`).join(",")}`;
 
   const recSel = document.getElementById("tradeReceiverSelect");
   const fldSel = document.getElementById("tradeFolderSelect");
@@ -7114,26 +7247,30 @@ function renderTradeView() {
     const prevRec = recSel.value;
     const prevFld = fldSel.value;
     recSel.innerHTML =
-      accounts.length > 0
-        ? accounts
+      recPool.length > 0
+        ? recPool
             .map((a) => {
               const vName = vaults.find((v) => v.id === a.vault_id)?.name || "Main";
               return `<option value="${a.id}">${escHtml(a.label)} (${escHtml(vName)})</option>`;
             })
             .join("")
-        : `<option value="">No accounts added</option>`;
-    if (prevRec && accounts.some((a) => String(a.id) === prevRec)) recSel.value = prevRec;
+        : `<option value="">No accounts in ${escHtml(activeTradeGame.name)}</option>`;
+    if (prevRec && recPool.some((a) => String(a.id) === prevRec)) recSel.value = prevRec;
 
+    const totalInGame = gameAccounts.length;
     fldSel.innerHTML =
-      `<option value="">All Folders (${accounts.length})</option>` +
-      vaults
+      `<option value="">All ${escHtml(activeTradeGame.name)} Folders (${totalInGame})</option>` +
+      gameVaults
         .map((v) => `<option value="${v.id}">${escHtml(v.name)} (${v.total_accounts || 0})</option>`)
         .join("");
-    if (prevFld && vaults.some((v) => String(v.id) === prevFld)) fldSel.value = prevFld;
+    if (prevFld && gameVaults.some((v) => String(v.id) === prevFld)) {
+      fldSel.value = prevFld;
+    } else if (gameVaults.length === 1) {
+      fldSel.value = String(gameVaults[0].id);
+    }
   }
   updateTradeSenderHint();
 
-  const tr = state.trade || { status: "idle", active: false, logs: [] };
   const isActive = !!tr.active;
 
   // Toggle Start / Stop buttons
@@ -7164,7 +7301,8 @@ function renderTradeView() {
     if (tr.receiver_label) {
       const rName = tr.receiver_username ? `@${tr.receiver_username}` : tr.receiver_label;
       const jShort = tr.job_id ? ` · Job ${tr.job_id.slice(0, 10)}…` : "";
-      metaEl.textContent = `Receiver: ${rName}${jShort}`;
+      const gName = tradeGames.find((g) => Number(g.place_id) === Number(tr.place_id))?.name;
+      metaEl.textContent = `${gName ? `${gName} · ` : ""}Receiver: ${rName}${jShort}`;
     } else {
       metaEl.textContent = "No active trade session";
     }
@@ -7176,10 +7314,6 @@ function renderTradeView() {
   const failCnt = Number(tr.failed_count || 0);
   const itemsCnt = Number(tr.total_items_sent || 0);
 
-  const setTxt = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = val;
-  };
   setTxt("tradeKpiQueued", queued);
   setTxt("tradeKpiActive", activeCnt);
   setTxt("tradeKpiDone", doneCnt);
@@ -7224,16 +7358,18 @@ function renderTradeView() {
 async function findQuietTradeServer() {
   const btn = document.getElementById("btnFindQuietSrv");
   const hint = document.getElementById("tradeQuietHint");
+  const game = getSelectedTradeGame();
+  const placeId = Number(game?.place_id || 127888232241302);
   if (btn) {
     btn.disabled = true;
     btn.textContent = "Searching…";
   }
   try {
-    const srv = await api("/api/trade/quiet-server?place_id=127888232241302");
+    const srv = await api(`/api/trade/quiet-server?place_id=${placeId}`);
     const inp = document.getElementById("tradeJobIdInput");
     if (inp) inp.value = srv.job_id || "";
     if (hint) {
-      hint.textContent = `Quiet server found: ${srv.playing}/${srv.max_players} players online (${(srv.job_id || "").slice(0, 12)}…).`;
+      hint.textContent = `Quiet ${game?.name || ""} server found: ${srv.playing}/${srv.max_players} players online (${(srv.job_id || "").slice(0, 12)}…).`;
     }
     showToast(`Found quiet server (${srv.playing}/${srv.max_players} players).`);
   } catch (err) {
@@ -7247,6 +7383,9 @@ async function findQuietTradeServer() {
 }
 
 async function startTradeSweep() {
+  const game = getSelectedTradeGame();
+  const place_id = Number(game?.place_id || 127888232241302);
+  const modeKey = getTradeModeKey(game);
   const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
   if (!recId) return showToast("Select a Receiver account first.", true);
   const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
@@ -7255,22 +7394,26 @@ async function startTradeSweep() {
   const manual_job_id = (document.getElementById("tradeJobIdInput")?.value || "").trim();
   const protect_team = !!document.getElementById("tradeProtectTeam")?.checked;
   const resume_farming = !!document.getElementById("tradeResumeFarm")?.checked;
+  const recScriptVal = document.getElementById("tradeReceiverScriptSelect")?.value || "";
+  const sndScriptVal = document.getElementById("tradeSenderScriptSelect")?.value || "";
 
-  const filters = { ...tradeFiltersDraft, protect_team };
+  const filters = { ...(tradeFiltersByMode[modeKey] || {}), protect_team };
   try {
     await api("/api/trade/start", {
       method: "POST",
       body: JSON.stringify({
         receiver_account_id: recId,
         vault_id,
-        place_id: 127888232241302,
+        place_id,
         filters,
         batch_size,
         manual_job_id,
         resume_farming,
+        receiver_script_id: recScriptVal ? Number(recScriptVal) : null,
+        sender_script_id: sndScriptVal ? Number(sndScriptVal) : null,
       }),
     });
-    showToast("Auto-Trade sweep started! Booting Receiver…");
+    showToast(`Auto-Trade sweep started (${game?.name || place_id})! Booting Receiver…`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);

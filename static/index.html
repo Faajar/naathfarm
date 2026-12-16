@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217c" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217e" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -1487,7 +1487,7 @@
       <div class="ws-ts-header" style="margin-bottom:16px;">
         <div>
           <h1 class="ws-ts-title">Auto-Trade</h1>
-          <p class="ws-ts-sub">Consolidate units, gear, pets, and bags into one receiver on a quiet server.</p>
+          <p class="ws-ts-sub" id="tradePageSub">Consolidate units, eggs, fruits, pets, and loot into one receiver on a quiet server.</p>
         </div>
         <div class="btn-group">
           <button class="btn btn-cyan btn-sm" id="btnStartTradeTop" onclick="startTradeSweep()">Start Trade Sweep</button>
@@ -1541,9 +1541,21 @@
               </div>
               <div class="field">
                 <label>Game</label>
-                <input type="text" value="Anime Pixel Legends" disabled style="opacity:0.8;" />
+                <select id="tradeGameSelect" onchange="onTradeGameChange()"></select>
               </div>
             </div>
+
+            <div id="tradeCustomScriptsRow" class="form-row-2 hidden">
+              <div class="field">
+                <label>Receiver Script <span class="muted-xs">(Owner)</span></label>
+                <select id="tradeReceiverScriptSelect"></select>
+              </div>
+              <div class="field">
+                <label>Sender Script <span class="muted-xs">(Owner)</span></label>
+                <select id="tradeSenderScriptSelect"></select>
+              </div>
+            </div>
+            <div id="tradeScriptNotice" class="muted-xs hidden" style="padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.28);color:#fde68a;"></div>
 
             <div class="field">
               <label>Items to Transfer</label>
@@ -1553,7 +1565,7 @@
             <div class="nf-trade-toggles">
               <label class="checkbox-label">
                 <input type="checkbox" id="tradeProtectTeam" checked />
-                <span>Protect active team, equipped gear &amp; equipped pet</span>
+                <span id="tradeProtectTeamLabel">Protect active team, equipped gear &amp; equipped pet</span>
               </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="tradeResumeFarm" checked />
@@ -2015,6 +2027,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217d"></script>
+  <script src="/static/app.js?v=20261217e"></script>
 </body>
 </html>

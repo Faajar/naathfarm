@@ -17,6 +17,17 @@ SCRIPTS_REPO_DIR = Path(__file__).resolve().parent / "scripts"
 RECEIVER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_receiver.luau"
 SENDER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_sender.luau"
 
+GAME_TRADE_SCRIPTS: dict[int, tuple[Path, Path]] = {
+    127888232241302: (
+        SCRIPTS_REPO_DIR / "apl_trade_receiver.luau",
+        SCRIPTS_REPO_DIR / "apl_trade_sender.luau",
+    ),
+    86473586185495: (
+        SCRIPTS_REPO_DIR / "choptree_trade_receiver.luau",
+        SCRIPTS_REPO_DIR / "choptree_trade_sender.luau",
+    ),
+}
+
 DEFAULT_TRADE_FILTERS: dict[str, bool] = {
     "secret_units": True,
     "mythic_units": False,
@@ -30,6 +41,61 @@ DEFAULT_TRADE_FILTERS: dict[str, bool] = {
     "mythic_tokens": True,
     "protect_team": True,
 }
+
+CHOPTREE_DEFAULT_TRADE_FILTERS: dict[str, bool] = {
+    "eggs": True,
+    "pets_mounts": True,
+    "mutated_fruits": True,
+    "mythic_fruits": True,
+    "event_items": True,
+    "cash": False,
+    "protect_team": True,
+}
+
+
+def get_installed_trade_places() -> list[int]:
+    ready: list[int] = []
+    for pid, (rec_p, snd_p) in GAME_TRADE_SCRIPTS.items():
+        if rec_p.is_file() and snd_p.is_file():
+            ready.append(pid)
+    return ready
+
+
+def resolve_trade_scripts(
+    place_id: int,
+    receiver_script_id: int | None = None,
+    sender_script_id: int | None = None,
+) -> tuple[str, str]:
+    """Resolve (receiver_luau, sender_luau) from custom DB script IDs or game-specific files."""
+    rec_code: str | None = None
+    snd_code: str | None = None
+
+    if receiver_script_id:
+        s = db.get_script(int(receiver_script_id))
+        if not s or not (s.get("code") or "").strip():
+            raise ValueError(f"Receiver script #{receiver_script_id} tidak ditemukan atau kosong.")
+        rec_code = str(s["code"])
+    if sender_script_id:
+        s = db.get_script(int(sender_script_id))
+        if not s or not (s.get("code") or "").strip():
+            raise ValueError(f"Sender script #{sender_script_id} tidak ditemukan atau kosong.")
+        snd_code = str(s["code"])
+
+    pair = GAME_TRADE_SCRIPTS.get(int(place_id))
+    if rec_code is None and pair and pair[0].is_file():
+        rec_code = pair[0].read_text(encoding="utf-8")
+    if snd_code is None and pair and pair[1].is_file():
+        snd_code = pair[1].read_text(encoding="utf-8")
+
+    if not rec_code or not snd_code:
+        if int(place_id) == 86473586185495:
+            raise ValueError(
+                "Script Auto-Trade untuk Chop a Tree belum terpasang. Pilih Receiver & Sender script di panel Auto-Trade atau simpan scripts/choptree_trade_receiver.luau & scripts/choptree_trade_sender.luau."
+            )
+        raise ValueError(
+            f"Belum ada script Auto-Trade untuk Place {place_id}. Pilih Receiver & Sender script custom di panel Auto-Trade."
+        )
+    return rec_code, snd_code
 
 
 _QUIET_SRV_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
@@ -86,6 +152,8 @@ class TradeJob:
     filters: dict[str, bool]
     batch_size: int = 3
     resume_farming: bool = True
+    receiver_script_code: str = ""
+    sender_script_code: str = ""
     target_job_id: str = ""
     private_link: str = ""
     receiver_user_id: int = 0
@@ -133,6 +201,7 @@ class TradeJob:
             "completed": self.completed[-20:],
             "failed": self.failed[-20:],
             "logs": list(self.logs)[:40],
+            "installed_places": get_installed_trade_places(),
         }
 
 
@@ -165,6 +234,7 @@ class TradeHubManager:
                 "completed": [],
                 "failed": [],
                 "logs": [],
+                "installed_places": get_installed_trade_places(),
             }
         return job.to_dict()
 
@@ -182,7 +252,14 @@ class TradeHubManager:
         batch_size: int = 3,
         manual_job_id: str = "",
         resume_farming: bool = True,
+        receiver_script_id: int | None = None,
+        sender_script_id: int | None = None,
     ) -> dict[str, Any]:
+        rec_code, snd_code = resolve_trade_scripts(
+            place_id=place_id,
+            receiver_script_id=receiver_script_id,
+            sender_script_id=sender_script_id,
+        )
         await self.stop_sweep(user_id)
 
         rec = db.get_account_with_secret(receiver_account_id)
@@ -193,7 +270,8 @@ class TradeHubManager:
         if not senders:
             raise ValueError("No sender accounts selected (at least 1 account other than Receiver is required).")
 
-        merged_filters = {**DEFAULT_TRADE_FILTERS, **(filters or {})}
+        base_filters = CHOPTREE_DEFAULT_TRADE_FILTERS if int(place_id) == 86473586185495 else DEFAULT_TRADE_FILTERS
+        merged_filters = {**base_filters, **(filters or {})}
         # Support either a Roblox Private Server Link or a JobId (or auto quiet public server)
         raw_target = (manual_job_id or "").strip()
         private_link = ""
@@ -223,6 +301,8 @@ class TradeHubManager:
             filters=merged_filters,
             batch_size=max(1, min(6, int(batch_size))),
             resume_farming=bool(resume_farming),
+            receiver_script_code=rec_code,
+            sender_script_code=snd_code,
             target_job_id=chosen_jid,
             private_link=private_link,
             queue=deque(senders),
@@ -381,8 +461,8 @@ class TradeHubManager:
 
     async def _run_job(self, job: TradeJob) -> None:
         try:
-            rec_tpl = RECEIVER_SCRIPT_PATH.read_text(encoding="utf-8")
-            snd_tpl = SENDER_SCRIPT_PATH.read_text(encoding="utf-8")
+            rec_tpl = job.receiver_script_code or RECEIVER_SCRIPT_PATH.read_text(encoding="utf-8")
+            snd_tpl = job.sender_script_code or SENDER_SCRIPT_PATH.read_text(encoding="utf-8")
 
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
             rec_code = self._build_config_lua(rec_cfg) + "\n" + rec_tpl

@@ -450,6 +450,8 @@ class TradeSweepStartPayload(BaseModel):
     batch_size: int = Field(default=3, ge=1, le=6)
     manual_job_id: str = Field(default="", max_length=512)
     resume_farming: bool = True
+    receiver_script_id: int | None = None
+    sender_script_id: int | None = None
 
 
 class BenchNaathRequest(BaseModel):
@@ -2507,6 +2509,7 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
             farm_prof_id = profs[0]["id"]
 
     try:
+        is_owner = bool(user.get("is_owner"))
         res = await trade_hub.start_sweep(
             user_id=user["id"],
             receiver_account_id=rec["id"],
@@ -2517,6 +2520,8 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
             batch_size=payload.batch_size,
             manual_job_id=payload.manual_job_id,
             resume_farming=payload.resume_farming,
+            receiver_script_id=payload.receiver_script_id if is_owner else None,
+            sender_script_id=payload.sender_script_id if is_owner else None,
         )
         return res
     except ValueError as exc:
