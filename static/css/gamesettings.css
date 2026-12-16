@@ -1,0 +1,397 @@
+/* ==================== GAME SETTINGS (LINEAR-STYLE DARK) ==================== */
+.gs-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.gs-head-left { min-width: 0; }
+.gs-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gs-game-tag {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.gs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gs-action-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+}
+.gs-presets-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.gs-presets-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 0 6px 0 2px;
+}
+.gs-preset-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: inherit;
+  transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.gs-preset-pill:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border);
+}
+.gs-preset-pill.active {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(16, 185, 129, 0.45);
+  font-weight: 600;
+}
+.gs-preset-pill.active::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+
+.gs-layout {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+  padding-bottom: 64px;
+}
+.gs-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  top: 72px;
+}
+.gs-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.gs-search-wrap svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.gs-search-input {
+  width: 100%;
+  padding: 7px 10px 7px 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+.gs-search-input:focus {
+  border-color: var(--border-hover);
+}
+.gs-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.gs-nav-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+.gs-nav-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gs-nav-lbl svg { opacity: 0.7; flex-shrink: 0; }
+.gs-nav-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.035);
+}
+.gs-nav-btn.active {
+  background: rgba(255, 255, 255, 0.065);
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 #10b981;
+}
+.gs-nav-btn.active .gs-nav-lbl svg {
+  opacity: 1;
+  color: #10b981;
+}
+
+.gs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.gs-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gs-section-hdr {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #6b7280;
+  padding: 0 2px;
+}
+.gs-group-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.gs-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 13px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  transition: background 0.12s ease;
+}
+.gs-row:last-child {
+  border-bottom: none;
+}
+.gs-row:hover {
+  background: rgba(255, 255, 255, 0.018);
+}
+.gs-row-meta {
+  min-width: 0;
+  flex: 1;
+}
+.gs-row-title {
+  font-weight: 500;
+  font-size: 13.5px;
+  color: #eef1f6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gs-row-desc {
+  font-size: 12px;
+  color: #7c8597;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.gs-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.gs-ctrl-select {
+  width: 248px;
+  max-width: 100%;
+  flex-shrink: 0;
+  background: #0b0d12;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.gs-ctrl-num {
+  width: 116px;
+  flex-shrink: 0;
+  text-align: right;
+  background: #0b0d12;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.gs-ctrl-text {
+  width: 248px;
+  max-width: 100%;
+  flex-shrink: 0;
+  background: #0b0d12;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.gs-ctrl-select:focus,
+.gs-ctrl-num:focus,
+.gs-ctrl-text:focus {
+  outline: none;
+  border-color: rgba(16, 185, 129, 0.55);
+}
+.gs-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.gs-chip:hover {
+  border-color: var(--border-hover);
+  color: var(--text);
+}
+.gs-chip.active {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #ecfdf5;
+}
+.gs-chip-tag {
+  font-size: 10px;
+  font-family: "JetBrains Mono", monospace;
+  opacity: 0.6;
+}
+
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background: #232834;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.slider:before {
+  content: "";
+  position: absolute;
+  height: 14px;
+  width: 14px;
+  left: 2px;
+  top: 2px;
+  background: #cbd5e1;
+  border-radius: 50%;
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.switch input:checked + .slider {
+  background: #10b981;
+  border-color: #10b981;
+}
+.switch input:checked + .slider:before {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+.gs-save-bar {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px 14px 10px 18px;
+  min-width: 320px;
+  max-width: calc(100vw - 32px);
+  background: rgba(15, 17, 23, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+.gs-save-bar-msg {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e2e8f0;
+}
+.gs-save-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  display: inline-block;
+}
+.gs-save-pulse {
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.32);
+}
+
+@media (max-width: 960px) {
+  .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .split-grid, .two-col, .scripts-layout, .toggles-grid, .gs-layout { grid-template-columns: 1fr; }
+  .gs-sidebar { position: static; }
+  .gs-nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .gs-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .gs-ctrl-select, .gs-ctrl-text { width: 100%; }
+  .form-row-4 { grid-template-columns: repeat(2, 1fr); }
+}
+

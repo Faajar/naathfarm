@@ -6,7 +6,7 @@
 | Phase | Scope | Status | Test Evidence |
 |---|---|---|---|
 | **Phase 0** | Baseline audit, dependency map, `REFACTOR_PLAN.md`, `KNOWN_ISSUES.md`, isolated baseline regression tests (`tests/`) | **DONE** | `14/14` unittest passing in `1.37s` (isolated temp DB + ASGI HTTP/WS + JS/CSS parity) |
-| **Phase 1** | Frontend ES Modules (`static/js/`) & modular CSS (`static/css/`) | **PENDING** | — |
+| **Phase 1** | Frontend ES Modules (`static/js/`) & modular CSS (`static/css/`) | **DONE** | `16/16` unittest passing in `2.40s` (`node --check`, zero circular imports, 167 inline handlers bound, Node ESM runtime + unit checks, CSS brace & import parity) |
 | **Phase 2** | Backend FastAPI modular architecture (`backend/` routers, services, schemas, deps) | **PENDING** | — |
 | **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **PENDING** | — |
 | **Phase 4** | Cross-cutting modularity & separation of concerns | **PENDING** | — |
@@ -19,3 +19,15 @@
 - Mapped all 83 FastAPI routes, 13 SQLite tables, 66 `db.py` public functions, 260 JS functions, 162 inline HTML/template handlers, and 38 CSS sections.
 - Built zero-dependency isolated test suite (`tests/asgi_client.py`, `tests/test_database_baseline.py`, `tests/test_api_contract_baseline.py`, `tests/test_frontend_parity.py`).
 - Discovered and documented 2 pre-existing baseline bugs in `KNOWN_ISSUES.md` without modifying `main` or silently altering business logic.
+
+### Phase 1 — Completed
+- Split `static/styles.css` (4,684 lines) into 10 strictly cascade-ordered modules under `static/css/` (`base.css`, `gamesettings.css`, `results-apl.css`, `shell.css`, `proxies.css`, `accounts-scripts.css`, `trade.css`, `issues-and-gs-overrides.css`, `results-universal.css`, `modals-and-lanes.css`) imported via `static/styles.css` manifest with 100% content parity.
+- Decomposed `static/app.js` (8,099 lines, 333 declarations) into 19 strictly acyclic native ES modules under `static/js/`:
+  - Foundation: `state.js` (centralized `store` + acyclic `hooks` registry), `format.js`, `api.js`
+  - Shared UI: `components.js`
+  - Game-specific presentation: `games/apl.js`, `games/choptree.js`
+  - Feature modules: `navigation.js`, `auth.js`, `dashboard.js`, `trackstats.js`, `accounts.js`, `settings.js`, `proxies.js`, `trade.js`, `owner_tools.js`
+  - Runtime orchestration: `websocket.js`, `events.js` (idempotent listener guard), `bindings.js` (explicit `window` bindings for all 167 inline HTML/template handlers), `main.js`
+- Replaced inline `gsScriptEditorState` global mutations in Game Settings Studio markup with clean `updateGsScriptEditorField(...)` handler.
+- Updated `static/index.html` to `<script type="module" src="/static/js/main.js?v=20261217r1"></script>` and removed monolithic `static/app.js`.
+- Verified with `node --check`, static acyclic ES import verifier, real Node v24 ESM runtime & unit tests, and full `unittest` suite (`16/16` OK).
