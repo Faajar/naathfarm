@@ -4,8 +4,8 @@
 
 import { store } from "./state.js";
 import { escHtml, fmtCompact, fmtNum, fmtUptime } from "./format.js";
-import { PCOIN_SVG, RARITY_COLOR, itemIcon, rarClass, rarDot, renderAccStatusBadge, setTxt } from "./components.js";
-import { getAccountGph, renderAplSprite, rpgEmblemSvg } from "./games/apl.js";
+import { ALL_TIERS, PCOIN_SVG, RARITY_COLOR, itemIcon, patchHtmlKeepScroll, rarClass, rarDot, renderAccStatusBadge, setTxt } from "./components.js";
+import { getAccountGph, renderAplPillIcon, renderAplSprite, rpgEmblemSvg } from "./games/apl.js";
 import { extractAccountUniversalHoldings, getAccountPlaytimeCoins, isChopTreeGame } from "./games/choptree.js";
 
 export function openAvgBreakdownModal(metric = "power") {

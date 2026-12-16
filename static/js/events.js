@@ -17,7 +17,7 @@ export function initEventListeners() {
   document.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
-      const inp = document.getElementById("sidebarSearchInput");
+      const inp = document.getElementById("sidebarJumpInput");
       if (inp) {
         inp.focus();
         inp.select();

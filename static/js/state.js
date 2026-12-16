@@ -64,17 +64,17 @@ export const store = {
   eqUsageSelection: null,
   visibleTiers: _loadInitialVisibleTiers(),
   aplSpriteManifest: { heroes: new Set(), gears: new Set(), pets: new Set(), loaded: false },
-  liveGphTracker: {},
+  liveGphTracker: new Map(),
 
   // DOM patch cache
   _htmlCache: {},
 
   // Accounts bulk selection & copy cookies modal
-  copyCookieFormat: "cookie_only",
+  copyCookieFormat: "usn_pw_cookie",
   copySelectedIds: new Set(),
   selectedAccountIds: new Set(),
-  visibleAccountIdsByView: { overview: [], accounts: [] },
-  lastClickedAccountByView: { overview: null, accounts: null },
+  visibleAccountIdsByView: { overview: [], results: [], accounts: [] },
+  lastClickedAccountByView: { overview: null, results: null, accounts: null },
   bulkActionRunning: false,
 
   // Game Settings & Owner inline scripts studio
@@ -87,9 +87,9 @@ export const store = {
 
   // Auto-Trade hub & multi-banker lanes
   tradeFiltersByMode: {},
-  tradeSelectedPlaceId: null,
+  tradeSelectedPlaceId: 127888232241302,
   tradeSelectedBankers: new Set(),
-  tradeBankerMode: "vault",
+  tradeBankerMode: "panel",
   _tradeSelectSig: "",
   _tradeGameSig: "",
   _tradeScriptSig: "",

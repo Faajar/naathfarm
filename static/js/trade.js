@@ -36,6 +36,15 @@ export const TRADE_FILTER_DEFS_BY_MODE = {
   ],
 };
 
+// Initialize default Auto-Trade item filters on the shared store (matches baseline main:static/app.js)
+for (const mode of Object.keys(TRADE_FILTER_DEFS_BY_MODE)) {
+  if (!store.tradeFiltersByMode[mode]) {
+    store.tradeFiltersByMode[mode] = Object.fromEntries(
+      TRADE_FILTER_DEFS_BY_MODE[mode].map((f) => [f.key, f.def])
+    );
+  }
+}
+
 export function getTradeGamesList() {
   const all = (store.state?.games || []).filter((g) => Number(g.place_id || 0) > 0);
   if (all.length > 0) return all;
