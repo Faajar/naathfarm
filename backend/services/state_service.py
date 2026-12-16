@@ -96,8 +96,9 @@ def build_smartproxy_summary(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build role-filtered proxy list and SmartProxy/Premium gateway summary."""
     rt = get_runtime()
-    ur_cfg = db.get_provider_config("urnetwork")
-    smart_gw_cfg = db.get_provider_config("smart_gateway")
+    providers = db.get_provider_configs(("urnetwork", "smart_gateway", "premium_gateway"))
+    ur_cfg = providers.get("urnetwork")
+    smart_gw_cfg = providers.get("smart_gateway")
     smart_gw_configured = smart_gw_cfg is not None and bool(smart_gw_cfg.get("encrypted_secret"))
     smart_gw_meta = (smart_gw_cfg or {}).get("meta") or {}
     smart_gw_bytes, smart_gw_used_gb, smart_gw_quota_gb, smart_gw_left_gb = _gateway_quota_stats(smart_gw_meta)
@@ -108,7 +109,7 @@ def build_smartproxy_summary(
 
     countries_summary = _build_countries_summary(proxies_list, smart_proxies, smart_gw_configured)
 
-    prem_cfg = db.get_provider_config("premium_gateway")
+    prem_cfg = providers.get("premium_gateway")
     prem_meta = (prem_cfg or {}).get("meta") or {}
     prem_bytes, prem_used_gb, prem_quota_gb, prem_left_gb = _gateway_quota_stats(prem_meta)
     prem_accounts = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium")
@@ -212,7 +213,17 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
     uid = user["id"] if (user and int(user.get("id") or 0) > 0) else None
     is_owner = bool(user and user.get("is_owner"))
 
-    accounts = db.list_accounts(user_id=uid)
+    with db.connection_scope():
+        accounts = db.list_accounts(user_id=uid)
+        proxies_list = db.list_proxies(include_secret=False, user_id=uid)
+        visible_proxies, smartproxy_summary = build_smartproxy_summary(accounts, proxies_list, is_owner)
+        vaults_list = db.list_vaults(user_id=uid)
+        games_list = db.list_games()
+        scripts_list = db.list_scripts() if is_owner else []
+        profiles_raw = db.list_profiles()
+        game_settings = db.get_game_settings(user_id=uid)
+        vault_game_settings = db.list_vault_game_settings(user_id=uid)
+
     running = sum(1 for a in accounts if a["status"] == "running")
     waiting = sum(1 for a in accounts if a["status"] in ("waiting", "joining"))
     issues = sum(1 for a in accounts if a["status"] == "issue")
@@ -221,11 +232,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
     avg_tab_ram = round(total_tab_ram / running, 1) if running > 0 else 0.0
 
     trackstats = aggregate_trackstats(accounts, running)
-    proxies_list = db.list_proxies(include_secret=False, user_id=uid)
-    visible_proxies, smartproxy_summary = build_smartproxy_summary(accounts, proxies_list, is_owner)
 
-    vaults_list = db.list_vaults(user_id=uid)
-    games_list = db.list_games()
     acc_by_game: dict[int, int] = {}
     for a in accounts:
         gid = int(a.get("game_id") or 0)
@@ -265,19 +272,19 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
             if is_owner
             else [{k: v for k, v in vrow.items() if k != "script_id"} for vrow in vaults_list]
         ),
-        "scripts": db.list_scripts() if is_owner else [],
+        "scripts": scripts_list,
         "profiles": (
-            db.list_profiles()
+            profiles_raw
             if is_owner
             else [
                 {"id": p["id"], "name": p["name"], "place_id": p["place_id"]}
-                for p in db.list_profiles()
+                for p in profiles_raw
             ]
         ),
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
-        "game_settings": db.get_game_settings(user_id=uid),
-        "vault_game_settings": db.list_vault_game_settings(user_id=uid),
+        "game_settings": game_settings,
+        "vault_game_settings": vault_game_settings,
         "game_settings_defaults": db.DEFAULT_GAME_SETTINGS,
         "trade": rt.trade_hub.get_status(user["id"]) if user else None,
         "events": visible_events,

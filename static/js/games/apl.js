@@ -155,6 +155,19 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
   const unopenedMap = new Map();
   const auctionListings = [];
   const rarHolders = {};
+  const holderSets = new WeakMap();
+  const addHolder = (row, accId) => {
+    let hset = holderSets.get(row);
+    if (!hset) {
+      hset = new Set();
+      holderSets.set(row, hset);
+    }
+    if (!hset.has(accId)) {
+      hset.add(accId);
+      row.holders.push(accId);
+      row.accounts = row.holders.length;
+    }
+  };
   const addItem = (map, kind, id, name, rarity, qty, accId) => {
     const cnt = Number(qty || 0);
     if (cnt <= 0) return;
@@ -165,10 +178,7 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
       map.set(key, row);
     }
     row.total += cnt;
-    if (!row.holders.includes(accId)) {
-      row.holders.push(accId);
-      row.accounts = row.holders.length;
-    }
+    addHolder(row, accId);
   };
 
   for (const a of scopedAccs) {
@@ -223,10 +233,7 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
       addItem(petMap, "Pet", p.id || p.name, p.name || p.id, p.rarity || "Common", p.count || 1, a.id);
     }
     const recordUsage = (row, details) => {
-      if (!row.holders.includes(a.id)) {
-        row.holders.push(a.id);
-        row.accounts = row.holders.length;
-      }
+      addHolder(row, a.id);
       row.usages.push({
         accId: a.id,
         label: a.label,

@@ -5,6 +5,7 @@
 import { store, hooks } from "./state.js";
 import { api, showToast } from "./api.js";
 import { escHtml } from "./format.js";
+import { patchHtmlKeepScroll } from "./components.js";
 
 export function renderScriptsList() {
   if (!store.state || !store.isOwner) return;
@@ -20,14 +21,14 @@ export function renderScriptsList() {
     (s) => !q || `${s.name} ${s.description || ""}`.toLowerCase().includes(q)
   );
 
-  if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="muted-xs" style="padding:14px 10px;text-align:center;">No scripts found.</div>`;
-  } else {
-    listEl.innerHTML = filtered
-      .map((s) => {
-        const lineCnt = (s.code || "").split("\n").length;
-        const usedBy = profiles.filter((p) => p.script_id === s.id).length;
-        return `
+  const listHtml =
+    filtered.length === 0
+      ? `<div class="muted-xs" style="padding:14px 10px;text-align:center;">No scripts found.</div>`
+      : filtered
+          .map((s) => {
+            const lineCnt = (s.code || "").split("\n").length;
+            const usedBy = profiles.filter((p) => p.script_id === s.id).length;
+            return `
       <button type="button" class="nf-ide-item ${store.selectedScriptId === s.id ? "active" : ""}" onclick="selectScript(${s.id})">
         <div class="nf-ide-item-row">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${store.selectedScriptId === s.id ? "#34d399" : "#64748b"}" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -38,9 +39,9 @@ export function renderScriptsList() {
           <span>${usedBy > 0 ? `${usedBy} ${usedBy === 1 ? "profile" : "profiles"}` : "unused"}</span>
         </div>
       </button>`;
-      })
-      .join("");
-  }
+          })
+          .join("");
+  patchHtmlKeepScroll(listEl, listHtml, "scriptsList");
 
   if (store.selectedScriptId === null && scripts.length > 0) {
     selectScript(scripts[0].id);

@@ -178,6 +178,7 @@ export function buildUniversalTrackStats(scopedAccs, game) {
   const itemMap = new Map();
   const resMap = new Map();
 
+  const holderSets = new WeakMap();
   const mergeEntry = (map, entry, accId) => {
     const key = `${entry.kind}:${entry.id}`;
     let row = map.get(key);
@@ -186,7 +187,13 @@ export function buildUniversalTrackStats(scopedAccs, game) {
       map.set(key, row);
     }
     row.total += Number(entry.count || 0);
-    if (!row.holders.includes(accId)) {
+    let hset = holderSets.get(row);
+    if (!hset) {
+      hset = new Set();
+      holderSets.set(row, hset);
+    }
+    if (!hset.has(accId)) {
+      hset.add(accId);
       row.holders.push(accId);
       row.accounts = row.holders.length;
     }

@@ -28,7 +28,11 @@ export function renderTopBar() {
   setTxt("topIssuesCnt", s.issues);
   const topRes = document.getElementById("topResourcePill");
   if (topRes && store.isOwner) {
-    topRes.innerHTML = `<span>${s.total_tab_ram_mb || 0} MB</span><span class="divider">·</span><span>CPU ${h.cpu_pct || 0}%</span>`;
+    patchHtmlKeepScroll(
+      topRes,
+      `<span>${s.total_tab_ram_mb || 0} MB</span><span class="divider">·</span><span>CPU ${h.cpu_pct || 0}%</span>`,
+      "topResourcePill"
+    );
   }
 
   // Sidebar pills, node dot, capacity meter, and folders list
@@ -135,7 +139,8 @@ export function syncDropdowns() {
   const profOpts = store.state.profiles
     .map((p) => `<option value="${p.id}">${escHtml(p.name)} (Place ${p.place_id})</option>`)
     .join("");
-  if (profSelect.innerHTML !== profOpts) {
+  if (store._htmlCache["launchProfileSelect"] !== profOpts) {
+    store._htmlCache["launchProfileSelect"] = profOpts;
     profSelect.innerHTML = profOpts;
     if (prevProf && store.state.profiles.some((p) => String(p.id) === prevProf)) {
       profSelect.value = prevProf;
@@ -149,7 +154,8 @@ export function syncDropdowns() {
   const grpOpts =
     `<option value="ALL">All Folders (${store.state.accounts.filter((a) => !a.is_spare).length})</option>` +
     groups.map((g) => `<option value="${escHtml(g)}">${escHtml(g)}</option>`).join("");
-  if (grpSelect.innerHTML !== grpOpts) {
+  if (store._htmlCache["launchGroupSelect"] !== grpOpts) {
+    store._htmlCache["launchGroupSelect"] = grpOpts;
     grpSelect.innerHTML = grpOpts;
     if ([...grpSelect.options].some((o) => o.value === prevGrp)) {
       grpSelect.value = prevGrp;
@@ -164,7 +170,7 @@ export function renderProfilePills() {
   const p = store.state.profiles.find((x) => x.id === pid);
   const el = document.getElementById("activeProfilePills");
   if (!p) {
-    el.innerHTML = "";
+    patchHtmlKeepScroll(el, "", "activeProfilePills");
     return;
   }
   const pills = [];
@@ -173,7 +179,7 @@ export function renderProfilePills() {
   if (p.no_game_scripts) pills.push(`<span class="flag-pill active">Ultra-Low RAM</span>`);
   pills.push(`<span class="flag-pill">Lua ${p.lua_memory_mib} MiB</span>`);
   pills.push(`<span class="flag-pill">Stagger ${p.stagger_seconds}s</span>`);
-  el.innerHTML = pills.join("");
+  patchHtmlKeepScroll(el, pills.join(""), "activeProfilePills");
 }
 
 export function renderOverview() {
@@ -203,34 +209,35 @@ export function renderOverview() {
   const matrix = document.getElementById("dotMatrix");
   const empty = document.getElementById("matrixEmpty");
   if (store.state.accounts.length === 0) {
-    matrix.innerHTML = "";
+    patchHtmlKeepScroll(matrix, "", "dotMatrix");
     empty.classList.remove("hidden");
   } else {
     empty.classList.add("hidden");
-    matrix.innerHTML = store.state.accounts
+    const matrixHtml = store.state.accounts
       .map(
         (a) =>
           `<div class="matrix-cell ${escHtml(a.status)}" data-id="${a.id}" onmouseenter="showMatrixTip(event, ${a.id})" onmouseleave="hideMatrixTip()" onclick="openConsoleModal(${a.id})"></div>`
       )
       .join("");
+    patchHtmlKeepScroll(matrix, matrixHtml, "dotMatrix");
   }
 
   // Event Feed
   const feed = document.getElementById("eventFeed");
-  if (store.state.events.length === 0) {
-    feed.innerHTML = `<div class="muted-xs">Belum ada aktivitas.</div>`;
-  } else {
-    feed.innerHTML = store.state.events
-      .slice(0, 25)
-      .map(
-        (ev) => `
+  const feedHtml =
+    store.state.events.length === 0
+      ? `<div class="muted-xs">Belum ada aktivitas.</div>`
+      : store.state.events
+          .slice(0, 25)
+          .map(
+            (ev) => `
       <div class="event-item ${escHtml(ev.level)}">
         <span class="event-time mono">${escHtml(ev.time_str)}</span>
         <span>${escHtml(ev.message)}</span>
       </div>`
-      )
-      .join("");
-  }
+          )
+          .join("");
+  patchHtmlKeepScroll(feed, feedHtml, "eventFeed");
 
   // TrackStats Table
   const query = (document.getElementById("tableSearch").value || "").toLowerCase().trim();
@@ -249,24 +256,21 @@ export function renderOverview() {
   store.visibleAccountIdsByView.overview = filtered.map((a) => Number(a.id));
   const tbody = document.getElementById("trackStatsBody");
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`;
+    patchHtmlKeepScroll(
+      tbody,
+      `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">Tidak ada akun yang cocok dengan filter.</td></tr>`,
+      "trackStatsBody"
+    );
     hooks.syncBulkSelectionUI();
     return;
   }
 
-  tbody.innerHTML = filtered
+  const overviewRowsHtml = filtered
     .map((a) => {
       const isSel = store.selectedAccountIds.has(Number(a.id));
       const spareTag = a.is_spare ? `<span class="spare-tag">SPARE</span>` : "";
       const demoTag = a.is_demo ? `<span class="demo-tag">DEMO</span>` : "";
-      const dotClass =
-        a.status === "running"
-          ? "dot-running"
-          : a.status === "issue"
-          ? "dot-issue"
-          : ["waiting", "joining"].includes(a.status)
-          ? "dot-waiting"
-          : "dot-idle";
+      const gph = getAccountGph(a);
 
       return `
       <tr class="${isSel ? "nf-row-selected" : ""}">
@@ -275,7 +279,7 @@ export function renderOverview() {
         <td style="color:var(--muted);">${escHtml(a.group_name)}</td>
         <td class="mono">
           <div>${escHtml(a.primary_metric)}</div>
-          ${getAccountGph(a) > 0 ? `<div style="font-size:11px;color:#34d399;font-weight:600;">⚡ +${fmtCompact(getAccountGph(a))}/h</div>` : ""}
+          ${gph > 0 ? `<div style="font-size:11px;color:#34d399;font-weight:600;">⚡ +${fmtCompact(gph)}/h</div>` : ""}
         </td>
         <td class="mono" style="color:var(--muted);">${escHtml(a.secondary_metric)}</td>
         <td>${escHtml(a.activity)}</td>
@@ -290,6 +294,7 @@ export function renderOverview() {
       </tr>`;
     })
     .join("");
+  patchHtmlKeepScroll(tbody, overviewRowsHtml, "trackStatsBody");
   hooks.syncBulkSelectionUI();
 }
 

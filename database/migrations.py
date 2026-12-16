@@ -8,7 +8,7 @@ import time
 
 from database.connection import get_conn
 from database.defaults import DEFAULT_GAME_SETTINGS, DEFAULT_SCRIPT_CODE, DEFAULT_SCRIPT_NAME
-from database.schema import create_tables
+from database.schema import create_indexes, create_tables
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -223,8 +223,9 @@ def _seed_defaults(conn: sqlite3.Connection) -> None:
 
 
 def init_db() -> None:
-    """Idempotently initialize schema, apply non-destructive migrations, and seed defaults."""
+    """Idempotently initialize schema, apply non-destructive migrations, ensure indexes, and seed defaults."""
     with get_conn() as conn:
         create_tables(conn)
         _run_column_migrations(conn)
+        create_indexes(conn)
         _seed_defaults(conn)

@@ -91,15 +91,36 @@ def _acc_entry(
         return
     row = bucket.get(key)
     if row is None:
-        row = {"id": key, "name": name, "rarity": rarity, "kind": kind, "total": 0, "holders": []}
+        row = {
+            "id": key,
+            "name": name,
+            "rarity": rarity,
+            "kind": kind,
+            "total": 0,
+            "holders": [],
+            "_holder_set": set(),
+        }
         bucket[key] = row
     row["total"] += qty
-    if aid not in row["holders"]:
+    hset: set[int] = row["_holder_set"]
+    if aid not in hset:
+        hset.add(aid)
         row["holders"].append(aid)
 
 
 def _finalize_bucket(bucket: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    out = [{**row, "accounts": len(row["holders"])} for row in bucket.values()]
+    out = [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "rarity": row["rarity"],
+            "kind": row["kind"],
+            "total": row["total"],
+            "holders": row["holders"],
+            "accounts": len(row["holders"]),
+        }
+        for row in bucket.values()
+    ]
     out.sort(key=lambda x: (RARITY_ORDER.get(x["rarity"], 9), -x["total"], x["name"]))
     return out
 

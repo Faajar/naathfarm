@@ -8,7 +8,7 @@ non-destructive migrations, serialization, and domain repositories.
 from __future__ import annotations
 
 from config import DB_PATH
-from database.connection import get_conn, get_db_path, set_db_path, transaction
+from database.connection import connection_scope, get_conn, get_db_path, set_db_path, transaction
 from database.defaults import (
     DEFAULT_GAME_SETTINGS,
     DEFAULT_SCRIPT_CODE,
@@ -48,6 +48,7 @@ from database.repositories.providers import (
     add_provider_bytes,
     delete_provider_config,
     get_provider_config,
+    get_provider_configs,
     save_provider_config,
 )
 from database.repositories.proxies import (
@@ -103,6 +104,7 @@ __all__ = [
     "DEFAULT_SCRIPT_NAME",
     "DEFAULT_SCRIPT_CODE",
     "DEFAULT_GAME_SETTINGS",
+    "connection_scope",
     "get_conn",
     "get_db_path",
     "set_db_path",
@@ -146,6 +148,7 @@ __all__ = [
     "delete_proxy",
     "clear_proxies",
     "get_provider_config",
+    "get_provider_configs",
     "save_provider_config",
     "delete_provider_config",
     "list_games",

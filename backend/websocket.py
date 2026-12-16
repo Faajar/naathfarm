@@ -27,11 +27,13 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     try:
         while True:
-            fresh_user = db.get_user_by_id(user["id"])
-            if not fresh_user or fresh_user.get("is_banned"):
-                await ws.close(code=4403)
-                return
-            await ws.send_json(build_state_snapshot(fresh_user))
+            with db.connection_scope():
+                fresh_user = db.get_user_by_id(user["id"])
+                if not fresh_user or fresh_user.get("is_banned"):
+                    await ws.close(code=4403)
+                    return
+                snapshot = build_state_snapshot(fresh_user)
+            await ws.send_json(snapshot)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
         return

@@ -25,6 +25,7 @@ def download_worker_binary_sync() -> str:
                 if member.lower().endswith("rove.exe"):
                     dest = target_dir / "rove.exe"
                     dest.write_bytes(zf.read(member))
+                    config.clear_binary_cache()
                     return str(dest)
         raise RuntimeError("Binary engine worker tidak ditemukan di dalam arsip rilis.")
 
@@ -33,4 +34,5 @@ def download_worker_binary_sync() -> str:
     with urllib.request.urlopen(req, timeout=120) as resp:
         dest.write_bytes(resp.read())
     os.chmod(dest, 0o755)
+    config.clear_binary_cache()
     return str(dest)

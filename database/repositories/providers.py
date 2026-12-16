@@ -16,6 +16,20 @@ def get_provider_config(provider: str) -> dict[str, Any] | None:
         return serialize_provider_row(row) if row else None
 
 
+def get_provider_configs(providers: tuple[str, ...] | list[str]) -> dict[str, dict[str, Any]]:
+    """Batch-fetch multiple provider config rows in a single SQLite query."""
+    keys = [str(p) for p in providers if p]
+    if not keys:
+        return {}
+    placeholders = ",".join("?" for _ in keys)
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM provider_configs WHERE provider IN ({placeholders})",
+            tuple(keys),
+        ).fetchall()
+        return {str(r["provider"]): serialize_provider_row(r) for r in rows}
+
+
 def save_provider_config(provider: str, encrypted_secret: str, meta: dict[str, Any] | None = None) -> None:
     with get_conn() as conn:
         conn.execute(

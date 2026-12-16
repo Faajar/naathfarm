@@ -13,6 +13,49 @@ import { renderGameSettings } from "./settings.js";
 import { renderTrackStatsView } from "./trackstats.js";
 import { renderTradeView } from "./trade.js";
 
+function renderActiveView() {
+  let rendered = false;
+  if (document.getElementById("view-overview")?.classList.contains("active")) {
+    renderOverview();
+    rendered = true;
+  }
+  if (document.getElementById("view-trackstats")?.classList.contains("active")) {
+    renderTrackStatsView();
+    rendered = true;
+  }
+  if (document.getElementById("view-gamesettings")?.classList.contains("active")) {
+    renderGameSettings();
+    rendered = true;
+  }
+  if (document.getElementById("view-accounts")?.classList.contains("active")) {
+    renderVault();
+    rendered = true;
+  }
+  if (document.getElementById("view-proxies")?.classList.contains("active")) {
+    renderProxies();
+    rendered = true;
+  }
+  if (document.getElementById("view-trade")?.classList.contains("active")) {
+    renderTradeView();
+    rendered = true;
+  }
+  if (document.getElementById("view-scripts")?.classList.contains("active")) {
+    renderScriptsList();
+    rendered = true;
+  }
+  if (document.getElementById("view-profiles")?.classList.contains("active")) {
+    renderProfilesList();
+    rendered = true;
+  }
+  if (store.isOwner && document.getElementById("view-admin-games")?.classList.contains("active")) {
+    renderAdminGames();
+    rendered = true;
+  }
+  if (!rendered) {
+    renderOverview();
+  }
+}
+
 export function connectWS() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   store.ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -29,34 +72,12 @@ export function connectWS() {
       const next = JSON.parse(ev.data);
       const firstLoad = store.state === null;
       store.state = next;
-      renderTopBar();
-      if (firstLoad || document.getElementById("view-overview")?.classList.contains("active")) {
-        renderOverview();
-      }
-      if (document.getElementById("view-trackstats")?.classList.contains("active")) {
-        renderTrackStatsView();
-      }
-      if (firstLoad) {
+      if (firstLoad && !store.gsDraft) {
         store.gsDraft = JSON.parse(JSON.stringify(store.state.game_settings || {}));
-        syncDropdowns();
-        renderTrackStatsView();
-        renderVault();
-        renderProxies();
-        renderScriptsList();
-        renderProfilesList();
-        renderGameSettings();
-      } else {
-        syncDropdowns();
-        if (document.getElementById("view-accounts").classList.contains("active")) {
-          renderVault();
-        }
-        if (document.getElementById("view-proxies").classList.contains("active")) {
-          renderProxies();
-        }
-        if (document.getElementById("view-trade")?.classList.contains("active")) {
-          renderTradeView();
-        }
       }
+      renderTopBar();
+      syncDropdowns();
+      renderActiveView();
     } catch (e) {
       console.error(e);
     }
@@ -80,15 +101,7 @@ export function renderAll() {
   }
   renderTopBar();
   syncDropdowns();
-  renderOverview();
-  renderTrackStatsView();
-  renderGameSettings();
-  renderVault();
-  renderProxies();
-  renderTradeView();
-  renderScriptsList();
-  renderProfilesList();
-  if (store.isOwner) renderAdminGames();
+  renderActiveView();
 }
 
 export async function refreshOnce() {

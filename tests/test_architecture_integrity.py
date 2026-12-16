@@ -259,6 +259,48 @@ class ArchitectureIntegrityTests(unittest.TestCase):
             finally:
                 db.set_db_path(prev_path)
 
+    def test_connection_scope_indexes_and_batch_providers(self) -> None:
+        import sqlite3
+        import tempfile
+
+        prev_path = db.get_db_path()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "perf_guard.db"
+            db.set_db_path(db_file)
+            try:
+                db.init_db()
+                # Verify all 5 performance indexes exist idempotently
+                with db.get_conn() as conn:
+                    idx_names = {
+                        r[0]
+                        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+                    }
+                for expected in (
+                    "idx_accounts_user_id",
+                    "idx_accounts_vault_status",
+                    "idx_accounts_assigned_proxy",
+                    "idx_vaults_game_id",
+                    "idx_proxies_pool_user",
+                ):
+                    self.assertIn(expected, idx_names)
+
+                # Verify connection_scope reuses a single sqlite3.Connection object
+                with db.connection_scope() as outer:
+                    with db.get_conn() as inner_a:
+                        with db.get_conn() as inner_b:
+                            self.assertIs(outer, inner_a)
+                            self.assertIs(outer, inner_b)
+
+                # Verify batch provider fetch matches single-key reads
+                db.save_provider_config("smart_gateway", "enc1", {"default_country": "ID"})
+                db.save_provider_config("premium_gateway", "enc2", {"default_country": "SG"})
+                batch = db.get_provider_configs(("urnetwork", "smart_gateway", "premium_gateway"))
+                self.assertNotIn("urnetwork", batch)
+                self.assertEqual(batch["smart_gateway"]["meta"]["default_country"], "ID")
+                self.assertEqual(batch["premium_gateway"]["meta"]["default_country"], "SG")
+            finally:
+                db.set_db_path(prev_path)
+
 
 if __name__ == "__main__":
     unittest.main()

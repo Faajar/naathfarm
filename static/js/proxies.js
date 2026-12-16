@@ -269,7 +269,8 @@ export function renderProxies() {
     const rfOpts =
       `<option value="ALL">All Folders (${vaults.length})</option>` +
       vaults.map((v) => `<option value="${v.id}">${escHtml(v.name)}</option>`).join("");
-    if (rfSel.innerHTML !== rfOpts) {
+    if (store._htmlCache["spRegionFolderSelect"] !== rfOpts) {
+      store._htmlCache["spRegionFolderSelect"] = rfOpts;
       rfSel.innerHTML = rfOpts;
       if (prevRf && [...rfSel.options].some((o) => o.value === prevRf)) rfSel.value = prevRf;
     }

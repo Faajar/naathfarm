@@ -78,7 +78,7 @@ def serialize_user_row(row: sqlite3.Row | None, *, now: float | None = None) -> 
 
 
 def merge_game_settings_json(raw_json: str) -> dict[str, Any]:
-    merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
+    merged = {section: dict(vals) for section, vals in DEFAULT_GAME_SETTINGS.items()}
     try:
         stored = json.loads(raw_json)
     except (json.JSONDecodeError, TypeError):

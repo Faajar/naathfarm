@@ -177,6 +177,20 @@ CREATE TABLE IF NOT EXISTS vault_game_settings (
 """
 
 
+INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_accounts_user_id ON accounts(user_id);
+CREATE INDEX IF NOT EXISTS idx_accounts_vault_status ON accounts(vault_id, status);
+CREATE INDEX IF NOT EXISTS idx_accounts_assigned_proxy ON accounts(assigned_proxy_id);
+CREATE INDEX IF NOT EXISTS idx_vaults_game_id ON vaults(game_id);
+CREATE INDEX IF NOT EXISTS idx_proxies_pool_user ON proxies(pool_type, user_id);
+"""
+
+
 def create_tables(conn: sqlite3.Connection) -> None:
     """Create all canonical NaathFarm tables if they do not yet exist."""
     conn.executescript(SCHEMA_SQL)
+
+
+def create_indexes(conn: sqlite3.Connection) -> None:
+    """Create non-destructive secondary indexes supporting dashboard snapshot queries."""
+    conn.executescript(INDEX_SQL)

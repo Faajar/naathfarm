@@ -5,7 +5,7 @@
 import { store, hooks } from "./state.js";
 import { api, copyTextToClipboard, showToast } from "./api.js";
 import { escHtml, fmtCompact, fmtUptime, initialsOf } from "./format.js";
-import { folderIconSvg, getIssueMeta, renderAccStatusBadge, renderColorSwatches, setTxt } from "./components.js";
+import { folderIconSvg, getIssueMeta, patchHtmlKeepScroll, renderAccStatusBadge, renderColorSwatches, setTxt } from "./components.js";
 
 export function setAccIssueFilter(code) {
   store.accIssueCodeFilter = store.accIssueCodeFilter === code ? null : code;
@@ -653,7 +653,7 @@ export function renderVault() {
       })
       .join("");
 
-    vGrid.innerHTML = allCard + folderCards;
+    patchHtmlKeepScroll(vGrid, allCard + folderCards, "vaultsGrid");
   }
 
   // 2. Sync Import Target Folder dropdown (inside modal)
@@ -663,7 +663,8 @@ export function renderVault() {
     const opts = vaults
       .map((v) => `<option value="${v.id}">${escHtml(v.name)} — ${escHtml(v.game_name)}</option>`)
       .join("");
-    if (impSel.innerHTML !== opts) {
+    if (store._htmlCache["importVaultSelect"] !== opts) {
+      store._htmlCache["importVaultSelect"] = opts;
       impSel.innerHTML = opts;
     }
     if (store.selectedVaultId !== null && vaults.some((v) => v.id === store.selectedVaultId)) {
@@ -710,7 +711,7 @@ export function renderVault() {
       const clearBtn = store.accIssueCodeFilter
         ? `<button type="button" class="btn-xs btn-ghost" onclick="setAccIssueFilter(null)">Clear</button>`
         : "";
-      issueBar.innerHTML = `<span class="nf-issue-bar-lbl">Issues (${totalIss}):</span>${chipsHtml}${clearBtn}`;
+      patchHtmlKeepScroll(issueBar, `<span class="nf-issue-bar-lbl">Issues (${totalIss}):</span>${chipsHtml}${clearBtn}`, "accIssueSummaryBar");
     }
   }
 
@@ -743,21 +744,33 @@ export function renderVault() {
       allAccounts.length === 0
         ? `<strong>No accounts yet</strong><span>Import cookies into a folder to start farming.</span><button class="btn btn-cyan btn-sm" style="margin-top:4px;" onclick="openImportAccountsModal()">+ Import Accounts</button>`
         : `<strong>No matching accounts</strong><span>Try another folder or clear the search filter.</span>`;
-    tbody.innerHTML = `<tr><td colspan="8"><div class="nf-empty-box">${emptyMsg}</div></td></tr>`;
+    patchHtmlKeepScroll(tbody, `<tr><td colspan="8"><div class="nf-empty-box">${emptyMsg}</div></td></tr>`, "vaultTableBody");
     syncBulkSelectionUI();
     return;
   }
 
-  tbody.innerHTML = filtered
+  const vaultById = new Map(vaults.map((v) => [v.id, v]));
+  const moveOptsByVaultId = new Map();
+  const getMoveOpts = (vid) => {
+    const key = vid ?? "__none__";
+    let html = moveOptsByVaultId.get(key);
+    if (html === undefined) {
+      html = vaults
+        .map((v) => `<option value="${v.id}" ${v.id === vid ? "selected" : ""}>${escHtml(v.name)}</option>`)
+        .join("");
+      moveOptsByVaultId.set(key, html);
+    }
+    return html;
+  };
+  const smGw = store.state?.smartproxy?.gateway;
+
+  const rowsHtml = filtered
     .map((a) => {
       const isSel = store.selectedAccountIds.has(Number(a.id));
       const im = getIssueMeta(a);
-      const moveOpts = vaults
-        .map((v) => `<option value="${v.id}" ${v.id === a.vault_id ? "selected" : ""}>${escHtml(v.name)}</option>`)
-        .join("");
+      const moveOpts = getMoveOpts(a.vault_id);
 
       let proxyHtml = `<span class="nf-proxy-badge direct">Direct</span>`;
-      const smGw = store.state?.smartproxy?.gateway;
       if (a.vault_proxy_mode === "premium") {
         proxyHtml = `<span class="nf-proxy-badge premium">Premium</span>`;
       } else if (a.proxy_display) {
@@ -765,7 +778,7 @@ export function renderVault() {
         const ping = a.proxy_ping_ms > 0 ? ` · ${Math.round(a.proxy_ping_ms)}ms` : "";
         proxyHtml = `<span class="nf-proxy-badge" title="${escHtml(a.proxy_display)}">${escHtml(cc)}${ping}</span>`;
       } else if (a.vault_proxy_mode && a.vault_proxy_mode !== "direct") {
-        const vObj = vaults.find((v) => v.id === a.vault_id);
+        const vObj = vaultById.get(a.vault_id);
         const vCcs = vObj?.proxy_countries || [];
         if (a.vault_proxy_mode === "countries" && vCcs.length > 0) {
           proxyHtml = `<span class="nf-proxy-badge" title="Smart Proxy (${escHtml(vCcs.join(", "))})">Smart · ${escHtml(vCcs.slice(0, 2).join(","))}</span>`;
@@ -852,6 +865,7 @@ export function renderVault() {
     </tr>`;
     })
     .join("");
+  patchHtmlKeepScroll(tbody, rowsHtml, "vaultTableBody");
   syncBulkSelectionUI();
 }
 
