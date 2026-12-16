@@ -3910,22 +3910,41 @@ async function deleteCurrentScript() {
 
 // ---------- Launch Profiles ----------
 
-function renderProfilesList() {
+function syncProfileScriptOptions() {
   if (!state) return;
   const scriptSelect = document.getElementById("profScriptId");
-  scriptSelect.innerHTML =
+  if (!scriptSelect) return;
+  const prevVal = scriptSelect.value;
+  const nextOpts =
     `<option value="">-- Tanpa Skrip --</option>` +
-    state.scripts.map((s) => `<option value="${s.id}">${escHtml(s.name)}</option>`).join("");
+    (state.scripts || []).map((s) => `<option value="${s.id}">${escHtml(s.name)}</option>`).join("");
+  if (scriptSelect.innerHTML !== nextOpts) {
+    scriptSelect.innerHTML = nextOpts;
+    if ([...scriptSelect.options].some((o) => o.value === prevVal)) {
+      scriptSelect.value = prevVal;
+    }
+  }
+}
 
+function renderProfilesList() {
+  if (!state) return;
+  syncProfileScriptOptions();
+
+  const scriptsById = new Map((state.scripts || []).map((s) => [Number(s.id), s.name]));
   const list = document.getElementById("profilesList");
   list.innerHTML = state.profiles
-    .map(
-      (p) => `
+    .map((p) => {
+      const scName = p.script_id ? scriptsById.get(Number(p.script_id)) || `Script #${p.script_id}` : "";
+      const scTag = scName
+        ? `<span style="color:var(--emerald);">${escHtml(scName)}</span>`
+        : `<span style="color:var(--amber);">Tanpa Skrip</span>`;
+      return `
     <div class="list-item ${selectedProfileId === p.id ? "active" : ""}" onclick="selectProfile(${p.id})">
       <div class="list-item-title">${escHtml(p.name)}</div>
       <div class="list-item-sub mono">Place ${p.place_id} · ${p.afk ? "--afk " + p.afk_fps + "fps" : "std"} · Lua ${p.lua_memory_mib}MiB</div>
-    </div>`
-    )
+      <div class="list-item-sub" style="margin-top:2px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${scTag}</div>
+    </div>`;
+    })
     .join("");
 
   if (selectedProfileId === null && state.profiles.length > 0) {
@@ -3937,6 +3956,7 @@ function selectProfile(id) {
   const p = state.profiles.find((x) => x.id === id);
   if (!p) return;
   selectedProfileId = p.id;
+  syncProfileScriptOptions();
   document.getElementById("profileEditorTitle").textContent = `Edit Profile: ${p.name}`;
   document.getElementById("profName").value = p.name;
   document.getElementById("profPlaceId").value = p.place_id;
@@ -3958,10 +3978,12 @@ function selectProfile(id) {
 
 function newProfileForm() {
   selectedProfileId = 0;
+  syncProfileScriptOptions();
   document.getElementById("profileEditorTitle").textContent = "Launch Profile Baru";
   document.getElementById("profName").value = "";
   document.getElementById("profPlaceId").value = "";
   document.getElementById("profJobId").value = "";
+  document.getElementById("profScriptId").value = "";
   document.getElementById("profAfkFps").value = 2;
   document.getElementById("profLuaMem").value = 16;
   document.getElementById("profSessionSec").value = 3600;
