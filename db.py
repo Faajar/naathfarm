@@ -95,6 +95,7 @@ from database.repositories.vaults import (
     list_vaults,
     save_vault,
     set_vault_script,
+    update_vaults_proxy_region,
 )
 
 __all__ = [
@@ -122,6 +123,7 @@ __all__ = [
     "delete_script",
     "set_profile_script",
     "set_vault_script",
+    "update_vaults_proxy_region",
     "is_no_script_settings",
     "resolve_effective_script_id",
     "list_profiles",

@@ -2,8 +2,10 @@
  * Shared UI helpers, status/issue badges, rarity/tier controls, and SVG badges.
  */
 
-import { store, hooks } from "./state.js";
+import { store, hooks, ALL_TIERS, DEFAULT_TIERS, loadVisibleTiers } from "./state.js";
 import { escHtml } from "./format.js";
+
+export { ALL_TIERS, DEFAULT_TIERS, loadVisibleTiers };
 
 export const ISSUE_HINT = {
   captcha: "Needs manual Captcha verification",
@@ -47,23 +49,6 @@ export function renderAccStatusBadge(a, withDot = false) {
 export function setTxt(id, val) {
   const el = document.getElementById(id);
   if (el) el.textContent = val;
-}
-
-export const ALL_TIERS = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
-
-export const DEFAULT_TIERS = ["Divine", "Secret", "Mythic", "Legendary"];
-
-export function loadVisibleTiers() {
-  try {
-    const raw = localStorage.getItem("nf_visible_tiers");
-    if (raw) {
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr) && arr.length > 0) {
-        return new Set(arr.filter((t) => ALL_TIERS.includes(t)));
-      }
-    }
-  } catch (_) {}
-  return new Set(DEFAULT_TIERS);
 }
 
 export function saveVisibleTiers() {

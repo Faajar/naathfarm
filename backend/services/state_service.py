@@ -80,6 +80,15 @@ def _build_countries_summary(
     return countries_summary
 
 
+def _gateway_quota_stats(meta: dict[str, Any]) -> tuple[int, float, float, float]:
+    """Compute `(bytes_used, used_gb, quota_gb, left_gb)` for a residential gateway provider."""
+    used_bytes = int(meta.get("bytes_used") or 0)
+    used_gb = round(used_bytes / 1_000_000_000.0, 4)
+    quota_gb = float(meta.get("quota_gb") or 0.0)
+    left_gb = round(max(0.0, quota_gb - used_gb), 3) if quota_gb > 0 else 0.0
+    return used_bytes, used_gb, quota_gb, left_gb
+
+
 def build_smartproxy_summary(
     accounts: list[dict[str, Any]],
     proxies_list: list[dict[str, Any]],
@@ -91,10 +100,7 @@ def build_smartproxy_summary(
     smart_gw_cfg = db.get_provider_config("smart_gateway")
     smart_gw_configured = smart_gw_cfg is not None and bool(smart_gw_cfg.get("encrypted_secret"))
     smart_gw_meta = (smart_gw_cfg or {}).get("meta") or {}
-    smart_gw_bytes = int(smart_gw_meta.get("bytes_used") or 0)
-    smart_gw_used_gb = round(smart_gw_bytes / 1_000_000_000.0, 4)
-    smart_gw_quota_gb = float(smart_gw_meta.get("quota_gb") or 0.0)
-    smart_gw_left_gb = round(max(0.0, smart_gw_quota_gb - smart_gw_used_gb), 3) if smart_gw_quota_gb > 0 else 0.0
+    smart_gw_bytes, smart_gw_used_gb, smart_gw_quota_gb, smart_gw_left_gb = _gateway_quota_stats(smart_gw_meta)
 
     smart_proxies = [p for p in proxies_list if p.get("pool_type") == "smart"]
     custom_proxies = [p for p in proxies_list if p.get("pool_type") != "smart"]
@@ -104,10 +110,7 @@ def build_smartproxy_summary(
 
     prem_cfg = db.get_provider_config("premium_gateway")
     prem_meta = (prem_cfg or {}).get("meta") or {}
-    prem_bytes = int(prem_meta.get("bytes_used") or 0)
-    prem_used_gb = round(prem_bytes / 1_000_000_000.0, 4)
-    prem_quota_gb = float(prem_meta.get("quota_gb") or 0.0)
-    prem_left_gb = round(max(0.0, prem_quota_gb - prem_used_gb), 3) if prem_quota_gb > 0 else 0.0
+    prem_bytes, prem_used_gb, prem_quota_gb, prem_left_gb = _gateway_quota_stats(prem_meta)
     prem_accounts = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium")
     prem_running = sum(1 for a in accounts if a.get("vault_proxy_mode") == "premium" and a["status"] == "running")
 

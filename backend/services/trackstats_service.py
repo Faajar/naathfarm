@@ -21,6 +21,14 @@ RARITY_ORDER = {
 _TRACK_HISTORY: dict[int, list[tuple[float, int, int, int, int]]] = {}
 
 
+def clear_track_history(account_id: int | None = None) -> None:
+    """Clear rolling telemetry history for one account (or all accounts when `account_id` is None)."""
+    if account_id is None:
+        _TRACK_HISTORY.clear()
+    else:
+        _TRACK_HISTORY.pop(int(account_id), None)
+
+
 def record_track_point(aid: int, gems: int, story: int, best_wave: int, mythic_plus: int) -> None:
     """Append a sampled telemetry point at most once every 30s, pruning entries older than 24h."""
     now = time.time()

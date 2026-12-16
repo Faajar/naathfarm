@@ -23,6 +23,22 @@ def get_profile(profile_id: int) -> dict[str, Any] | None:
 
 def save_profile(data: dict[str, Any], profile_id: int | None = None) -> int:
     now = time.time()
+    common_params = (
+        data["name"],
+        int(data["place_id"]),
+        data.get("job_id", ""),
+        data.get("script_id"),
+        int(data.get("session_seconds", 3600)),
+        int(bool(data.get("afk", True))),
+        int(data.get("afk_fps", 2)),
+        int(bool(data.get("no_physics", True))),
+        int(data.get("lua_memory_mib", 16)),
+        float(data.get("stagger_seconds", 2.5)),
+        int(bool(data.get("auto_restart", True))),
+        int(bool(data.get("auto_swap", True))),
+        int(bool(data.get("use_tmpfs", True))),
+        int(bool(data.get("no_game_scripts", False))),
+    )
     with get_conn() as conn:
         if profile_id:
             conn.execute(
@@ -34,23 +50,7 @@ def save_profile(data: dict[str, Any], profile_id: int | None = None) -> int:
                     auto_swap = ?, use_tmpfs = ?, no_game_scripts = ?
                 WHERE id = ?
                 """,
-                (
-                    data["name"],
-                    int(data["place_id"]),
-                    data.get("job_id", ""),
-                    data.get("script_id"),
-                    int(data.get("session_seconds", 3600)),
-                    int(bool(data.get("afk", True))),
-                    int(data.get("afk_fps", 2)),
-                    int(bool(data.get("no_physics", True))),
-                    int(data.get("lua_memory_mib", 16)),
-                    float(data.get("stagger_seconds", 2.5)),
-                    int(bool(data.get("auto_restart", True))),
-                    int(bool(data.get("auto_swap", True))),
-                    int(bool(data.get("use_tmpfs", True))),
-                    int(bool(data.get("no_game_scripts", False))),
-                    profile_id,
-                ),
+                (*common_params, profile_id),
             )
             return profile_id
         cur = conn.execute(
@@ -62,23 +62,7 @@ def save_profile(data: dict[str, Any], profile_id: int | None = None) -> int:
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                data["name"],
-                int(data["place_id"]),
-                data.get("job_id", ""),
-                data.get("script_id"),
-                int(data.get("session_seconds", 3600)),
-                int(bool(data.get("afk", True))),
-                int(data.get("afk_fps", 2)),
-                int(bool(data.get("no_physics", True))),
-                int(data.get("lua_memory_mib", 16)),
-                float(data.get("stagger_seconds", 2.5)),
-                int(bool(data.get("auto_restart", True))),
-                int(bool(data.get("auto_swap", True))),
-                int(bool(data.get("use_tmpfs", True))),
-                int(bool(data.get("no_game_scripts", False))),
-                now,
-            ),
+            (*common_params, now),
         )
         return int(cur.lastrowid)
 

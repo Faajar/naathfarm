@@ -6,11 +6,13 @@ import asyncio
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from backend.logging_config import get_logger
 from backend.runtime import SESSION_COOKIE_NAME
 from backend.services.auth_service import parse_session_token
 from backend.services.state_service import build_state_snapshot
 import db
 
+logger = get_logger("websocket")
 router = APIRouter()
 
 
@@ -31,5 +33,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 return
             await ws.send_json(build_state_snapshot(fresh_user))
             await asyncio.sleep(1.0)
-    except (WebSocketDisconnect, Exception):
-        pass
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        logger.debug("WebSocket stream closed due to unexpected error", exc_info=True)

@@ -208,6 +208,34 @@ assert.ok(settings.GS_PRESETS && typeof settings.GS_PRESETS === "object");
 assert.ok("none" in settings.GS_PRESETS, "none (No Preset / Script) preset missing");
 assert.ok("kaitun_v2" in settings.GS_PRESETS, "kaitun_v2 preset missing");
 
+const stateMod = await imp("state.js");
+const compMod = await imp("components.js");
+assert.equal(stateMod.loadVisibleTiers, compMod.loadVisibleTiers, "loadVisibleTiers should have a single canonical implementation");
+globalThis.localStorage.setItem("nf_visible_tiers", JSON.stringify(["Mythic", "InvalidTier", "Secret"]));
+assert.deepEqual([...stateMod.loadVisibleTiers()], ["Mythic", "Secret"]);
+
+const aplMod = await imp("games/apl.js");
+const scoped = aplMod.buildScopedTrackStats([
+  {
+    id: 7,
+    label: "AplBot",
+    group_name: "Main",
+    status: "running",
+    activity: "Farming",
+    extra: {
+      level: 50,
+      power: 12000,
+      equipped_heroes: [{ id: "gojo", name: "Gojo", rarity: "Secret", lv: 80, evo: true }],
+      equipped_gear: [{ id: "blade", name: "Blade", rarity: "Mythic", lv: 12, hero: "Gojo", grade: "S" }],
+      unopened_units: [{ id: "box1", name: "Secret Box", rarity: "Secret", count: 3 }],
+    },
+  },
+]);
+assert.equal(scoped.equipped_heroes.length, 1);
+assert.equal(scoped.equipped_heroes[0].usages[0].accId, 7);
+assert.equal(scoped.equipped_gear[0].usages[0].grade, "S");
+assert.equal(scoped.unopened_units[0].total, 3);
+
 const bindings = await imp("bindings.js");
 bindings.registerWindowBindings();
 assert.equal(typeof globalThis.window.switchMainView, "function");

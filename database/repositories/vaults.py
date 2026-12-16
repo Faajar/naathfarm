@@ -128,3 +128,17 @@ def set_vault_script(vault_id: int, script_id: int | None) -> bool:
             (int(script_id) if script_id is not None else None, int(vault_id)),
         )
         return cur.rowcount > 0
+
+
+def update_vaults_proxy_region(vault_ids: list[int], mode: str, countries: list[str]) -> int:
+    """Update SmartProxy mode and allowed country codes for one or more vaults atomically."""
+    if not vault_ids:
+        return 0
+    countries_json = json.dumps(countries)
+    with get_conn() as conn:
+        for vid in vault_ids:
+            conn.execute(
+                "UPDATE vaults SET proxy_mode = ?, proxy_countries_json = ? WHERE id = ?",
+                (mode, countries_json, int(vid)),
+            )
+    return len(vault_ids)

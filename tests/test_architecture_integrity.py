@@ -15,10 +15,14 @@ from collections import defaultdict
 from pathlib import Path
 import unittest
 
+from fastapi import HTTPException
+
+from backend.dependencies import enforce_member_tab_quota
 from backend.services.account_service import parse_account_line
 from backend.services.auth_service import GMAIL_RE, USERNAME_RE, hash_password, verify_password
 from backend.services.proxy_service import normalize_proxy_line
-from backend.services.trackstats_service import aggregate_trackstats
+from backend.services.trackstats_service import aggregate_trackstats, clear_track_history, compute_gain
+import db
 import runtime_guards
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -196,6 +200,64 @@ class ArchitectureIntegrityTests(unittest.TestCase):
         self.assertEqual(ts["best_story"], 65)
         self.assertEqual(ts["max_best_wave"], 42)
         self.assertEqual(ts["heroes_held_total"], 2)
+        clear_track_history(9001)
+        clear_track_history(9002)
+        self.assertEqual(compute_gain(9001, 20000, 70, 50, 1, 3600.0), (0, 0, 0, 0, 0.0))
+
+    def test_routers_do_not_bypass_repository_layer(self) -> None:
+        violations: list[tuple[str, int, str]] = []
+        for p in sorted((ROOT_DIR / "backend" / "routers").glob("*.py")):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr in ("get_conn", "execute", "executemany"):
+                        violations.append((p.relative_to(ROOT_DIR).as_posix(), node.lineno, node.func.attr))
+        self.assertEqual(violations, [], f"Direct SQLite access in routers: {violations}")
+
+    def test_enforce_member_tab_quota(self) -> None:
+        # Expired member -> 403
+        with self.assertRaises(HTTPException) as ctx:
+            enforce_member_tab_quota({"is_expired": True, "max_tabs": 5}, [], set())
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # Zero quota -> 403
+        with self.assertRaises(HTTPException) as ctx:
+            enforce_member_tab_quota({"is_expired": False, "max_tabs": 0}, [], set())
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # Quota full -> 403
+        accounts = [
+            {"id": 1, "status": "running"},
+            {"id": 2, "status": "joining"},
+            {"id": 3, "status": "idle"},
+        ]
+        with self.assertRaises(HTTPException) as ctx:
+            enforce_member_tab_quota({"is_expired": False, "max_tabs": 2}, accounts, {3})
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # Excluding an already-running tab frees its slot for restart
+        self.assertEqual(
+            enforce_member_tab_quota({"is_expired": False, "max_tabs": 2}, accounts, {1}),
+            1,
+        )
+
+    def test_update_vaults_proxy_region_isolated(self) -> None:
+        import tempfile
+
+        prev_path = db.get_db_path()
+        with tempfile.TemporaryDirectory() as tmp:
+            db.set_db_path(Path(tmp) / "quality_check.db")
+            try:
+                db.init_db()
+                vid = db.save_vault("Proxy Region Vault", proxy_mode="smart")
+                updated = db.update_vaults_proxy_region([vid], "countries", ["SG", "ID"])
+                self.assertEqual(updated, 1)
+                row = db.get_vault(vid)
+                self.assertIsNotNone(row)
+                self.assertEqual(row["proxy_mode"], "countries")
+                self.assertEqual(row["proxy_countries"], ["SG", "ID"])
+            finally:
+                db.set_db_path(prev_path)
 
 
 if __name__ == "__main__":

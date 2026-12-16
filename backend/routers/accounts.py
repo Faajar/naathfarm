@@ -8,7 +8,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import check_account_access, check_vault_access, require_user
+from backend.dependencies import (
+    check_account_access,
+    check_vault_access,
+    enforce_member_tab_quota,
+    require_user,
+)
 from backend.runtime import get_runtime
 from backend.schemas.accounts import (
     AccountBulkImport,
@@ -212,28 +217,7 @@ async def restart_single_account(account_id: int, request: Request) -> dict[str,
     acc = check_account_access(user, db.get_account_with_secret(account_id))
     is_owner = bool(user.get("is_owner"))
     if not is_owner:
-        if user.get("is_expired"):
-            raise HTTPException(
-                status_code=403,
-                detail="Masa sewa tab kamu sudah berakhir. Hubungi Owner untuk perpanjang.",
-            )
-        max_tabs = int(user.get("max_tabs") or 0)
-        if max_tabs <= 0:
-            raise HTTPException(
-                status_code=403,
-                detail="Kuota tab kamu masih 0. Hubungi Owner untuk mengaktifkan paket tab.",
-            )
-        own_accounts = db.list_accounts(user_id=user["id"])
-        currently_active = sum(
-            1
-            for a in own_accounts
-            if a["status"] in ("running", "joining", "waiting") and a["id"] != account_id
-        )
-        if currently_active >= max_tabs:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Kuota tab maksimal ({max_tabs} tabs) sudah terpakai semua.",
-            )
+        enforce_member_tab_quota(user, db.list_accounts(user_id=user["id"]), {account_id})
     profile_id = acc.get("profile_id")
     if not profile_id:
         profiles = db.list_profiles()

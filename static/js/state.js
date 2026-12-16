@@ -4,17 +4,23 @@
  * to invoke cross-feature renderers without circular ES module imports.
  */
 
-function _loadInitialVisibleTiers() {
+export const ALL_TIERS = ["Divine", "Secret", "Mythic", "Legendary", "Epic", "Rare", "Uncommon", "Common"];
+export const DEFAULT_TIERS = ["Divine", "Secret", "Mythic", "Legendary"];
+
+export function loadVisibleTiers() {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem("nf_visible_tiers") : null;
     if (raw) {
       const arr = JSON.parse(raw);
-      if (Array.isArray(arr) && arr.length) return new Set(arr);
+      if (Array.isArray(arr) && arr.length > 0) {
+        const valid = arr.filter((t) => ALL_TIERS.includes(t));
+        if (valid.length > 0) return new Set(valid);
+      }
     }
   } catch {
     // ignore storage errors in private/headless contexts
   }
-  return new Set(["Divine", "Secret", "Mythic", "Legendary"]);
+  return new Set(DEFAULT_TIERS);
 }
 
 export const store = {
@@ -62,7 +68,7 @@ export const store = {
   lastScopedTrackStats: null,
   avgBreakdownMetric: "power",
   eqUsageSelection: null,
-  visibleTiers: _loadInitialVisibleTiers(),
+  visibleTiers: loadVisibleTiers(),
   aplSpriteManifest: { heroes: new Set(), gears: new Set(), pets: new Set(), loaded: false },
   liveGphTracker: new Map(),
 

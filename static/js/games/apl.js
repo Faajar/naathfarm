@@ -222,18 +222,7 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
     for (const p of ex.pets || []) {
       addItem(petMap, "Pet", p.id || p.name, p.name || p.id, p.rarity || "Common", p.count || 1, a.id);
     }
-    for (const eh of ex.equipped_heroes || []) {
-      const id = String(eh.id || eh.name || "");
-      if (!id) continue;
-      let row = eqHeroMap.get(id);
-      if (!row) {
-        row = { id, name: String(eh.name || id), kind: "Hero", rarity: String(eh.rarity || "Rare"), total: 0, accounts: 0, holders: [], usages: [], maxLv: 0, sumLv: 0 };
-        eqHeroMap.set(id, row);
-      }
-      const ulv = Number(eh.lv || 1);
-      row.total += 1;
-      row.sumLv += ulv;
-      if (ulv > row.maxLv) row.maxLv = ulv;
+    const recordUsage = (row, details) => {
       if (!row.holders.includes(a.id)) {
         row.holders.push(a.id);
         row.accounts = row.holders.length;
@@ -246,9 +235,23 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
         accLv: lv,
         accPower: pwr,
         activity: a.activity || a.status || "-",
-        lv: ulv,
-        evo: Boolean(eh.evo),
+        ...details,
       });
+    };
+
+    for (const eh of ex.equipped_heroes || []) {
+      const id = String(eh.id || eh.name || "");
+      if (!id) continue;
+      let row = eqHeroMap.get(id);
+      if (!row) {
+        row = { id, name: String(eh.name || id), kind: "Hero", rarity: String(eh.rarity || "Rare"), total: 0, accounts: 0, holders: [], usages: [], maxLv: 0, sumLv: 0 };
+        eqHeroMap.set(id, row);
+      }
+      const ulv = Number(eh.lv || 1);
+      row.total += 1;
+      row.sumLv += ulv;
+      if (ulv > row.maxLv) row.maxLv = ulv;
+      recordUsage(row, { lv: ulv, evo: Boolean(eh.evo) });
     }
     for (const eg of ex.equipped_gear || []) {
       const id = String(eg.id || eg.name || "");
@@ -262,22 +265,7 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
       row.total += 1;
       if (glv > row.maxLv) row.maxLv = glv;
       if (glv < row.minLv) row.minLv = glv;
-      if (!row.holders.includes(a.id)) {
-        row.holders.push(a.id);
-        row.accounts = row.holders.length;
-      }
-      row.usages.push({
-        accId: a.id,
-        label: a.label,
-        group_name: a.group_name || "-",
-        status: a.status,
-        accLv: lv,
-        accPower: pwr,
-        activity: a.activity || a.status || "-",
-        lv: glv,
-        hero: String(eg.hero || "-"),
-        grade: String(eg.grade || ""),
-      });
+      recordUsage(row, { lv: glv, hero: String(eg.hero || "-"), grade: String(eg.grade || "") });
     }
     for (const uu of ex.unopened_units || []) {
       const id = String(uu.id || uu.name || "");
@@ -289,21 +277,7 @@ export function buildScopedTrackStats(scopedAccs, rawTs, useRawGains) {
         unopenedMap.set(id, row);
       }
       row.total += cnt;
-      if (!row.holders.includes(a.id)) {
-        row.holders.push(a.id);
-        row.accounts = row.holders.length;
-      }
-      row.usages.push({
-        accId: a.id,
-        label: a.label,
-        group_name: a.group_name || "-",
-        status: a.status,
-        accLv: lv,
-        accPower: pwr,
-        activity: a.activity || a.status || "-",
-        count: cnt,
-        lv: cnt,
-      });
+      recordUsage(row, { count: cnt, lv: cnt });
     }
     for (const al of ex.auction_listings || []) {
       auctionListings.push({

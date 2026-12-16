@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -95,17 +94,29 @@ async def spread_proxies_api(request: Request, payload: ProxySpreadRequest | Non
     return rt.fleet.spread_accounts_evenly(vault_id=vid, user_id=uid)
 
 
+def _require_proxy_access(
+    request: Request,
+    user: dict[str, Any],
+    proxy_id: int,
+    *,
+    require_owner_for_external: bool = False,
+) -> dict[str, Any]:
+    """Fetch a proxy and enforce Owner/member ownership rules."""
+    proxy = db.get_proxy(proxy_id)
+    if not proxy:
+        raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
+    if proxy.get("pool_type") == "smart" or (require_owner_for_external and proxy.get("external_id")):
+        require_owner(request)
+    elif not user.get("is_owner") and proxy.get("user_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
+    return proxy
+
+
 @router.post("/api/proxies/{proxy_id}/rotate")
 async def rotate_proxy_api(proxy_id: int, request: Request) -> dict[str, Any]:
     rt = get_runtime()
     user = require_user(request)
-    p = db.get_proxy(proxy_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
-    if p.get("pool_type") == "smart" or p.get("external_id"):
-        require_owner(request)
-    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
-        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
+    p = _require_proxy_access(request, user, proxy_id, require_owner_for_external=True)
     if p.get("external_id"):
         cfg = db.get_provider_config("urnetwork")
         if not cfg or not cfg.get("encrypted_secret"):
@@ -125,13 +136,7 @@ async def rotate_proxy_api(proxy_id: int, request: Request) -> dict[str, Any]:
 @router.patch("/api/proxies/{proxy_id}")
 async def patch_proxy(proxy_id: int, payload: ProxyToggle, request: Request) -> dict[str, Any]:
     user = require_user(request)
-    p = db.get_proxy(proxy_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
-    if p.get("pool_type") == "smart":
-        require_owner(request)
-    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
-        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
+    _require_proxy_access(request, user, proxy_id)
     db.toggle_proxy(proxy_id, payload.enabled)
     return {"ok": True}
 
@@ -139,13 +144,7 @@ async def patch_proxy(proxy_id: int, payload: ProxyToggle, request: Request) -> 
 @router.delete("/api/proxies/{proxy_id}")
 async def remove_proxy(proxy_id: int, request: Request) -> dict[str, Any]:
     user = require_user(request)
-    p = db.get_proxy(proxy_id)
-    if not p:
-        raise HTTPException(status_code=404, detail="Proxy tidak ditemukan")
-    if p.get("pool_type") == "smart":
-        require_owner(request)
-    elif not user.get("is_owner") and p.get("user_id") != user["id"]:
-        raise HTTPException(status_code=403, detail="Akses proxy ditolak.")
+    _require_proxy_access(request, user, proxy_id)
     db.delete_proxy(proxy_id)
     return {"ok": True}
 
@@ -414,10 +413,5 @@ async def select_smart_region_api(payload: dict[str, Any], request: Request) -> 
     if not targets:
         raise HTTPException(status_code=404, detail="Folder tidak ditemukan.")
 
-    with db.get_conn() as conn:
-        for v in targets:
-            conn.execute(
-                "UPDATE vaults SET proxy_mode = ?, proxy_countries_json = ? WHERE id = ?",
-                (mode, json.dumps(countries), int(v["id"])),
-            )
-    return {"ok": True, "updated": len(targets), "mode": mode, "countries": countries}
+    updated = db.update_vaults_proxy_region([int(v["id"]) for v in targets], mode, countries)
+    return {"ok": True, "updated": updated, "mode": mode, "countries": countries}

@@ -7,7 +7,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import check_vault_access, require_owner, require_user
+from backend.dependencies import (
+    check_vault_access,
+    enforce_member_tab_quota,
+    require_owner,
+    require_user,
+)
 from backend.runtime import get_runtime
 from backend.schemas.fleet import DemoSpawnRequest, FleetStartRequest
 from config import detect_naath_engine_binary
@@ -45,26 +50,7 @@ async def start_fleet(payload: FleetStartRequest, request: Request) -> dict[str,
 
     is_owner = bool(user.get("is_owner"))
     if not is_owner and not payload.dry_run:
-        if user.get("is_expired"):
-            raise HTTPException(
-                status_code=403,
-                detail="Masa sewa tab kamu sudah berakhir. Hubungi Owner untuk perpanjang.",
-            )
-        max_tabs = int(user.get("max_tabs") or 0)
-        if max_tabs <= 0:
-            raise HTTPException(
-                status_code=403,
-                detail="Kuota tab kamu masih 0. Hubungi Owner untuk mengaktifkan paket tab.",
-            )
-        currently_active = sum(
-            1 for a in accounts if a["status"] in ("running", "joining", "waiting") and a["id"] not in target_ids
-        )
-        allowed_new = max(0, max_tabs - currently_active)
-        if allowed_new <= 0:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Kuota tab maksimal ({max_tabs} tabs) sudah terpakai semua.",
-            )
+        allowed_new = enforce_member_tab_quota(user, accounts, set(target_ids))
         if len(target_ids) > allowed_new:
             target_ids = target_ids[:allowed_new]
 

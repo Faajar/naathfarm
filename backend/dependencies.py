@@ -95,6 +95,40 @@ def check_vault_access(user: dict[str, Any], vault_row: dict[str, Any] | None) -
     return vault_row
 
 
+def enforce_member_tab_quota(
+    user: dict[str, Any],
+    own_accounts: list[dict[str, Any]],
+    excluded_account_ids: set[int],
+) -> int:
+    """Enforce subscription expiry and active tab-quota limits for non-Owner members.
+
+    Returns the positive number of additional tabs the member is allowed to launch.
+    """
+    if user.get("is_expired"):
+        raise HTTPException(
+            status_code=403,
+            detail="Masa sewa tab kamu sudah berakhir. Hubungi Owner untuk perpanjang.",
+        )
+    max_tabs = int(user.get("max_tabs") or 0)
+    if max_tabs <= 0:
+        raise HTTPException(
+            status_code=403,
+            detail="Kuota tab kamu masih 0. Hubungi Owner untuk mengaktifkan paket tab.",
+        )
+    currently_active = sum(
+        1
+        for a in own_accounts
+        if a["status"] in ("running", "joining", "waiting") and a["id"] not in excluded_account_ids
+    )
+    allowed_new = max(0, max_tabs - currently_active)
+    if allowed_new <= 0:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Kuota tab maksimal ({max_tabs} tabs) sudah terpakai semua.",
+        )
+    return allowed_new
+
+
 def validate_vault_scope(vault_id: int | None, uid: int | None) -> tuple[int | None, str]:
     """Validate optional `vault_id` scope for Game Settings endpoints."""
     if vault_id is None:
