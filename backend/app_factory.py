@@ -31,10 +31,16 @@ def create_app(*, force_reinit: bool = False) -> tuple[FastAPI, AppRuntime]:
     application = FastAPI(title="NaathFarm", version="1.0.0", lifespan=lifespan)
 
     @application.middleware("http")
-    async def _no_cache_static(request, call_next):
+    async def _security_and_cache_headers(request, call_next):
         resp = await call_next(request)
-        if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        path = request.url.path
+        if path == "/" or path.startswith("/static/"):
             resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        elif path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
     register_exception_handlers(application)

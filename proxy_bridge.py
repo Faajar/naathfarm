@@ -329,7 +329,7 @@ class SmartProxyBridge:
         try:
             decoded = base64.b64decode(auth.split(" ", 1)[1].strip()).decode("utf-8")
             user, pwd = decoded.split(":", 1)
-            if pwd != self.secret:
+            if not secrets.compare_digest(pwd, self.secret):
                 return None
             if user.startswith("acc_"):
                 return int(user[4:])

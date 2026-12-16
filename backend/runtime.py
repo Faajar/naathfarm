@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import os
+from pathlib import Path
 import secrets
 
 import config
@@ -22,6 +23,24 @@ SESSION_COOKIE_NAME = "nf_session"
 OWNER_COOKIE_NAME = "nf_owner_session"
 
 
+def _write_private_text(path: Path, content: str) -> None:
+    """Write a secret file with owner-only creation mode on POSIX and strict ACLs on Windows."""
+    if not config.IS_WINDOWS:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    else:
+        path.write_text(content, encoding="utf-8")
+    config.lock_file_permissions(path)
+
+
 def _load_or_create_secret(env_var: str, filename: str, min_len: int, prefix: str, token_bytes: int) -> str:
     env_val = os.environ.get(env_var, "").strip()
     if env_val:
@@ -32,8 +51,7 @@ def _load_or_create_secret(env_var: str, filename: str, min_len: int, prefix: st
         if len(existing) >= min_len:
             return existing
     created = prefix + secrets.token_urlsafe(token_bytes)
-    path.write_text(created + "\n", encoding="utf-8")
-    config.lock_file_permissions(path)
+    _write_private_text(path, created + "\n")
     return created
 
 
@@ -52,8 +70,7 @@ class AppRuntime:
         """Rotate X-Ingest-Token on disk and in live FleetManager immediately."""
         new_tok = "nf_" + secrets.token_urlsafe(24)
         tok_path = config.DATA_DIR / ".ingest.token"
-        tok_path.write_text(new_tok + "\n", encoding="utf-8")
-        config.lock_file_permissions(tok_path)
+        _write_private_text(tok_path, new_tok + "\n")
         self.ingest_token = new_tok
         self.fleet.ingest_token = new_tok
         return new_tok

@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import time
@@ -18,6 +19,13 @@ import db
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 GMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@(?:gmail|googlemail)\.com$", re.IGNORECASE)
+SESSION_MAX_AGE_SECONDS = 86400 * 30
+_SESSION_FUTURE_SKEW_SECONDS = 300
+
+
+def is_cookie_secure() -> bool:
+    """Return True when HTTPS-only `Secure` cookies are enabled via `NAATH_COOKIE_SECURE`."""
+    return os.environ.get("NAATH_COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
 
 
 def hash_password(password: str) -> str:
@@ -73,6 +81,12 @@ def parse_session_token(token: str) -> dict[str, Any] | None:
         uid = int(data.get("uid") or 0)
         if uid <= 0:
             return None
+        iat = data.get("iat")
+        if iat is not None:
+            now = int(time.time())
+            iat_int = int(iat)
+            if (now - iat_int) > SESSION_MAX_AGE_SECONDS or (iat_int - now) > _SESSION_FUTURE_SKEW_SECONDS:
+                return None
         return db.get_user_by_id(uid)
     except Exception:
         return None
@@ -103,6 +117,7 @@ def set_session_cookie(response: Response, user: dict[str, Any]) -> None:
         value=tok,
         httponly=True,
         samesite="lax",
-        max_age=86400 * 30,
+        secure=is_cookie_secure(),
+        max_age=SESSION_MAX_AGE_SECONDS,
         path="/",
     )

@@ -17,8 +17,10 @@ from backend.schemas.auth import (
 )
 from backend.services.auth_service import (
     GMAIL_RE,
+    SESSION_MAX_AGE_SECONDS,
     USERNAME_RE,
     hash_password,
+    is_cookie_secure,
     public_user,
     set_session_cookie,
     verify_password,
@@ -138,7 +140,8 @@ async def owner_login(payload: OwnerLoginPayload, response: Response) -> dict[st
         value=rt.owner_session_token,
         httponly=True,
         samesite="lax",
-        max_age=86400 * 30,
+        secure=is_cookie_secure(),
+        max_age=SESSION_MAX_AGE_SECONDS,
         path="/",
     )
     return {"ok": True, "is_owner": True, "role": "owner"}

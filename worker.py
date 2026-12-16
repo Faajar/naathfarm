@@ -13,6 +13,7 @@ import time
 from typing import Any
 import psutil
 
+from backend.logging_config import redact_secrets
 from config import (
     IS_LINUX,
     SCRIPTS_DIR,
@@ -63,7 +64,8 @@ class ManagedWorker:
 
     def append_log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
-        entry = f"[{ts}] {line[:600]}"
+        safe_line = redact_secrets(str(line))
+        entry = f"[{ts}] {safe_line[:600]}"
         self.logs.append(entry)
         try:
             LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -701,7 +703,7 @@ class FleetManager:
                 "ts": time.time(),
                 "time_str": time.strftime("%H:%M:%S"),
                 "level": level,
-                "message": message,
+                "message": redact_secrets(str(message)),
                 "account_id": account_id,
             }
         )
@@ -731,7 +733,7 @@ class FleetManager:
         buf = self._remote_logs.setdefault(account_id, deque(maxlen=500))
         worker = self.workers.get(account_id)
         for line in lines[-100:]:
-            text = str(line)
+            text = redact_secrets(str(line))
             if self.on_trade_line and ("[TRADE_READY]" in text or "[TRADE_EVENT]" in text or "[TRADE_DONE]" in text):
                 try:
                     self.on_trade_line(account_id, text)
@@ -892,7 +894,8 @@ class FleetManager:
             self._naath_process = None
             try:
                 if manifest_path.is_file():
-                    manifest_path.write_bytes(b"\x00" * 64)
+                    size = manifest_path.stat().st_size
+                    manifest_path.write_bytes(b"\x00" * max(size, 64))
                     manifest_path.unlink(missing_ok=True)
             except OSError:
                 pass
@@ -1201,13 +1204,13 @@ class FleetManager:
 
             cookie_path = None
             script_path = None
+            ps_link_path = None
             try:
                 db.set_account_status(aid, "joining", "", worker.profile_id)
                 db.update_telemetry(aid, activity=worker.activity_label or "Connecting...", restarts=worker.restarts)
                 worker.append_log(f"Menyiapkan sesi NaathFarm (Place ID: {profile['place_id']})...")
 
                 cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
-                ps_link_path = None
                 priv_link = str(profile.get("private_link") or "").strip()
 
                 if priv_link:
@@ -1276,6 +1279,7 @@ class FleetManager:
                         script_id=resolved_script_id,
                     )
                     script_path.write_text(wrapped, encoding="utf-8")
+                    lock_file_permissions(script_path)
                     cmd.extend(["--script", str(script_path)])
                     cmd.extend(["--lua-memory-mib", str(max(8, min(1536, int(profile["lua_memory_mib"]))))])
 
@@ -1474,6 +1478,14 @@ class FleetManager:
                 if ps_link_path is not None:
                     try:
                         ps_link_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if script_path is not None:
+                    try:
+                        if script_path.is_file():
+                            size = script_path.stat().st_size
+                            script_path.write_bytes(b"\x00" * max(size, 64))
+                            script_path.unlink(missing_ok=True)
                     except OSError:
                         pass
 

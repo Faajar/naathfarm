@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/game-settings", tags=["game-settings"])
 async def get_game_settings_api(request: Request, vault_id: int | None = None) -> dict[str, Any]:
     user = require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    vid, _ = validate_vault_scope(vault_id, uid)
+    vid, _ = validate_vault_scope(vault_id, uid, is_owner=bool(user.get("is_owner")))
     return db.get_game_settings(user_id=uid, vault_id=vid)
 
 
@@ -31,7 +31,7 @@ async def update_game_settings_api(
     rt = get_runtime()
     user = require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    vid, vname = validate_vault_scope(vault_id, uid)
+    vid, vname = validate_vault_scope(vault_id, uid, is_owner=bool(user.get("is_owner")))
     saved = db.save_game_settings(payload, user_id=uid, vault_id=vid)
     rt.fleet.push_event("success", f"Game Settings disimpan untuk {vname} (auto-apply ~12s ke tab aktif).")
     return saved
@@ -46,7 +46,7 @@ async def reset_game_settings_api(
     rt = get_runtime()
     user = require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    vid, vname = validate_vault_scope(vault_id, uid)
+    vid, vname = validate_vault_scope(vault_id, uid, is_owner=bool(user.get("is_owner")))
     if vid is not None and inherit_global:
         db.delete_vault_game_settings(vid)
         saved = db.get_game_settings(user_id=uid, vault_id=None)

@@ -49,6 +49,17 @@ def create_isolated_temp_env() -> tuple[tempfile.TemporaryDirectory[str], Path]:
             import database.connection as _conn
 
             _conn.set_db_path(config.DB_PATH)
+    if "vault" in sys.modules:
+        import vault as _vault
+
+        _vault.MASTER_KEY_PATH = config.MASTER_KEY_PATH
+        _vault.SECRETS_DIR = config.SECRETS_DIR
+    if "worker" in sys.modules:
+        import worker as _worker
+
+        _worker.SECRETS_DIR = config.SECRETS_DIR
+        _worker.SCRIPTS_DIR = config.SCRIPTS_DIR
+        _worker.LOGS_DIR = config.DATA_DIR / "logs"
     return tmp, data_dir
 
 

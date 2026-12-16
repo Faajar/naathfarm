@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from backend.logging_config import redact_secrets
 from backend.runtime import get_runtime
 from backend.schemas.proxies import PremiumGatewayPayload
 import db
@@ -75,7 +76,10 @@ def save_gateway_config(
         try:
             display_host, _ = mask_proxy_display(sample)
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Format Gateway Template tidak valid: {exc}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Format Gateway Template tidak valid: {redact_secrets(str(exc))}",
+            )
         enc_secret = rt.vault.encrypt(tpl)
     elif existing and existing.get("encrypted_secret"):
         enc_secret = existing["encrypted_secret"]
@@ -133,5 +137,5 @@ async def test_gateway_config(
             f"{label} OK! {meta['last_country']} · {round(res['ping_ms'])} ms ({res['exit_ip']})",
         )
     else:
-        rt.fleet.push_event("error", f"{label} test gagal: {res['error']}")
+        rt.fleet.push_event("error", f"{label} test gagal: {redact_secrets(str(res.get('error') or ''))}")
     return res

@@ -29,6 +29,7 @@ def ensure_dirs() -> None:
     SECRETS_DIR.mkdir(parents=True, exist_ok=True)
     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
     lock_directory_permissions(SECRETS_DIR)
+    lock_directory_permissions(SCRIPTS_DIR)
 
 
 def lock_directory_permissions(path: Path) -> None:

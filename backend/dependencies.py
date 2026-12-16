@@ -129,14 +129,23 @@ def enforce_member_tab_quota(
     return allowed_new
 
 
-def validate_vault_scope(vault_id: int | None, uid: int | None) -> tuple[int | None, str]:
+def validate_vault_scope(
+    vault_id: int | None,
+    uid: int | None,
+    *,
+    is_owner: bool = False,
+) -> tuple[int | None, str]:
     """Validate optional `vault_id` scope for Game Settings endpoints."""
     if vault_id is None:
         return None, "Global Default"
     vault_row = db.get_vault(int(vault_id))
     if not vault_row:
         raise HTTPException(status_code=404, detail="Folder tidak ditemukan.")
-    if uid is not None and vault_row.get("user_id") not in (None, uid):
+    owner_uid = vault_row.get("user_id")
+    if is_owner:
+        if uid is not None and owner_uid not in (None, uid):
+            raise HTTPException(status_code=403, detail="Folder bukan milik akun ini.")
+    elif uid is not None and owner_uid != uid:
         raise HTTPException(status_code=403, detail="Folder bukan milik akun ini.")
     return int(vault_id), vault_row.get("name") or f"Folder #{vault_id}"
 
