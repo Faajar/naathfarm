@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217e" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217f" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -1487,7 +1487,7 @@
       <div class="ws-ts-header" style="margin-bottom:16px;">
         <div>
           <h1 class="ws-ts-title">Auto-Trade</h1>
-          <p class="ws-ts-sub" id="tradePageSub">Consolidate units, eggs, fruits, pets, and loot into one receiver on a quiet server.</p>
+          <p class="ws-ts-sub" id="tradePageSub">Consolidate units, eggs, fruits, pets, and loot across 1 or multiple parallel Bankers on quiet servers.</p>
         </div>
         <div class="btn-group">
           <button class="btn btn-cyan btn-sm" id="btnStartTradeTop" onclick="startTradeSweep()">Start Trade Sweep</button>
@@ -1501,7 +1501,7 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">Sweep Setup</h2>
-              <p class="card-subtitle">Receiver boots first and shares its Job ID; senders join in batches.</p>
+              <p class="card-subtitle">Each Banker gets its own server lane; senders drain in parallel.</p>
             </div>
             <span class="mono muted-xs" id="tradeSenderCountHint">0 senders</span>
           </div>
@@ -1509,40 +1509,56 @@
           <div class="form-stack">
             <div class="form-row-2">
               <div class="field">
-                <label>Receiver Account (Main / Bank)</label>
-                <select id="tradeReceiverSelect" onchange="updateTradeSenderHint()"></select>
+                <label>Game</label>
+                <select id="tradeGameSelect" onchange="onTradeGameChange()"></select>
               </div>
               <div class="field">
-                <label>Source Folder</label>
+                <label>Source Folder (Senders)</label>
                 <select id="tradeFolderSelect" onchange="updateTradeSenderHint()"></select>
               </div>
             </div>
 
+            <!-- Multi-Banker / Receiver Picker -->
             <div class="field">
-              <label>Target Server (Private Server Link or Job ID — optional)</label>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <input type="text" id="tradeJobIdInput" class="mono" placeholder="Auto quiet server, or paste Roblox PS link / Job ID" style="flex:1;" />
-                <button type="button" class="btn btn-ghost btn-sm" id="btnFindQuietSrv" onclick="findQuietTradeServer()">Find Quiet Server</button>
+              <div class="nf-banker-head">
+                <label style="margin:0;">Banker / Receiver Accounts <span class="muted-xs">(custom 1–50 parallel lanes)</span></label>
+                <span class="nf-banker-badge mono" id="tradeBankerSummary">0 bankers</span>
               </div>
-              <div class="muted-xs" id="tradeQuietHint" style="margin-top:4px;">Leave blank to auto-pick a quiet public server, or paste a Roblox Private Server link (<code>roblox.com/share?...</code>) or Job ID.</div>
+              <div class="nf-banker-controls">
+                <select id="tradeBankerFolderFilter" class="input-sm" onchange="renderTradeBankerList()" title="Filter banker source folder">
+                  <option value="ALL">All Folders</option>
+                </select>
+                <div class="nf-banker-autopick">
+                  <input type="number" id="tradeBankerCountInput" class="input-sm mono" min="1" max="50" value="1" title="Custom jumlah Banker" />
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="autoPickTradeBankers()">Auto-Pick</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="clearTradeBankers()">Clear</button>
+                </div>
+                <input type="text" id="tradeBankerSearch" class="input-sm" placeholder="Search banker..." oninput="renderTradeBankerList()" />
+              </div>
+              <div id="tradeBankerChips" class="nf-banker-chips hidden"></div>
+              <div id="tradeBankerList" class="nf-banker-list"></div>
             </div>
 
-            <div class="form-row-2">
-              <div class="field">
-                <label>Batch Size (Senders per Wave)</label>
-                <select id="tradeBatchSelect">
-                  <option value="1">1 sender at a time</option>
-                  <option value="2">2 senders per wave</option>
-                  <option value="3" selected>3 senders per wave (Recommended)</option>
-                  <option value="4">4 senders per wave</option>
-                  <option value="5">5 senders per wave</option>
-                  <option value="6">6 senders per wave</option>
-                </select>
+            <div class="field">
+              <label>Target Server(s) <span class="muted-xs">(optional — 1 per line for multiple Bankers)</span></label>
+              <div style="display:flex;gap:8px;align-items:flex-start;">
+                <textarea id="tradeJobIdInput" rows="2" class="mono" placeholder="Leave blank to auto-assign 1 quiet server per Banker, or paste 1+ PS link / Job ID (1 per line)" style="flex:1;resize:vertical;min-height:42px;"></textarea>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnFindQuietSrv" onclick="findQuietTradeServer()" style="white-space:nowrap;">Find Quiet Servers</button>
               </div>
-              <div class="field">
-                <label>Game</label>
-                <select id="tradeGameSelect" onchange="onTradeGameChange()"></select>
-              </div>
+              <div class="muted-xs" id="tradeQuietHint" style="margin-top:4px;">Kosongkan untuk auto-assign 1 server sepi per Banker, atau tempel 1 / beberapa Private Server link atau Job ID (1 per baris).</div>
+            </div>
+
+            <div class="field">
+              <label>Senders per Banker (per Wave)</label>
+              <select id="tradeBatchSelect" onchange="updateTradeSenderHint()">
+                <option value="1">1 sender / banker</option>
+                <option value="2">2 senders / banker</option>
+                <option value="3" selected>3 senders / banker (Recommended)</option>
+                <option value="4">4 senders / banker</option>
+                <option value="5">5 senders / banker</option>
+                <option value="6">6 senders / banker</option>
+                <option value="8">8 senders / banker (Fast)</option>
+              </select>
             </div>
 
             <div id="tradeCustomScriptsRow" class="form-row-2 hidden">
@@ -1617,6 +1633,14 @@
             <div class="nf-trade-progress-bar">
               <div class="nf-trade-progress-fill" id="tradeProgressFill" style="width:0%;"></div>
             </div>
+          </div>
+
+          <div id="tradeLanesWrap" class="nf-trade-lanes-wrap hidden">
+            <div class="nf-trade-log-head" style="margin-top:0;">
+              <span>Active Bankers</span>
+              <span class="mono muted-xs" id="tradeLanesSummary">0/0 ready</span>
+            </div>
+            <div id="tradeLanesGrid" class="nf-trade-lanes-grid"></div>
           </div>
 
           <div class="nf-trade-log-head">
@@ -2027,6 +2051,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217e"></script>
+  <script src="/static/app.js?v=20261217f"></script>
 </body>
 </html>

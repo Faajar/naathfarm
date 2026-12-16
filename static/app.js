@@ -7078,9 +7078,11 @@ let tradeFiltersByMode = {
   universal: Object.fromEntries(TRADE_FILTER_DEFS_BY_MODE.universal.map((f) => [f.key, f.def])),
 };
 let tradeSelectedPlaceId = 127888232241302;
+const tradeSelectedBankers = new Set();
 let _tradeSelectSig = "";
 let _tradeGameSig = "";
 let _tradeScriptSig = "";
+let _tradeBankerInitDone = false;
 
 function getTradeGamesList() {
   const all = (state?.games || []).filter((g) => Number(g.place_id || 0) > 0);
@@ -7109,13 +7111,129 @@ function onTradeGameChange() {
     tradeSelectedPlaceId = Number(sel.value) || 127888232241302;
   }
   _tradeSelectSig = "";
+  _tradeBankerInitDone = false;
+  tradeSelectedBankers.clear();
   const hint = document.getElementById("tradeQuietHint");
   if (hint) {
-    hint.innerHTML = `Leave blank to auto-pick a quiet public server, or paste a Roblox Private Server link (<code>roblox.com/share?...</code>) or Job ID.`;
+    hint.innerHTML = `Kosongkan untuk auto-assign 1 server sepi per Banker, atau tempel 1 / beberapa Private Server link atau Job ID (1 per baris).`;
   }
   const jidInp = document.getElementById("tradeJobIdInput");
   if (jidInp) jidInp.value = "";
   renderTradeView();
+}
+
+function getTradeBankerPool() {
+  const accounts = state?.accounts || [];
+  const activeTradeGame = getSelectedTradeGame();
+  const gameAccounts = accounts.filter(
+    (a) => !activeTradeGame?.id || !a.game_id || Number(a.game_id) === Number(activeTradeGame.id)
+  );
+  return gameAccounts.length > 0 ? gameAccounts : accounts;
+}
+
+function getFilteredTradeBankerPool() {
+  const pool = getTradeBankerPool();
+  const fv = document.getElementById("tradeBankerFolderFilter")?.value || "ALL";
+  const q = (document.getElementById("tradeBankerSearch")?.value || "").toLowerCase().trim();
+  return pool.filter((a) => {
+    if (fv !== "ALL" && String(a.vault_id || "") !== String(fv)) return false;
+    if (q && !`${a.label} ${a.group_name} ${a.vault_name || ""}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function toggleTradeBanker(aid, checked) {
+  const id = Number(aid);
+  if (checked) {
+    if (tradeSelectedBankers.size >= 50) {
+      showToast("Maksimal 50 Banker per sweep.", true);
+      renderTradeBankerList();
+      return;
+    }
+    tradeSelectedBankers.add(id);
+  } else {
+    tradeSelectedBankers.delete(id);
+  }
+  const cntInp = document.getElementById("tradeBankerCountInput");
+  if (cntInp && tradeSelectedBankers.size > 0) cntInp.value = String(tradeSelectedBankers.size);
+  renderTradeBankerChips();
+  renderTradeBankerList();
+  updateTradeSenderHint();
+}
+
+function autoPickTradeBankers() {
+  const cntInp = document.getElementById("tradeBankerCountInput");
+  const want = Math.max(1, Math.min(50, Number(cntInp?.value || 1)));
+  if (cntInp) cntInp.value = String(want);
+  const candidates = getFilteredTradeBankerPool();
+  if (candidates.length === 0) return showToast("Tidak ada akun tersedia di filter Banker ini.", true);
+  tradeSelectedBankers.clear();
+  for (const a of candidates.slice(0, want)) {
+    tradeSelectedBankers.add(Number(a.id));
+  }
+  renderTradeBankerChips();
+  renderTradeBankerList();
+  updateTradeSenderHint();
+  showToast(`Dipilih ${tradeSelectedBankers.size} Banker otomatis.`);
+}
+
+function clearTradeBankers() {
+  tradeSelectedBankers.clear();
+  renderTradeBankerChips();
+  renderTradeBankerList();
+  updateTradeSenderHint();
+}
+
+function renderTradeBankerChips() {
+  const box = document.getElementById("tradeBankerChips");
+  const sum = document.getElementById("tradeBankerSummary");
+  const pool = state?.accounts || [];
+  const chosen = [...tradeSelectedBankers]
+    .map((id) => pool.find((a) => Number(a.id) === Number(id)))
+    .filter(Boolean);
+  if (sum) sum.textContent = `${chosen.length} ${chosen.length === 1 ? "banker" : "bankers"}`;
+  if (!box) return;
+  if (chosen.length === 0) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  const shown = chosen.slice(0, 12);
+  const more = Math.max(0, chosen.length - shown.length);
+  box.innerHTML =
+    shown
+      .map(
+        (a) =>
+          `<span class="nf-banker-chip mono">${escHtml(a.label)} <button type="button" onclick="toggleTradeBanker(${a.id}, false)" title="Remove banker">×</button></span>`
+      )
+      .join("") +
+    (more > 0 ? `<span class="nf-banker-chip muted mono">+${more} more</span>` : "");
+}
+
+function renderTradeBankerList() {
+  const box = document.getElementById("tradeBankerList");
+  if (!box) return;
+  const vaults = state?.vaults || [];
+  const vis = getFilteredTradeBankerPool();
+  if (vis.length === 0) {
+    patchHtmlKeepScroll(box, `<div class="muted-xs" style="padding:12px;text-align:center;">Tidak ada akun yang cocok.</div>`, "tradeBankerList");
+    return;
+  }
+  const html = vis
+    .map((a) => {
+      const checked = tradeSelectedBankers.has(Number(a.id));
+      const vName = vaults.find((v) => v.id === a.vault_id)?.name || a.group_name || "Main";
+      return `
+        <label class="nf-banker-row ${checked ? "selected" : ""}">
+          <input type="checkbox" class="nf-sel-cb" ${checked ? "checked" : ""} onchange="toggleTradeBanker(${a.id}, this.checked)" />
+          <span class="mono nf-banker-name">${escHtml(a.label)}</span>
+          <span class="muted-xs nf-banker-folder">${escHtml(vName)}</span>
+          ${renderAccStatusBadge(a, false)}
+        </label>`;
+    })
+    .join("");
+  patchHtmlKeepScroll(box, html, "tradeBankerList");
 }
 
 function toggleTradeFilter(key) {
@@ -7141,18 +7259,25 @@ function renderTradeFilterChips() {
 }
 
 function updateTradeSenderHint() {
-  const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
   const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
+  const batchPerBanker = Number(document.getElementById("tradeBatchSelect")?.value || 3);
   const game = getSelectedTradeGame();
   const accounts = state?.accounts || [];
   const eligible = accounts.filter((a) => {
-    if (a.id === recId) return false;
+    if (tradeSelectedBankers.has(Number(a.id))) return false;
     if (folderVal) return String(a.vault_id) === folderVal;
     if (game && game.id && a.game_id) return Number(a.game_id) === Number(game.id);
     return true;
   });
+  const nb = tradeSelectedBankers.size;
+  const maxConc = nb > 0 ? nb * batchPerBanker : 0;
   const el = document.getElementById("tradeSenderCountHint");
-  if (el) el.textContent = `${eligible.length} ${eligible.length === 1 ? "sender" : "senders"} ready`;
+  if (el) {
+    el.textContent =
+      nb > 0
+        ? `${nb} ${nb === 1 ? "banker" : "bankers"} · ${eligible.length} senders · ${maxConc}x parallel`
+        : `${eligible.length} senders (pilih banker)`;
+  }
 }
 
 function renderTradeView() {
@@ -7191,8 +7316,8 @@ function renderTradeView() {
   setTxt(
     "tradePageSub",
     modeKey === "choptree"
-      ? "Transfer Eggs, Pets, Mounts, Mutated Fruits, and Event Items into one Receiver on a quiet Chop a Tree server."
-      : "Consolidate units, gear, pets, and bags into one receiver on a quiet server."
+      ? "Transfer Eggs, Pets, Mounts, Mutated Fruits, and Event Items across 1 or multiple parallel Bankers."
+      : "Consolidate units, gear, pets, and bags across 1 or multiple parallel Bankers on quiet servers."
   );
 
   const tr = state.trade || { status: "idle", active: false, logs: [], installed_places: [127888232241302] };
@@ -7238,24 +7363,24 @@ function renderTradeView() {
   const gameVaults = vaults.filter((v) => !activeTradeGame?.id || !v.game_id || Number(v.game_id) === Number(activeTradeGame.id));
   const gameAccounts = accounts.filter((a) => !activeTradeGame?.id || !a.game_id || Number(a.game_id) === Number(activeTradeGame.id));
   const recPool = gameAccounts.length > 0 ? gameAccounts : accounts;
-  const sig = `${activeTradeGame.place_id}|${recPool.map((a) => `${a.id}:${a.label}:${a.vault_id}`).join(",")}|${gameVaults.map((v) => `${v.id}:${v.name}:${v.total_accounts}`).join(",")}`;
+  const sig = `${activeTradeGame.place_id}|${recPool.map((a) => `${a.id}:${a.label}:${a.vault_id}:${a.status}`).join(",")}|${gameVaults.map((v) => `${v.id}:${v.name}:${v.total_accounts}`).join(",")}`;
 
-  const recSel = document.getElementById("tradeReceiverSelect");
   const fldSel = document.getElementById("tradeFolderSelect");
-  if (sig !== _tradeSelectSig && recSel && fldSel) {
+  const bankerFldSel = document.getElementById("tradeBankerFolderFilter");
+  if (sig !== _tradeSelectSig && fldSel) {
     _tradeSelectSig = sig;
-    const prevRec = recSel.value;
     const prevFld = fldSel.value;
-    recSel.innerHTML =
-      recPool.length > 0
-        ? recPool
-            .map((a) => {
-              const vName = vaults.find((v) => v.id === a.vault_id)?.name || "Main";
-              return `<option value="${a.id}">${escHtml(a.label)} (${escHtml(vName)})</option>`;
-            })
-            .join("")
-        : `<option value="">No accounts in ${escHtml(activeTradeGame.name)}</option>`;
-    if (prevRec && recPool.some((a) => String(a.id) === prevRec)) recSel.value = prevRec;
+    const prevBankerFld = bankerFldSel?.value || "ALL";
+
+    // Prune deleted banker IDs & default to 1st account on initial load
+    const validIds = new Set(accounts.map((a) => Number(a.id)));
+    for (const id of [...tradeSelectedBankers]) {
+      if (!validIds.has(id)) tradeSelectedBankers.delete(id);
+    }
+    if (!_tradeBankerInitDone && tradeSelectedBankers.size === 0 && recPool.length > 0) {
+      tradeSelectedBankers.add(Number(recPool[0].id));
+      _tradeBankerInitDone = true;
+    }
 
     const totalInGame = gameAccounts.length;
     fldSel.innerHTML =
@@ -7268,6 +7393,22 @@ function renderTradeView() {
     } else if (gameVaults.length === 1) {
       fldSel.value = String(gameVaults[0].id);
     }
+
+    if (bankerFldSel) {
+      bankerFldSel.innerHTML =
+        `<option value="ALL">All Folders (${recPool.length})</option>` +
+        vaults
+          .map((v) => {
+            const cnt = recPool.filter((a) => a.vault_id === v.id).length;
+            return `<option value="${v.id}">${escHtml(v.name)} (${cnt})</option>`;
+          })
+          .join("");
+      if (prevBankerFld !== "ALL" && vaults.some((v) => String(v.id) === prevBankerFld)) {
+        bankerFldSel.value = prevBankerFld;
+      }
+    }
+    renderTradeBankerChips();
+    renderTradeBankerList();
   }
   updateTradeSenderHint();
 
@@ -7295,16 +7436,60 @@ function renderTradeView() {
     badge.className = `status-badge ${cls}`;
   }
 
-  // Session meta
+  // Session meta + Multi-Banker Lanes
+  const lanes = Array.isArray(tr.receivers) ? tr.receivers : [];
   const metaEl = document.getElementById("tradeSessionMeta");
   if (metaEl) {
-    if (tr.receiver_label) {
+    const gName = tradeGames.find((g) => Number(g.place_id) === Number(tr.place_id))?.name;
+    if (lanes.length > 1) {
+      const readyCnt = Number(tr.ready_receiver_count || 0);
+      const maxConc = Number(tr.max_concurrent_senders || readyCnt * Number(tr.batch_size || 3));
+      metaEl.textContent = `${gName ? `${gName} · ` : ""}${readyCnt}/${lanes.length} Bankers ready · up to ${maxConc} concurrent`;
+    } else if (tr.receiver_label) {
       const rName = tr.receiver_username ? `@${tr.receiver_username}` : tr.receiver_label;
       const jShort = tr.job_id ? ` · Job ${tr.job_id.slice(0, 10)}…` : "";
-      const gName = tradeGames.find((g) => Number(g.place_id) === Number(tr.place_id))?.name;
-      metaEl.textContent = `${gName ? `${gName} · ` : ""}Receiver: ${rName}${jShort}`;
+      metaEl.textContent = `${gName ? `${gName} · ` : ""}Banker: ${rName}${jShort}`;
     } else {
       metaEl.textContent = "No active trade session";
+    }
+  }
+
+  const lanesWrap = document.getElementById("tradeLanesWrap");
+  const lanesGrid = document.getElementById("tradeLanesGrid");
+  if (lanesWrap && lanesGrid) {
+    if (lanes.length === 0) {
+      lanesWrap.classList.add("hidden");
+    } else {
+      lanesWrap.classList.remove("hidden");
+      const readyCnt = lanes.filter((l) => l.status === "ready").length;
+      setTxt("tradeLanesSummary", `${readyCnt}/${lanes.length} ready`);
+      const batchCap = Number(tr.batch_size || 3);
+      const lanesHtml = lanes
+        .map((ln) => {
+          const stMap = {
+            ready: ["Ready", "running"],
+            starting: ["Booting", "joining"],
+            error: ["Error", "issue"],
+            stopped: ["Done", "idle"],
+          };
+          const [stLbl, stCls] = stMap[ln.status] || [ln.status || "Idle", "idle"];
+          const title = ln.username ? `@${ln.username}` : ln.label;
+          const srvTxt = ln.is_private ? "Private Server" : ln.job_id ? `Job ${ln.job_id.slice(0, 8)}…` : "Allocating…";
+          return `
+            <div class="nf-trade-lane-card lane-${escHtml(ln.status || "idle")}" title="${escHtml(ln.error || srvTxt)}">
+              <div class="nf-trade-lane-top">
+                <strong class="mono">${escHtml(title)}</strong>
+                <span class="status-badge ${stCls}">${stLbl}</span>
+              </div>
+              <div class="nf-trade-lane-meta mono">
+                <span>${escHtml(srvTxt)}</span>
+                <span>${ln.active_count || 0}/${batchCap} in · ${ln.completed_count || 0} done · ${fmtNum(ln.items_received || 0)} items</span>
+              </div>
+              ${ln.error ? `<div class="nf-trade-lane-err mono">${escHtml(ln.error)}</div>` : ""}
+            </div>`;
+        })
+        .join("");
+      patchHtmlKeepScroll(lanesGrid, lanesHtml, "tradeLanesGrid");
     }
   }
 
@@ -7360,24 +7545,29 @@ async function findQuietTradeServer() {
   const hint = document.getElementById("tradeQuietHint");
   const game = getSelectedTradeGame();
   const placeId = Number(game?.place_id || 127888232241302);
+  const want = Math.max(1, tradeSelectedBankers.size || Number(document.getElementById("tradeBankerCountInput")?.value || 1));
   if (btn) {
     btn.disabled = true;
     btn.textContent = "Searching…";
   }
   try {
-    const srv = await api(`/api/trade/quiet-server?place_id=${placeId}`);
+    const srv = await api(`/api/trade/quiet-server?place_id=${placeId}&count=${want}`);
+    const srvs = Array.isArray(srv.servers) && srv.servers.length > 0 ? srv.servers : [srv];
     const inp = document.getElementById("tradeJobIdInput");
-    if (inp) inp.value = srv.job_id || "";
+    if (inp) inp.value = srvs.map((s) => s.job_id).filter(Boolean).join("\n");
     if (hint) {
-      hint.textContent = `Quiet ${game?.name || ""} server found: ${srv.playing}/${srv.max_players} players online (${(srv.job_id || "").slice(0, 12)}…).`;
+      hint.textContent =
+        srvs.length > 1
+          ? `Ditemukan ${srvs.length} server sepi berbeda untuk ${want} Banker (${srvs.map((s) => `${s.playing}/${s.max_players}p`).slice(0, 5).join(", ")}${srvs.length > 5 ? "…" : ""}).`
+          : `Quiet ${game?.name || ""} server found: ${srv.playing}/${srv.max_players} players online (${(srv.job_id || "").slice(0, 12)}…).`;
     }
-    showToast(`Found quiet server (${srv.playing}/${srv.max_players} players).`);
+    showToast(`Found ${srvs.length} quiet server${srvs.length > 1 ? "s" : ""}.`);
   } catch (err) {
     showToast(err.message, true);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "Find Quiet Server";
+      btn.textContent = "Find Quiet Servers";
     }
   }
 }
@@ -7386,8 +7576,8 @@ async function startTradeSweep() {
   const game = getSelectedTradeGame();
   const place_id = Number(game?.place_id || 127888232241302);
   const modeKey = getTradeModeKey(game);
-  const recId = Number(document.getElementById("tradeReceiverSelect")?.value || 0);
-  if (!recId) return showToast("Select a Receiver account first.", true);
+  const recIds = [...tradeSelectedBankers];
+  if (recIds.length === 0) return showToast("Pilih minimal 1 akun Banker / Receiver dulu.", true);
   const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
   const vault_id = folderVal ? Number(folderVal) : null;
   const batch_size = Number(document.getElementById("tradeBatchSelect")?.value || 3);
@@ -7402,7 +7592,8 @@ async function startTradeSweep() {
     await api("/api/trade/start", {
       method: "POST",
       body: JSON.stringify({
-        receiver_account_id: recId,
+        receiver_account_id: recIds[0],
+        receiver_account_ids: recIds,
         vault_id,
         place_id,
         filters,
@@ -7413,7 +7604,7 @@ async function startTradeSweep() {
         sender_script_id: sndScriptVal ? Number(sndScriptVal) : null,
       }),
     });
-    showToast(`Auto-Trade sweep started (${game?.name || place_id})! Booting Receiver…`);
+    showToast(`Auto-Trade started with ${recIds.length} Banker${recIds.length > 1 ? "s" : ""} (${game?.name || place_id})!`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);

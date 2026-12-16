@@ -1,4 +1,4 @@
-"""NaathFarm Auto-Trade Hub — Auto-Follow JobId + Batched Sender Queue (Per-User Isolated)."""
+"""NaathFarm Auto-Trade Hub — Multi-Banker Parallel Lanes + Auto-Follow JobId (Per-User Isolated)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import urllib.request
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import db
 
@@ -98,16 +98,18 @@ def resolve_trade_scripts(
     return rec_code, snd_code
 
 
-_QUIET_SRV_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+_QUIET_SRVS_CACHE: dict[int, tuple[float, list[dict[str, Any]]]] = {}
 
 
-def find_quiet_public_server(place_id: int) -> dict[str, Any] | None:
-    """Find a quiet, guaranteed-open Roblox public server (prefer 2..maxPlayers-6 players)."""
+def find_quiet_public_servers(place_id: int, count: int = 1) -> list[dict[str, Any]]:
+    """Find up to `count` distinct quiet, guaranteed-open Roblox public servers (prefer 2..maxPlayers-5)."""
     pid = int(place_id)
+    want = max(1, min(50, int(count or 1)))
     now = time.time()
-    cached = _QUIET_SRV_CACHE.get(pid)
-    if cached and (now - cached[0]) < 15.0:
-        return dict(cached[1])
+    cached = _QUIET_SRVS_CACHE.get(pid)
+    if cached and (now - cached[0]) < 15.0 and len(cached[1]) >= want:
+        return [dict(x) for x in cached[1][:want]]
+
     url = f"https://games.roblox.com/v1/games/{pid}/servers/Public?sortOrder=Asc&limit=100"
     req = urllib.request.Request(
         url,
@@ -120,53 +122,108 @@ def find_quiet_public_server(place_id: int) -> dict[str, Any] | None:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         servers = data.get("data") or []
-        best_open = None   # playing >= 2 (avoids 1-player private/reserved/closing instances)
-        best_any = None
+        open_cands: list[dict[str, Any]] = []
+        single_cands: list[dict[str, Any]] = []
+        seen: set[str] = set()
         for srv in servers:
             jid = str(srv.get("id") or "").strip()
             playing = int(srv.get("playing") or 0)
             max_p = int(srv.get("maxPlayers") or 12)
-            if not jid or playing <= 0 or playing >= max(2, max_p - 5):
+            if not jid or jid in seen or playing <= 0 or playing >= max(2, max_p - 5):
                 continue
+            seen.add(jid)
             cand = {"job_id": jid, "playing": playing, "max_players": max_p}
             if playing >= 2:
-                if best_open is None or playing < best_open["playing"]:
-                    best_open = cand
-            if best_any is None or playing < best_any["playing"]:
-                best_any = cand
-        chosen = best_open or best_any
-        if chosen:
-            _QUIET_SRV_CACHE[pid] = (now, chosen)
-        return chosen
+                open_cands.append(cand)
+            else:
+                single_cands.append(cand)
+        open_cands.sort(key=lambda x: x["playing"])
+        single_cands.sort(key=lambda x: x["playing"])
+        merged = open_cands + single_cands
+        if merged:
+            _QUIET_SRVS_CACHE[pid] = (now, merged)
+        return [dict(x) for x in merged[:want]]
     except Exception:
-        return dict(cached[1]) if cached else None
+        if cached:
+            return [dict(x) for x in cached[1][:want]]
+        return []
+
+
+def find_quiet_public_server(place_id: int) -> dict[str, Any] | None:
+    """Backward-compatible single quiet server lookup."""
+    srvs = find_quiet_public_servers(place_id, count=1)
+    return srvs[0] if srvs else None
+
+
+def parse_target_servers(raw: str) -> list[tuple[str, str]]:
+    """Parse 0, 1, or multiple target servers (PS links or Job IDs separated by newline or comma).
+    Returns list of `(job_id, private_link)` tuples."""
+    out: list[tuple[str, str]] = []
+    if not raw or not raw.strip():
+        return out
+    for chunk in raw.replace(",", "\n").splitlines():
+        item = chunk.strip()
+        if not item:
+            continue
+        if item.lower().startswith(("http://", "https://")) and "roblox.com" in item.lower():
+            out.append(("", item))
+        else:
+            out.append((item, ""))
+    return out
+
+
+@dataclass
+class ReceiverLane:
+    account_id: int
+    label: str
+    target_job_id: str = ""
+    private_link: str = ""
+    user_id: int = 0
+    username: str = ""
+    status: str = "starting"  # starting | ready | error | stopped
+    ready_at: float = 0.0
+    error: str = ""
+    active_senders: dict[int, float] = field(default_factory=dict)  # sender_id -> started_ts
+    completed_count: int = 0
+    failed_count: int = 0
+    items_received: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "account_id": self.account_id,
+            "label": self.label,
+            "user_id": self.user_id,
+            "username": self.username,
+            "job_id": self.target_job_id,
+            "is_private": bool(self.private_link),
+            "status": self.status,
+            "error": self.error,
+            "active_count": len(self.active_senders),
+            "completed_count": self.completed_count,
+            "failed_count": self.failed_count,
+            "items_received": self.items_received,
+        }
 
 
 @dataclass
 class TradeJob:
     user_id: int
     place_id: int
-    receiver_account_id: int
-    receiver_label: str
+    lanes: dict[int, ReceiverLane]
     farm_profile_id: int | None
     filters: dict[str, bool]
-    batch_size: int = 3
+    batch_size: int = 3  # concurrent senders PER banker lane
     resume_farming: bool = True
     receiver_script_code: str = ""
     sender_script_code: str = ""
-    target_job_id: str = ""
-    private_link: str = ""
-    receiver_user_id: int = 0
-    receiver_username: str = ""
     status: str = "starting_receiver"  # starting_receiver | running | completed | stopped | error
     started_at: float = field(default_factory=time.time)
-    receiver_ready_at: float = 0.0
     queue: deque[int] = field(default_factory=deque)
-    active_senders: dict[int, float] = field(default_factory=dict)  # account_id -> started_ts
+    sender_to_receiver: dict[int, int] = field(default_factory=dict)  # active sender_id -> receiver_account_id
     retry_counts: dict[int, int] = field(default_factory=dict)
     completed: list[dict[str, Any]] = field(default_factory=list)
     failed: list[dict[str, Any]] = field(default_factory=list)
-    logs: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=80))
+    logs: deque[dict[str, str]] = field(default_factory=lambda: deque(maxlen=120))
     total_items_sent: int = 0
     allowed_usernames: list[str] = field(default_factory=list)
     task: asyncio.Task | None = None
@@ -180,33 +237,53 @@ class TradeJob:
             }
         )
 
+    def primary_lane(self) -> ReceiverLane | None:
+        for ln in self.lanes.values():
+            if ln.status == "ready":
+                return ln
+        for ln in self.lanes.values():
+            return ln
+        return None
+
+    def total_active_senders(self) -> int:
+        return sum(len(ln.active_senders) for ln in self.lanes.values())
+
     def to_dict(self) -> dict[str, Any]:
+        primary = self.primary_lane()
+        ready_cnt = sum(1 for ln in self.lanes.values() if ln.status == "ready")
+        starting_cnt = sum(1 for ln in self.lanes.values() if ln.status == "starting")
         return {
             "active": self.status in ("starting_receiver", "running"),
             "status": self.status,
             "place_id": self.place_id,
-            "receiver_account_id": self.receiver_account_id,
-            "receiver_label": self.receiver_label,
-            "receiver_user_id": self.receiver_user_id,
-            "receiver_username": self.receiver_username,
-            "job_id": self.target_job_id,
+            "receiver_account_id": primary.account_id if primary else None,
+            "receiver_account_ids": list(self.lanes.keys()),
+            "receiver_label": primary.label if primary else "",
+            "receiver_user_id": primary.user_id if primary else 0,
+            "receiver_username": primary.username if primary else "",
+            "receiver_count": len(self.lanes),
+            "ready_receiver_count": ready_cnt,
+            "starting_receiver_count": starting_cnt,
+            "receivers": [ln.to_dict() for ln in self.lanes.values()],
+            "job_id": primary.target_job_id if primary else "",
             "batch_size": self.batch_size,
+            "max_concurrent_senders": max(ready_cnt, 1) * self.batch_size,
             "resume_farming": self.resume_farming,
             "filters": self.filters,
             "queued_count": len(self.queue),
-            "active_count": len(self.active_senders),
+            "active_count": self.total_active_senders(),
             "completed_count": len(self.completed),
             "failed_count": len(self.failed),
             "total_items_sent": self.total_items_sent,
             "completed": self.completed[-20:],
             "failed": self.failed[-20:],
-            "logs": list(self.logs)[:40],
+            "logs": list(self.logs)[:60],
             "installed_places": get_installed_trade_places(),
         }
 
 
 class TradeHubManager:
-    """Coordinates Receiver JobId discovery and batched Sender queues per user."""
+    """Coordinates 1..N parallel Receiver/Banker lanes and a shared batched Sender queue per user."""
 
     def __init__(self, fleet: Any) -> None:
         self.fleet = fleet
@@ -220,10 +297,17 @@ class TradeHubManager:
                 "active": False,
                 "status": "idle",
                 "receiver_account_id": None,
+                "receiver_account_ids": [],
                 "receiver_label": "",
                 "receiver_user_id": 0,
+                "receiver_username": "",
+                "receiver_count": 0,
+                "ready_receiver_count": 0,
+                "starting_receiver_count": 0,
+                "receivers": [],
                 "job_id": "",
                 "batch_size": 3,
+                "max_concurrent_senders": 3,
                 "resume_farming": True,
                 "filters": dict(DEFAULT_TRADE_FILTERS),
                 "queued_count": 0,
@@ -244,16 +328,17 @@ class TradeHubManager:
     async def start_sweep(
         self,
         user_id: int,
-        receiver_account_id: int,
-        sender_account_ids: list[int],
-        place_id: int,
-        farm_profile_id: int | None,
+        receiver_account_id: int | None = None,
+        sender_account_ids: list[int] | None = None,
+        place_id: int = 127888232241302,
+        farm_profile_id: int | None = None,
         filters: dict[str, bool] | None = None,
         batch_size: int = 3,
         manual_job_id: str = "",
         resume_farming: bool = True,
         receiver_script_id: int | None = None,
         sender_script_id: int | None = None,
+        receiver_account_ids: list[int] | None = None,
     ) -> dict[str, Any]:
         rec_code, snd_code = resolve_trade_scripts(
             place_id=place_id,
@@ -262,63 +347,108 @@ class TradeHubManager:
         )
         await self.stop_sweep(user_id)
 
-        rec = db.get_account_with_secret(receiver_account_id)
-        if not rec:
-            raise ValueError("Receiver account not found.")
+        # Normalize 1..N unique receiver/banker IDs
+        raw_recs: list[int] = []
+        if receiver_account_ids:
+            raw_recs.extend(int(x) for x in receiver_account_ids)
+        elif receiver_account_id is not None:
+            raw_recs.append(int(receiver_account_id))
 
-        senders = [aid for aid in sender_account_ids if aid != receiver_account_id]
+        unique_rec_ids: list[int] = []
+        seen_rec: set[int] = set()
+        for rid in raw_recs:
+            if rid > 0 and rid not in seen_rec:
+                seen_rec.add(rid)
+                unique_rec_ids.append(rid)
+
+        if not unique_rec_ids:
+            raise ValueError("Pilih minimal 1 akun Banker / Receiver.")
+
+        rec_records: list[dict[str, Any]] = []
+        for rid in unique_rec_ids:
+            rec = db.get_account_with_secret(rid)
+            if not rec:
+                raise ValueError(f"Akun Banker #{rid} tidak ditemukan.")
+            rec_records.append(rec)
+
+        rec_id_set = set(unique_rec_ids)
+        senders: list[int] = []
+        seen_snd: set[int] = set()
+        for sid in (sender_account_ids or []):
+            isid = int(sid)
+            if isid not in rec_id_set and isid not in seen_snd:
+                seen_snd.add(isid)
+                senders.append(isid)
+
         if not senders:
-            raise ValueError("No sender accounts selected (at least 1 account other than Receiver is required).")
+            raise ValueError("Tidak ada akun Sender tersisa (minimal 1 akun selain Banker diperlukan).")
 
         base_filters = CHOPTREE_DEFAULT_TRADE_FILTERS if int(place_id) == 86473586185495 else DEFAULT_TRADE_FILTERS
         merged_filters = {**base_filters, **(filters or {})}
-        # Support either a Roblox Private Server Link or a JobId (or auto quiet public server)
-        raw_target = (manual_job_id or "").strip()
-        private_link = ""
-        chosen_jid = ""
-        if raw_target.lower().startswith(("http://", "https://")) and "roblox.com" in raw_target.lower():
-            private_link = raw_target
-        elif raw_target:
-            chosen_jid = raw_target
-        else:
-            quiet = await asyncio.to_thread(find_quiet_public_server, place_id)
-            if quiet and quiet.get("job_id"):
-                chosen_jid = quiet["job_id"]
 
-        # Collect labels as allowed hints (Receiver also allows any fleet sender)
-        allowed_names: list[str] = []
-        for sid in senders:
-            sa = db.get_account_with_secret(sid)
-            if sa and sa.get("label"):
-                allowed_names.append(sa["label"])
+        # Resolve target servers for each Banker lane
+        manual_targets = parse_target_servers(manual_job_id)
+        quiet_pool: list[dict[str, Any]] = []
+        if not manual_targets:
+            quiet_pool = await asyncio.to_thread(find_quiet_public_servers, place_id, len(rec_records))
+
+        lanes: dict[int, ReceiverLane] = {}
+        for idx, rec in enumerate(rec_records):
+            jid = ""
+            ps_link = ""
+            if manual_targets:
+                jid, ps_link = manual_targets[idx % len(manual_targets)]
+            elif idx < len(quiet_pool):
+                jid = str(quiet_pool[idx].get("job_id") or "")
+            lanes[rec["id"]] = ReceiverLane(
+                account_id=rec["id"],
+                label=rec["label"],
+                target_job_id=jid,
+                private_link=ps_link,
+            )
 
         job = TradeJob(
             user_id=user_id,
             place_id=place_id,
-            receiver_account_id=receiver_account_id,
-            receiver_label=rec["label"],
+            lanes=lanes,
             farm_profile_id=farm_profile_id,
             filters=merged_filters,
-            batch_size=max(1, min(6, int(batch_size))),
+            batch_size=max(1, min(10, int(batch_size))),
             resume_farming=bool(resume_farming),
             receiver_script_code=rec_code,
             sender_script_code=snd_code,
-            target_job_id=chosen_jid,
-            private_link=private_link,
             queue=deque(senders),
-            allowed_usernames=[],  # Allow fleet UIDs dynamically; Receiver stays in quiet/private server
+            allowed_usernames=[],
         )
         self._jobs[user_id] = job
-        self._account_to_user[receiver_account_id] = user_id
+        for rid in unique_rec_ids:
+            self._account_to_user[rid] = user_id
         for sid in senders:
             self._account_to_user[sid] = user_id
 
-        if private_link:
-            job.push_log("Using Private Server link for Receiver & Senders.", "info")
-        elif chosen_jid:
-            job.push_log(f"Selected quiet Trade Server: {chosen_jid[:12]}…", "info")
+        n_bankers = len(lanes)
+        if manual_targets:
+            if len(manual_targets) == 1:
+                kind = "Private Server" if manual_targets[0][1] else f"Job {manual_targets[0][0][:10]}…"
+                job.push_log(
+                    f"Starting {n_bankers} Banker{'s' if n_bankers > 1 else ''} on shared target ({kind}) for {len(senders)} senders.",
+                    "info",
+                )
+            else:
+                job.push_log(
+                    f"Starting {n_bankers} Bankers across {len(manual_targets)} custom servers for {len(senders)} senders.",
+                    "info",
+                )
+        elif quiet_pool:
+            job.push_log(
+                f"Starting {n_bankers} Banker{'s' if n_bankers > 1 else ''} across {len(quiet_pool)} distinct quiet server{'s' if len(quiet_pool) > 1 else ''} ({len(senders)} senders queued).",
+                "info",
+            )
         else:
-            job.push_log("Starting Receiver to allocate Trade Server…", "info")
+            job.push_log(
+                f"Starting {n_bankers} Banker{'s' if n_bankers > 1 else ''} via open matchmaking ({len(senders)} senders queued)…",
+                "info",
+            )
 
         job.task = asyncio.create_task(self._run_job(job))
         return job.to_dict()
@@ -330,17 +460,25 @@ class TradeHubManager:
         job.status = "stopped"
         if job.task and not job.task.done():
             job.task.cancel()
-        # Stop receiver and active senders cleanly
-        to_stop = [job.receiver_account_id, *list(job.active_senders.keys())]
-        for aid in to_stop:
+
+        to_stop: list[int] = []
+        for ln in job.lanes.values():
+            to_stop.append(ln.account_id)
+            to_stop.extend(list(ln.active_senders.keys()))
+            ln.active_senders.clear()
+            if ln.status in ("starting", "ready"):
+                ln.status = "stopped"
+
+        for aid in set(to_stop):
             try:
                 await self.fleet.stop_single(aid)
             except Exception:
                 pass
             self._account_to_user.pop(aid, None)
+
         for aid in list(job.queue):
             self._account_to_user.pop(aid, None)
-        job.active_senders.clear()
+        job.sender_to_receiver.clear()
         job.queue.clear()
         job.push_log("Trade sweep stopped.", "warn")
         return job.to_dict()
@@ -361,29 +499,35 @@ class TradeHubManager:
         if not job or job.status not in ("starting_receiver", "running"):
             return False
 
-        if "[TRADE_READY]" in line and account_id == job.receiver_account_id:
+        # 1. Receiver / Banker ready handshake
+        if "[TRADE_READY]" in line and account_id in job.lanes:
+            lane = job.lanes[account_id]
             try:
                 payload = json.loads(line.split("[TRADE_READY]", 1)[1].strip())
                 ruid = int(payload.get("user_id") or 0)
                 jid = str(payload.get("job_id") or "").strip()
                 rname = str(payload.get("username") or "").strip()
                 if ruid > 0:
-                    job.receiver_user_id = ruid
+                    lane.user_id = ruid
                 if rname:
-                    job.receiver_username = rname
+                    lane.username = rname
                 if jid:
-                    job.target_job_id = jid
-                if job.status == "starting_receiver" and job.receiver_user_id > 0 and job.target_job_id:
-                    job.status = "running"
-                    job.receiver_ready_at = time.time()
+                    lane.target_job_id = jid
+                if lane.status == "starting" and lane.user_id > 0 and lane.target_job_id:
+                    lane.status = "ready"
+                    lane.ready_at = time.time()
+                    if job.status == "starting_receiver":
+                        job.status = "running"
+                    ready_cnt = sum(1 for x in job.lanes.values() if x.status == "ready")
                     job.push_log(
-                        f"Receiver {job.receiver_label} (@{job.receiver_username or job.receiver_user_id}) ready in Job {job.target_job_id[:10]}…",
+                        f"Banker {lane.label} (@{lane.username or lane.user_id}) ready in Job {lane.target_job_id[:10]}… ({ready_cnt}/{len(job.lanes)} bankers live)",
                         "success",
                     )
             except Exception:
                 pass
             return True
 
+        # 2. General trade progress event
         if "[TRADE_EVENT]" in line:
             msg = line.split("[TRADE_EVENT]", 1)[1].strip()
             acc = db.get_account_with_secret(account_id)
@@ -391,7 +535,12 @@ class TradeHubManager:
             job.push_log(f"[{lbl}] {msg}", "info")
             return True
 
-        if "[TRADE_DONE]" in line and account_id in job.active_senders:
+        # 3. Sender completion handshake
+        if "[TRADE_DONE]" in line and account_id in job.sender_to_receiver:
+            rec_id = job.sender_to_receiver.pop(account_id, None)
+            lane = job.lanes.get(rec_id) if rec_id is not None else None
+            if lane:
+                lane.active_senders.pop(account_id, None)
             try:
                 payload = json.loads(line.split("[TRADE_DONE]", 1)[1].strip())
             except Exception:
@@ -401,14 +550,34 @@ class TradeHubManager:
             summary = str(payload.get("summary") or "")
             acc = db.get_account_with_secret(account_id)
             lbl = acc["label"] if acc else f"#{account_id}"
-            job.active_senders.pop(account_id, None)
+            rec_lbl = lane.label if lane else "Banker"
             if ok:
                 job.total_items_sent += sent
-                job.completed.append({"account_id": account_id, "label": lbl, "sent": sent, "summary": summary})
-                job.push_log(f"✓ {lbl} → {job.receiver_label}: {summary}", "success")
+                if lane:
+                    lane.completed_count += 1
+                    lane.items_received += sent
+                job.completed.append(
+                    {
+                        "account_id": account_id,
+                        "label": lbl,
+                        "receiver_label": rec_lbl,
+                        "sent": sent,
+                        "summary": summary,
+                    }
+                )
+                job.push_log(f"✓ {lbl} → {rec_lbl}: {summary}", "success")
             else:
-                job.failed.append({"account_id": account_id, "label": lbl, "reason": summary or "Trade failed"})
-                job.push_log(f"✕ {lbl}: {summary or 'Trade failed'}", "error")
+                if lane:
+                    lane.failed_count += 1
+                job.failed.append(
+                    {
+                        "account_id": account_id,
+                        "label": lbl,
+                        "receiver_label": rec_lbl,
+                        "reason": summary or "Trade failed",
+                    }
+                )
+                job.push_log(f"✕ {lbl} → {rec_lbl}: {summary or 'Trade failed'}", "error")
             asyncio.create_task(self._finish_sender(job, account_id))
             return True
 
@@ -459,7 +628,102 @@ class TradeHubManager:
             activity_label=label_activity,
         )
 
+    async def _boot_receiver_lane(
+        self,
+        job: TradeJob,
+        lane: ReceiverLane,
+        rec_code: str,
+        stagger_sec: float,
+    ) -> None:
+        if stagger_sec > 0:
+            await asyncio.sleep(stagger_sec)
+        if job.status not in ("starting_receiver", "running"):
+            lane.status = "stopped"
+            return
+
+        max_attempts = 2 if (lane.target_job_id and not lane.private_link) else 1
+        for rec_try in range(max_attempts):
+            if job.status not in ("starting_receiver", "running") or lane.status != "starting":
+                break
+            if rec_try == 0:
+                job.push_log(f"Launching Banker '{lane.label}'…", "info")
+            else:
+                lane.target_job_id = ""
+                job.push_log(f"Banker '{lane.label}' auto-switching to an open public server…", "warn")
+
+            try:
+                await self._launch_trade_tab(
+                    lane.account_id,
+                    job.place_id,
+                    lane.target_job_id,
+                    rec_code,
+                    "Trade Banker",
+                    private_link=lane.private_link,
+                )
+            except Exception as exc:
+                lane.error = str(exc)[:120]
+                job.push_log(f"Banker '{lane.label}' launch error: {lane.error}", "error")
+                break
+
+            t0 = time.time()
+            early_err = ""
+            while (
+                job.status in ("starting_receiver", "running")
+                and lane.status == "starting"
+                and (time.time() - t0) < 45
+            ):
+                await asyncio.sleep(0.5)
+                w = self.fleet.workers.get(lane.account_id)
+                if w is None or (w.task and w.task.done()):
+                    acc_now = db.get_account_with_secret(lane.account_id)
+                    early_err = (acc_now or {}).get("last_error") or "Banker exited before joining"
+                    break
+                acc_now = db.get_account_with_secret(lane.account_id)
+                if acc_now and acc_now.get("status") == "issue":
+                    early_err = acc_now.get("last_error") or "Banker join issue"
+                    break
+
+            if lane.status == "ready" and lane.target_job_id and lane.user_id > 0:
+                return
+
+            if early_err:
+                lane.error = early_err[:120]
+                job.push_log(f"Banker '{lane.label}' join rejected ({lane.error})", "warn")
+                try:
+                    await self.fleet.stop_single(lane.account_id)
+                except Exception:
+                    pass
+                if rec_try + 1 < max_attempts:
+                    _QUIET_SRVS_CACHE.pop(int(job.place_id), None)
+                    await asyncio.sleep(1.0)
+                    continue
+            break
+
+        if lane.status == "starting":
+            lane.status = "error"
+            if not lane.error:
+                lane.error = "Timed out waiting for [TRADE_READY] (45s)"
+            job.push_log(f"✕ Banker '{lane.label}' failed to join: {lane.error}", "error")
+            try:
+                await self.fleet.stop_single(lane.account_id)
+            except Exception:
+                pass
+            self._account_to_user.pop(lane.account_id, None)
+
+    def _pick_ready_lane(self, job: TradeJob) -> ReceiverLane | None:
+        """Pick the least-loaded ready Banker lane that has free sender slots."""
+        candidates = [
+            ln
+            for ln in job.lanes.values()
+            if ln.status == "ready" and len(ln.active_senders) < job.batch_size
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda ln: (len(ln.active_senders), ln.completed_count, ln.account_id))
+        return candidates[0]
+
     async def _run_job(self, job: TradeJob) -> None:
+        boot_tasks: list[asyncio.Task] = []
         try:
             rec_tpl = job.receiver_script_code or RECEIVER_SCRIPT_PATH.read_text(encoding="utf-8")
             snd_tpl = job.sender_script_code or SENDER_SCRIPT_PATH.read_text(encoding="utf-8")
@@ -467,144 +731,174 @@ class TradeHubManager:
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
             rec_code = self._build_config_lua(rec_cfg) + "\n" + rec_tpl
 
-            # Attempt 1: chosen PS link / quiet JobId; Attempt 2 (auto fallback for public JobId only): open matchmaking
-            max_attempts = 2 if (job.target_job_id and not job.private_link) else 1
-            for rec_try in range(max_attempts):
-                if job.status != "starting_receiver":
-                    break
-                if rec_try == 0:
-                    job.push_log(f"Launching Receiver '{job.receiver_label}'…", "info")
-                else:
-                    job.target_job_id = ""
-                    job.push_log("Auto-switching Receiver to an open public server…", "warn")
-
-                await self._launch_trade_tab(
-                    job.receiver_account_id,
-                    job.place_id,
-                    job.target_job_id,
-                    rec_code,
-                    "Trade Receiver",
-                    private_link=job.private_link,
+            # Boot all Bankers concurrently (lightly staggered so proxies/Roblox don't spike).
+            # The moment ANY Banker reports [TRADE_READY], dispatching begins immediately!
+            for idx, lane in enumerate(job.lanes.values()):
+                boot_tasks.append(
+                    asyncio.create_task(self._boot_receiver_lane(job, lane, rec_code, idx * 1.2))
                 )
 
-                # Wait up to 45s for Receiver [TRADE_READY], checking early process exits immediately
-                t0 = time.time()
-                early_err = ""
-                while job.status == "starting_receiver" and (time.time() - t0) < 45:
-                    await asyncio.sleep(0.5)
-                    w = self.fleet.workers.get(job.receiver_account_id)
-                    if w is None or (w.task and w.task.done()):
-                        acc_now = db.get_account_with_secret(job.receiver_account_id)
-                        early_err = (acc_now or {}).get("last_error") or "Receiver exited before joining"
-                        break
-                    acc_now = db.get_account_with_secret(job.receiver_account_id)
-                    if acc_now and acc_now.get("status") == "issue":
-                        early_err = acc_now.get("last_error") or "Receiver join issue"
-                        break
+            while job.status in ("starting_receiver", "running"):
+                any_booting = any(not t.done() for t in boot_tasks)
+                ready_lanes = [ln for ln in job.lanes.values() if ln.status == "ready"]
 
-                if job.status == "running" and job.target_job_id and job.receiver_user_id > 0:
+                # If all bankers finished booting and ZERO succeeded -> fail job cleanly
+                if not any_booting and not ready_lanes:
+                    if job.status in ("starting_receiver", "running"):
+                        job.status = "error"
+                        job.push_log("All Bankers failed to join & report JobId/UserId.", "error")
                     break
 
-                if early_err:
-                    job.push_log(f"Receiver join rejected ({early_err[:120]})", "warn")
-                    try:
-                        await self.fleet.stop_single(job.receiver_account_id)
-                    except Exception:
-                        pass
-                    # If this was attempt 1 with a specific JobId, loop to attempt 2 (open server)
-                    if rec_try + 1 < max_attempts:
-                        _QUIET_SRV_CACHE.pop(int(job.place_id), None)
-                        await asyncio.sleep(1.0)
-                        continue
-                break
-
-            if job.status != "running" or not job.target_job_id or job.receiver_user_id <= 0:
-                if job.status == "starting_receiver":
-                    job.status = "error"
-                    job.push_log("Receiver failed to join & report JobId/UserId.", "error")
-                    await self.fleet.stop_single(job.receiver_account_id)
-                return
-
-            # Dispatch batched senders into Receiver's JobId
-            while job.status == "running" and (job.queue or job.active_senders):
-                # Enforce 90s per-sender timeout & detect early crash/exit immediately
+                # Detect mid-sweep Banker crash/disconnect and requeue its active senders onto live Bankers
                 now = time.time()
-                for sid, started_ts in list(job.active_senders.items()):
-                    elapsed = now - started_ts
-                    w_s = self.fleet.workers.get(sid)
-                    acc_s = db.get_account_with_secret(sid)
-                    crashed = elapsed > 4.0 and (
-                        w_s is None
-                        or (w_s.task and w_s.task.done())
-                        or (acc_s and acc_s.get("status") == "issue")
-                    )
-                    if elapsed > 90 or crashed:
-                        job.active_senders.pop(sid, None)
-                        lbl = acc_s["label"] if acc_s else f"#{sid}"
-                        reason = (
-                            (acc_s.get("last_error") or "Sender exited early")
-                            if crashed
-                            else "Timed out (90s)"
+                for ln in ready_lanes:
+                    if now - ln.ready_at < 5.0:
+                        continue
+                    w_r = self.fleet.workers.get(ln.account_id)
+                    acc_r = db.get_account_with_secret(ln.account_id)
+                    if w_r is None or (w_r.task and w_r.task.done()) or (acc_r and acc_r.get("status") == "issue"):
+                        ln.status = "error"
+                        ln.error = (acc_r or {}).get("last_error") or "Banker disconnected mid-sweep"
+                        job.push_log(
+                            f"⚠ Banker '{ln.label}' disconnected ({ln.error[:90]}) — moving its active senders back to queue.",
+                            "warn",
                         )
-                        low_r = reason.lower()
-                        is_net_err = any(
-                            k in low_r for k in ("https", "timeout", "timed out", "connection", "proxy", "socket", "reset", "eof")
-                        )
-                        if is_net_err and job.retry_counts.get(sid, 0) < 1:
-                            job.retry_counts[sid] = job.retry_counts.get(sid, 0) + 1
-                            job.push_log(f"↻ {lbl}: {reason[:90]} — retrying once…", "warn")
+                        self._account_to_user.pop(ln.account_id, None)
+                        for orphaned_sid in list(ln.active_senders.keys()):
+                            ln.active_senders.pop(orphaned_sid, None)
+                            job.sender_to_receiver.pop(orphaned_sid, None)
                             try:
-                                await self.fleet.stop_single(sid)
+                                await self.fleet.stop_single(orphaned_sid)
                             except Exception:
                                 pass
-                            job.queue.append(sid)
-                        else:
-                            job.failed.append({"account_id": sid, "label": lbl, "reason": reason[:120]})
-                            job.push_log(f"✕ {lbl}: {reason[:120]}", "warn")
-                            asyncio.create_task(self._finish_sender(job, sid))
+                            job.queue.appendleft(orphaned_sid)
 
-                while len(job.active_senders) < job.batch_size and job.queue and job.status == "running":
+                # Monitor active senders across all lanes (90s timeout & early crash detection)
+                for ln in list(job.lanes.values()):
+                    for sid, started_ts in list(ln.active_senders.items()):
+                        elapsed = now - started_ts
+                        w_s = self.fleet.workers.get(sid)
+                        acc_s = db.get_account_with_secret(sid)
+                        crashed = elapsed > 4.0 and (
+                            w_s is None
+                            or (w_s.task and w_s.task.done())
+                            or (acc_s and acc_s.get("status") == "issue")
+                        )
+                        if elapsed > 90 or crashed:
+                            ln.active_senders.pop(sid, None)
+                            job.sender_to_receiver.pop(sid, None)
+                            lbl = acc_s["label"] if acc_s else f"#{sid}"
+                            reason = (
+                                (acc_s.get("last_error") or "Sender exited early")
+                                if crashed
+                                else "Timed out (90s)"
+                            )
+                            low_r = reason.lower()
+                            is_net_err = any(
+                                k in low_r
+                                for k in ("https", "timeout", "timed out", "connection", "proxy", "socket", "reset", "eof")
+                            )
+                            if is_net_err and job.retry_counts.get(sid, 0) < 1:
+                                job.retry_counts[sid] = job.retry_counts.get(sid, 0) + 1
+                                job.push_log(f"↻ {lbl}: {reason[:90]} — retrying once…", "warn")
+                                try:
+                                    await self.fleet.stop_single(sid)
+                                except Exception:
+                                    pass
+                                job.queue.append(sid)
+                            else:
+                                ln.failed_count += 1
+                                job.failed.append(
+                                    {
+                                        "account_id": sid,
+                                        "label": lbl,
+                                        "receiver_label": ln.label,
+                                        "reason": reason[:120],
+                                    }
+                                )
+                                job.push_log(f"✕ {lbl} → {ln.label}: {reason[:120]}", "warn")
+                                asyncio.create_task(self._finish_sender(job, sid))
+
+                # Dispatch senders onto least-loaded ready Banker lanes
+                dispatched_this_tick = 0
+                while job.status == "running" and job.queue:
+                    target_lane = self._pick_ready_lane(job)
+                    if target_lane is None:
+                        break
                     sid = job.queue.popleft()
-                    job.active_senders[sid] = time.time()
+                    target_lane.active_senders[sid] = time.time()
+                    job.sender_to_receiver[sid] = target_lane.account_id
                     snd_cfg = {
-                        "receiver_user_id": job.receiver_user_id,
-                        "receiver_username": job.receiver_username,
+                        "receiver_user_id": target_lane.user_id,
+                        "receiver_username": target_lane.username,
                         "filters": job.filters,
                     }
                     snd_code = self._build_config_lua(snd_cfg) + "\n" + snd_tpl
                     acc = db.get_account_with_secret(sid)
                     lbl = acc["label"] if acc else f"#{sid}"
+                    srv_lbl = "Private Server" if target_lane.private_link else f"Job {target_lane.target_job_id[:8]}…"
                     job.push_log(
-                        f"Sending {lbl} → {'Private Server' if job.private_link else 'Job ' + job.target_job_id[:8] + '…'}",
+                        f"Sending {lbl} → {target_lane.label} ({srv_lbl})",
                         "info",
                     )
                     try:
                         await self._launch_trade_tab(
                             sid,
                             job.place_id,
-                            "" if job.private_link else job.target_job_id,
+                            "" if target_lane.private_link else target_lane.target_job_id,
                             snd_code,
-                            "Auto-Trading",
-                            private_link=job.private_link,
+                            f"Trading → {target_lane.label}",
+                            private_link=target_lane.private_link,
                         )
                     except Exception as exc:
-                        job.active_senders.pop(sid, None)
-                        job.failed.append({"account_id": sid, "label": lbl, "reason": str(exc)[:120]})
+                        target_lane.active_senders.pop(sid, None)
+                        job.sender_to_receiver.pop(sid, None)
+                        target_lane.failed_count += 1
+                        job.failed.append(
+                            {
+                                "account_id": sid,
+                                "label": lbl,
+                                "receiver_label": target_lane.label,
+                                "reason": str(exc)[:120],
+                            }
+                        )
                         job.push_log(f"✕ {lbl}: launch failed ({str(exc)[:80]})", "error")
-                    await asyncio.sleep(2.0)
+                    dispatched_this_tick += 1
+                    await asyncio.sleep(1.2)
+                    if dispatched_this_tick >= 6:
+                        break
+
+                # Completion check: all senders processed & queue empty
+                if job.status == "running" and not job.queue and job.total_active_senders() == 0:
+                    break
 
                 await asyncio.sleep(1.0)
+
+            for t in boot_tasks:
+                if not t.done():
+                    t.cancel()
 
             if job.status == "running":
                 job.status = "completed"
                 job.push_log(
-                    f"Trade sweep complete! {len(job.completed)} done · {len(job.failed)} failed · {job.total_items_sent} items transferred.",
+                    f"Trade sweep complete across {len(job.lanes)} Banker{'s' if len(job.lanes) > 1 else ''}! {len(job.completed)} done · {len(job.failed)} failed · {job.total_items_sent} items transferred.",
                     "success",
                 )
-                await self.fleet.stop_single(job.receiver_account_id)
-                self._account_to_user.pop(job.receiver_account_id, None)
+                for ln in job.lanes.values():
+                    try:
+                        await self.fleet.stop_single(ln.account_id)
+                    except Exception:
+                        pass
+                    self._account_to_user.pop(ln.account_id, None)
+                    if ln.status in ("starting", "ready"):
+                        ln.status = "stopped"
         except asyncio.CancelledError:
-            pass
+            for t in boot_tasks:
+                if not t.done():
+                    t.cancel()
         except Exception as exc:
+            for t in boot_tasks:
+                if not t.done():
+                    t.cancel()
             job.status = "error"
             job.push_log(f"Trade Hub error: {str(exc)[:160]}", "error")

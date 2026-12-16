@@ -36,7 +36,7 @@ from config import (
 import db
 from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_proxy_url, test_proxy_health
 import urnetwork
-from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server
+from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server, find_quiet_public_servers
 from vault import CookieVault
 from worker import FleetManager, classify_issue_reason, resolve_roblox_username_from_cookie
 
@@ -441,14 +441,15 @@ class FleetStartRequest(BaseModel):
 
 
 class TradeSweepStartPayload(BaseModel):
-    receiver_account_id: int
+    receiver_account_id: int | None = None
+    receiver_account_ids: list[int] | None = Field(default=None, max_length=50)
     vault_id: int | None = None
     sender_account_ids: list[int] | None = None
     place_id: int = Field(default=127888232241302, ge=1)
     farm_profile_id: int | None = None
     filters: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_TRADE_FILTERS))
-    batch_size: int = Field(default=3, ge=1, le=6)
-    manual_job_id: str = Field(default="", max_length=512)
+    batch_size: int = Field(default=3, ge=1, le=10)
+    manual_job_id: str = Field(default="", max_length=4096)
     resume_farming: bool = True
     receiver_script_id: int | None = None
     sender_script_id: int | None = None
@@ -2462,12 +2463,15 @@ async def get_trade_status(request: Request):
 
 
 @app.get("/api/trade/quiet-server")
-async def get_trade_quiet_server(request: Request, place_id: int = 127888232241302):
+async def get_trade_quiet_server(request: Request, place_id: int = 127888232241302, count: int = 1):
     _require_user(request)
-    srv = await asyncio.to_thread(find_quiet_public_server, int(place_id))
-    if not srv:
+    want = max(1, min(50, int(count or 1)))
+    srvs = await asyncio.to_thread(find_quiet_public_servers, int(place_id), want)
+    if not srvs:
         raise HTTPException(status_code=404, detail="No quiet public server found right now. Try again or paste a Job ID.")
-    return srv
+    first = dict(srvs[0])
+    first["servers"] = srvs
+    return first
 
 
 @app.post("/api/trade/start")
@@ -2476,28 +2480,45 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
     if user.get("is_expired") and not user.get("is_owner"):
         raise HTTPException(status_code=403, detail="Subscription expired. Please renew to run Auto-Trade.")
 
-    rec = _check_account_access(user, db.get_account_with_secret(payload.receiver_account_id))
+    raw_recs: list[int] = []
+    if payload.receiver_account_ids:
+        raw_recs.extend(int(x) for x in payload.receiver_account_ids)
+    elif payload.receiver_account_id is not None:
+        raw_recs.append(int(payload.receiver_account_id))
+
+    rec_ids: list[int] = []
+    seen_rec: set[int] = set()
+    for rid in raw_recs:
+        if rid > 0 and rid not in seen_rec:
+            acc = _check_account_access(user, db.get_account_with_secret(rid))
+            seen_rec.add(acc["id"])
+            rec_ids.append(acc["id"])
+
+    if not rec_ids:
+        raise HTTPException(status_code=400, detail="Pilih minimal 1 akun Banker / Receiver.")
+
+    rec_id_set = set(rec_ids)
     uid_scope = user["id"] if int(user.get("id") or 0) > 0 else None
 
     sender_ids: list[int] = []
     if payload.sender_account_ids:
         for sid in payload.sender_account_ids:
             acc = _check_account_access(user, db.get_account_with_secret(int(sid)))
-            if acc["id"] != rec["id"]:
+            if acc["id"] not in rec_id_set:
                 sender_ids.append(acc["id"])
     else:
         if payload.vault_id is not None:
             _check_vault_access(user, db.get_vault(payload.vault_id))
         accs = db.list_accounts(user_id=uid_scope)
         for a in accs:
-            if a["id"] == rec["id"]:
+            if a["id"] in rec_id_set:
                 continue
             if payload.vault_id is not None and a.get("vault_id") != payload.vault_id:
                 continue
             sender_ids.append(a["id"])
 
     if not sender_ids:
-        raise HTTPException(status_code=400, detail="Select at least 1 sender account (other than the Receiver).")
+        raise HTTPException(status_code=400, detail="Minimal 1 akun Sender (selain Banker yang dipilih) diperlukan.")
 
     farm_prof_id = payload.farm_profile_id
     if farm_prof_id is None and payload.resume_farming:
@@ -2512,7 +2533,7 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
         is_owner = bool(user.get("is_owner"))
         res = await trade_hub.start_sweep(
             user_id=user["id"],
-            receiver_account_id=rec["id"],
+            receiver_account_ids=rec_ids,
             sender_account_ids=sender_ids,
             place_id=payload.place_id,
             farm_profile_id=farm_prof_id,
