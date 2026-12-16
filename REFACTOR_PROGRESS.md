@@ -8,7 +8,7 @@
 | **Phase 0** | Baseline audit, dependency map, `REFACTOR_PLAN.md`, `KNOWN_ISSUES.md`, isolated baseline regression tests (`tests/`) | **DONE** | `14/14` unittest passing in `1.37s` (isolated temp DB + ASGI HTTP/WS + JS/CSS parity) |
 | **Phase 1** | Frontend ES Modules (`static/js/`) & modular CSS (`static/css/`) | **DONE** | `16/16` unittest passing in `2.40s` (`node --check`, zero circular imports, 167 inline handlers bound, Node ESM runtime + unit checks, CSS brace & import parity) |
 | **Phase 2** | Backend FastAPI modular architecture (`backend/` routers, services, schemas, deps) | **DONE** | `16/16` unittest passing in `2.51s` (all 83 routes verified, `POST/PUT /api/vaults` restored, RBAC/WS/Hot-Reload verified, `0` circular imports across 61 Python modules) |
-| **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **PENDING** | — |
+| **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **DONE** | `18/18` unittest passing in `2.51s` (all 66 `db` functions preserved, single `init_db()` verified, non-destructive legacy DB migration verified, AES-256-GCM compatibility verified) |
 | **Phase 4** | Cross-cutting modularity & separation of concerns | **PENDING** | — |
 | **Phase 5** | Code quality, dead-code/unused-import cleanup, typing & logging | **PENDING** | — |
 | **Phase 6** | Full parity audit, circular-dependency check, final documentation (`ARCHITECTURE.md`, `README.md`, `REFACTOR_REPORT.md`) | **PENDING** | — |
@@ -39,3 +39,9 @@
   - Services (`backend/services/`): `auth_service.py`, `account_service.py`, `trackstats_service.py`, `state_service.py` (decomposed `build_state_snapshot`), `proxy_service.py`, `hot_reload_service.py` (unified local/remote hot-reload), `remote_service.py`, `binary_service.py`.
   - Routers (`backend/routers/`): 14 `APIRouter` modules (`pages`, `auth`, `admin`, `games`, `vaults`, `accounts`, `scripts`, `profiles`, `proxies`, `game_settings`, `fleet`, `trade`, `remote`, `system`) preserving all 82 HTTP routes + `/ws`.
 - Verified with `compileall`, AST circular-dependency check (61 modules, 0 cycles), and full `unittest` suite (`16/16` OK).
+
+### Phase 3 — Completed
+- Refactored monolithic `db.py` (1,696 lines) into a modular `database/` package + thin backward-compatible `db.py` façade (177 lines exporting all 66 functions and constants):
+  - Core: `database/connection.py` (WAL + foreign keys + auto-rollback/close + dynamic path binding), `database/defaults.py`, `database/schema.py` (canonical 13-table DDL resolving KI-01), `database/migrations.py` (non-destructive legacy migrations + idempotent seeding), `database/serializers.py`.
+  - Repositories (`database/repositories/`): `accounts.py`, `games.py`, `vaults.py`, `scripts.py`, `profiles.py` (resolving KI-06 transparently), `settings.py`, `proxies.py`, `providers.py`, `users.py`.
+- Verified single-call `init_db()` idempotency, non-destructive upgrade of a synthetic legacy pre-`user_id` SQLite database, AES-256-GCM encryption compatibility, and full `unittest` suite (`18/18` OK).

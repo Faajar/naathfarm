@@ -9,7 +9,8 @@ Per refactoring rules, pre-existing bugs discovered during the Phase 0 audit and
 - **Severity:** High (fresh deployments / isolated test databases)
 - **Root Cause:** `CREATE TABLE IF NOT EXISTS vaults` omits both `user_id` and `script_id`. During `init_db()`, the migration first runs `ALTER TABLE vaults ADD COLUMN script_id INTEGER` (line 367), and immediately afterward detects `"user_id" not in vault_cols` and rebuilds `vaults` via `CREATE TABLE vaults_new (...)` **without** `script_id`, dropping the newly added column until a second `init_db()` call runs.
 - **Impact:** Production `data/panel.db` was unaffected because `user_id` already existed prior to adding `script_id`, skipping the rebuild. Any brand-new SQLite database fails `SELECT script_id FROM vaults` on first startup.
-- **Refactor Handling:** Preserved as documented in Phase 0 tests; cleanly resolved in Phase 3 (`database/schema.py` & `database/migrations.py`) by including `user_id` and `script_id` in canonical DDL and ensuring `vaults_new` migration preserves `script_id` (non-destructive).
+- **Status:** **Resolved transparently in Phase 3** (`database/schema.py` & `database/migrations.py`).
+- **Refactor Handling:** Canonical DDL in `database/schema.py` now includes both `user_id` and `script_id` plus `UNIQUE(user_id, name)` so a single `init_db()` initializes cleanly; legacy `vaults_new` migration in `database/migrations.py` preserves `script_id` non-destructively. Verified via single-`init_db()` and legacy-DB upgrade tests in `tests/test_database_baseline.py`.
 
 ---
 
@@ -43,3 +44,12 @@ Per refactoring rules, pre-existing bugs discovered during the Phase 0 audit and
 - **Location:** `static/app.js`, `worker.py`, `trade_hub.py`
 - **Severity:** Medium (maintainability)
 - **Refactor Handling:** Frontend duplication consolidated in Phase 1 & Phase 4; `worker.py` and `trade_hub.py` public contracts preserved while keeping shared utilities modular and avoiding overengineering.
+
+---
+
+## KI-06: `db.set_profile_script()` referenced non-existent `profiles.updated_at` column
+- **Location:** Baseline `db.py` lines 819–825 (`set_profile_script()`)
+- **Severity:** Medium (owner default-profile script assignment via `PUT /api/admin/folder-script` with `vault_id=None`)
+- **Root Cause:** The `profiles` table only defines `created_at` (never `updated_at`), and `save_profile()` never writes `updated_at`. `set_profile_script()` attempted `UPDATE profiles SET script_id = ?, updated_at = ? WHERE id = ?`, raising `sqlite3.OperationalError: no such column: updated_at`.
+- **Status:** **Resolved transparently in Phase 3** (`database/repositories/profiles.py`).
+- **Refactor Handling:** Removed the non-existent `updated_at` assignment in `database/repositories/profiles.py` (`UPDATE profiles SET script_id = ? WHERE id = ?`) without modifying the `profiles` schema, and verified via `test_profile_script_assignment` in `tests/test_database_baseline.py`.

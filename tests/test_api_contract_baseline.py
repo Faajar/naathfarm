@@ -105,10 +105,7 @@ class APIContractBaselineTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._tmp, cls._data_dir = create_isolated_temp_env()
         import app as app_mod
-        import db as db_mod
 
-        # Baseline db.py fresh-DB vaults rebuild workaround (documented in KNOWN_ISSUES.md #1)
-        db_mod.init_db()
         cls.app_mod = app_mod
         cls.app = app_mod.app
         cls.client = ASGIAppClient(cls.app)

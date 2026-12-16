@@ -115,8 +115,7 @@ class DatabaseBaselineTests(unittest.TestCase):
         config.SECRETS_DIR = base / "runtime_secrets"
         if hasattr(db, "set_db_path"):
             db.set_db_path(db.DB_PATH)
-        # Note: Baseline db.py requires 2nd init_db() on fresh DB due to vaults_new rebuild ordering (KNOWN_ISSUES.md #1)
-        db.init_db()
+        # Single init_db() initializes all 13 tables including vaults.user_id and vaults.script_id (KI-01 resolved)
         db.init_db()
 
     def tearDown(self) -> None:
@@ -246,6 +245,66 @@ class DatabaseBaselineTests(unittest.TestCase):
         db.add_provider_bytes("smart_gateway", 1024)
         cfg = db.get_provider_config("smart_gateway")
         self.assertEqual(cfg["meta"]["bytes_used"], 1024)
+
+    def test_profile_script_assignment(self) -> None:
+        profs = db.list_profiles()
+        self.assertGreaterEqual(len(profs), 1)
+        pid = profs[0]["id"]
+        sid = db.save_script("Profile Override Script", "desc", "print('ok')")
+        self.assertTrue(db.set_profile_script(pid, sid))
+        self.assertEqual(db.get_profile(pid)["script_id"], sid)
+        self.assertTrue(db.set_profile_script(pid, None))
+        self.assertIsNone(db.get_profile(pid)["script_id"])
+
+    def test_legacy_pre_user_id_migration_is_non_destructive(self) -> None:
+        """Simulate an older pre-multi-tenant SQLite DB without vaults.user_id/script_id and verify safe upgrade."""
+        legacy_db = Path(self._tmp.name) / "legacy_panel.db"
+        conn = sqlite3.connect(legacy_db)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE games (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    slug TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    place_id INTEGER NOT NULL DEFAULT 0,
+                    accent TEXT NOT NULL DEFAULT '#10b981',
+                    mode TEXT NOT NULL DEFAULT 'universal',
+                    default_profile_id INTEGER,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL
+                );
+                CREATE TABLE vaults (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    game_id INTEGER,
+                    color TEXT NOT NULL DEFAULT '#10b981',
+                    proxy_group TEXT NOT NULL DEFAULT 'Default',
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL
+                );
+                INSERT INTO games (slug, name, place_id, created_at) VALUES ('animepixel', 'Anime Pixel Legends', 127888232241302, 1.0);
+                INSERT INTO vaults (name, game_id, notes, created_at) VALUES ('LegacyFolder', 1, 'keep-me', 1.0);
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        db.DB_PATH = legacy_db
+        config.DB_PATH = legacy_db
+        db.set_db_path(legacy_db)
+        db.init_db()
+
+        conn2 = sqlite3.connect(legacy_db)
+        try:
+            vcols = {r[1] for r in conn2.execute("PRAGMA table_info(vaults)").fetchall()}
+        finally:
+            conn2.close()
+        self.assertIn("user_id", vcols)
+        self.assertIn("script_id", vcols)
+        vaults = db.list_vaults()
+        self.assertTrue(any(v["name"] == "LegacyFolder" and v["notes"] == "keep-me" for v in vaults))
 
 
 if __name__ == "__main__":
