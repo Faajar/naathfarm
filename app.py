@@ -1330,7 +1330,7 @@ async def create_game_api(payload: GamePayload, request: Request):
     try:
         prof_id = payload.default_profile_id
         if prof_id is None and payload.create_profile and payload.place_id > 0:
-            scripts = db.list_scripts()
+            scripts = db.list_scripts() if payload.mode == "animepixel" else []
             sid = scripts[0]["id"] if scripts else None
             try:
                 prof_id = db.save_profile(
