@@ -156,6 +156,7 @@ class FleetManager:
         self._monitor_task: asyncio.Task | None = None
         self._running = False
         self.on_trade_line: Any = None
+        self._last_gateway_rotate: dict[int, float] = {}
         self.proxy_bridge = SmartProxyBridge(
             resolve_upstream=self.resolve_account_upstream_proxy,
             on_traffic=self._on_proxy_traffic,
@@ -175,10 +176,18 @@ class FleetManager:
 
     def _on_proxy_failure(self, account_id: int, proxy_id: int, err: str) -> None:
         try:
-            if proxy_id == -999:
-                import secrets as _sec
-                db.rotate_account_session_salt(account_id, _sec.token_hex(3))
-                self.push_event("warn", f"Premium Gateway: rotate sticky session untuk akun #{account_id} ({err[:80]}).", account_id)
+            if proxy_id in (-999, -998):
+                now = time.monotonic()
+                if now - self._last_gateway_rotate.get(account_id, 0.0) >= 10.0:
+                    import secrets as _sec
+                    self._last_gateway_rotate[account_id] = now
+                    db.rotate_account_session_salt(account_id, _sec.token_hex(3))
+                    gw_label = "Premium Gateway" if proxy_id == -999 else "Smart Proxy"
+                    self.push_event(
+                        "warn",
+                        f"{gw_label}: IP peer timeout, rotate sticky session baru di region yang sama untuk akun #{account_id} ({err[:80]}).",
+                        account_id,
+                    )
                 return
             p = db.get_proxy(proxy_id)
             fails = int(p.get("fail_count", 0)) + 1 if p else 1
