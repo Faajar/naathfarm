@@ -36,7 +36,13 @@ from config import (
 import db
 from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_proxy_url, test_proxy_health
 import urnetwork
-from trade_hub import DEFAULT_TRADE_FILTERS, TradeHubManager, find_quiet_public_server, find_quiet_public_servers
+from trade_hub import (
+    DEFAULT_TRADE_FILTERS,
+    TradeHubManager,
+    find_quiet_public_server,
+    find_quiet_public_servers,
+    resolve_roblox_bankers,
+)
 from vault import CookieVault
 from worker import FleetManager, classify_issue_reason, resolve_roblox_username_from_cookie
 
@@ -443,6 +449,7 @@ class FleetStartRequest(BaseModel):
 class TradeSweepStartPayload(BaseModel):
     receiver_account_id: int | None = None
     receiver_account_ids: list[int] | None = Field(default=None, max_length=50)
+    external_bankers: list[str] | None = Field(default=None, max_length=50)
     vault_id: int | None = None
     sender_account_ids: list[int] | None = None
     place_id: int = Field(default=127888232241302, ge=1)
@@ -2474,6 +2481,18 @@ async def get_trade_quiet_server(request: Request, place_id: int = 1278882322413
     return first
 
 
+@app.get("/api/trade/resolve-banker")
+async def resolve_trade_banker_api(request: Request, q: str = ""):
+    _require_user(request)
+    if not (q or "").strip():
+        raise HTTPException(status_code=400, detail="Masukkan minimal 1 username atau User ID Roblox.")
+    try:
+        resolved = await asyncio.to_thread(resolve_roblox_bankers, [q])
+        return {"bankers": resolved}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/trade/start")
 async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
     user = _require_user(request)
@@ -2494,8 +2513,9 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
             seen_rec.add(acc["id"])
             rec_ids.append(acc["id"])
 
-    if not rec_ids:
-        raise HTTPException(status_code=400, detail="Pilih minimal 1 akun Banker / Receiver.")
+    ext_bankers = [str(x).strip() for x in (payload.external_bankers or []) if str(x).strip()]
+    if not rec_ids and not ext_bankers:
+        raise HTTPException(status_code=400, detail="Pilih minimal 1 akun Banker (Panel Account atau External Banker Username).")
 
     rec_id_set = set(rec_ids)
     uid_scope = user["id"] if int(user.get("id") or 0) > 0 else None
@@ -2509,11 +2529,25 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
     else:
         if payload.vault_id is not None:
             _check_vault_access(user, db.get_vault(payload.vault_id))
+        game_vault_ids: set[int] | None = None
+        if payload.vault_id is None:
+            matched_game = next(
+                (g for g in db.list_games(include_disabled=True) if int(g.get("place_id") or 0) == int(payload.place_id)),
+                None,
+            )
+            if matched_game:
+                game_vault_ids = {
+                    int(v["id"])
+                    for v in db.list_vaults(user_id=uid_scope)
+                    if int(v.get("game_id") or 0) == int(matched_game["id"])
+                }
         accs = db.list_accounts(user_id=uid_scope)
         for a in accs:
             if a["id"] in rec_id_set:
                 continue
             if payload.vault_id is not None and a.get("vault_id") != payload.vault_id:
+                continue
+            if game_vault_ids is not None and int(a.get("vault_id") or 0) not in game_vault_ids:
                 continue
             sender_ids.append(a["id"])
 
@@ -2534,6 +2568,7 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request):
         res = await trade_hub.start_sweep(
             user_id=user["id"],
             receiver_account_ids=rec_ids,
+            external_bankers=ext_bankers,
             sender_account_ids=sender_ids,
             place_id=payload.place_id,
             farm_profile_id=farm_prof_id,

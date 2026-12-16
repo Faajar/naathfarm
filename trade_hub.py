@@ -65,6 +65,7 @@ def resolve_trade_scripts(
     place_id: int,
     receiver_script_id: int | None = None,
     sender_script_id: int | None = None,
+    require_receiver: bool = True,
 ) -> tuple[str, str]:
     """Resolve (receiver_luau, sender_luau) from custom DB script IDs or game-specific files."""
     rec_code: str | None = None
@@ -87,15 +88,97 @@ def resolve_trade_scripts(
     if snd_code is None and pair and pair[1].is_file():
         snd_code = pair[1].read_text(encoding="utf-8")
 
-    if not rec_code or not snd_code:
+    missing_rec = require_receiver and not rec_code
+    if missing_rec or not snd_code:
         if int(place_id) == 86473586185495:
+            need = "Sender script" if not require_receiver else "Receiver & Sender script"
             raise ValueError(
-                "Script Auto-Trade untuk Chop a Tree belum terpasang. Pilih Receiver & Sender script di panel Auto-Trade atau simpan scripts/choptree_trade_receiver.luau & scripts/choptree_trade_sender.luau."
+                f"Script Auto-Trade untuk Chop a Tree belum terpasang. Pilih {need} di panel Auto-Trade atau simpan scripts/choptree_trade_receiver.luau & scripts/choptree_trade_sender.luau."
             )
         raise ValueError(
-            f"Belum ada script Auto-Trade untuk Place {place_id}. Pilih Receiver & Sender script custom di panel Auto-Trade."
+            f"Belum ada script Auto-Trade untuk Place {place_id}. Pilih script custom di panel Auto-Trade."
         )
-    return rec_code, snd_code
+    return rec_code or "", snd_code
+
+
+def resolve_roblox_bankers(raw_entries: list[str]) -> list[dict[str, Any]]:
+    """Resolve Roblox usernames or numeric user IDs into [{user_id, username, display_name}]."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_entries or []:
+        for part in str(raw or "").replace(",", "\n").splitlines():
+            tok = part.strip().lstrip("@")
+            if tok and tok.lower() not in seen:
+                seen.add(tok.lower())
+                cleaned.append(tok)
+    if not cleaned:
+        return []
+
+    usernames = [t for t in cleaned if not t.isdigit()]
+    user_ids = [int(t) for t in cleaned if t.isdigit() and int(t) > 0]
+    resolved_by_key: dict[str, dict[str, Any]] = {}
+
+    if usernames:
+        body = json.dumps({"usernames": usernames[:50], "excludeBannedUsers": False}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://users.roblox.com/v1/usernames/users",
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NaathFarm/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for row in payload.get("data") or []:
+                uid = int(row.get("id") or 0)
+                uname = str(row.get("name") or "").strip()
+                req_name = str(row.get("requestedUsername") or uname).strip().lower()
+                if uid > 0 and uname:
+                    item = {"user_id": uid, "username": uname, "display_name": str(row.get("displayName") or uname)}
+                    resolved_by_key[req_name] = item
+                    resolved_by_key[uname.lower()] = item
+        except Exception as exc:
+            raise ValueError(f"Gagal lookup username Roblox Banker: {str(exc)[:100]}")
+
+    for uid in user_ids[:50]:
+        req = urllib.request.Request(
+            f"https://users.roblox.com/v1/users/{uid}",
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NaathFarm/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                row = json.loads(resp.read().decode("utf-8", errors="replace"))
+            uname = str(row.get("name") or "").strip()
+            if uname:
+                resolved_by_key[str(uid)] = {
+                    "user_id": uid,
+                    "username": uname,
+                    "display_name": str(row.get("displayName") or uname),
+                }
+        except Exception:
+            pass
+
+    out: list[dict[str, Any]] = []
+    missing: list[str] = []
+    seen_uid: set[int] = set()
+    for tok in cleaned:
+        hit = resolved_by_key.get(tok.lower())
+        if not hit:
+            missing.append(tok)
+            continue
+        if hit["user_id"] not in seen_uid:
+            seen_uid.add(hit["user_id"])
+            out.append(hit)
+    if missing:
+        raise ValueError(f"Username/ID Banker tidak ditemukan di Roblox: {', '.join(missing[:5])}")
+    return out
 
 
 _QUIET_SRVS_CACHE: dict[int, tuple[float, list[dict[str, Any]]]] = {}
@@ -180,6 +263,7 @@ class ReceiverLane:
     private_link: str = ""
     user_id: int = 0
     username: str = ""
+    is_external: bool = False
     status: str = "starting"  # starting | ready | error | stopped
     ready_at: float = 0.0
     error: str = ""
@@ -194,6 +278,7 @@ class ReceiverLane:
             "label": self.label,
             "user_id": self.user_id,
             "username": self.username,
+            "is_external": self.is_external,
             "job_id": self.target_job_id,
             "is_private": bool(self.private_link),
             "status": self.status,
@@ -339,15 +424,9 @@ class TradeHubManager:
         receiver_script_id: int | None = None,
         sender_script_id: int | None = None,
         receiver_account_ids: list[int] | None = None,
+        external_bankers: list[str] | None = None,
     ) -> dict[str, Any]:
-        rec_code, snd_code = resolve_trade_scripts(
-            place_id=place_id,
-            receiver_script_id=receiver_script_id,
-            sender_script_id=sender_script_id,
-        )
-        await self.stop_sweep(user_id)
-
-        # Normalize 1..N unique receiver/banker IDs
+        # Normalize 1..N unique panel receiver/banker IDs
         raw_recs: list[int] = []
         if receiver_account_ids:
             raw_recs.extend(int(x) for x in receiver_account_ids)
@@ -361,8 +440,26 @@ class TradeHubManager:
                 seen_rec.add(rid)
                 unique_rec_ids.append(rid)
 
-        if not unique_rec_ids:
-            raise ValueError("Pilih minimal 1 akun Banker / Receiver.")
+        ext_resolved: list[dict[str, Any]] = []
+        if external_bankers:
+            ext_resolved = await asyncio.to_thread(resolve_roblox_bankers, external_bankers)
+
+        if not unique_rec_ids and not ext_resolved:
+            raise ValueError("Pilih minimal 1 akun Banker (Panel Account atau External Banker Username).")
+
+        manual_targets = parse_target_servers(manual_job_id)
+        if ext_resolved and not manual_targets:
+            raise ValueError(
+                "External Banker membutuhkan Target Server (tempel link Private Server atau Job ID tempat Banker sedang online)."
+            )
+
+        rec_code, snd_code = resolve_trade_scripts(
+            place_id=place_id,
+            receiver_script_id=receiver_script_id,
+            sender_script_id=sender_script_id,
+            require_receiver=bool(unique_rec_ids),
+        )
+        await self.stop_sweep(user_id)
 
         rec_records: list[dict[str, Any]] = []
         for rid in unique_rec_ids:
@@ -386,18 +483,18 @@ class TradeHubManager:
         base_filters = CHOPTREE_DEFAULT_TRADE_FILTERS if int(place_id) == 86473586185495 else DEFAULT_TRADE_FILTERS
         merged_filters = {**base_filters, **(filters or {})}
 
-        # Resolve target servers for each Banker lane
-        manual_targets = parse_target_servers(manual_job_id)
+        # Resolve target servers for panel Banker lanes (external lanes always use manual_targets)
         quiet_pool: list[dict[str, Any]] = []
-        if not manual_targets:
+        if rec_records and not manual_targets:
             quiet_pool = await asyncio.to_thread(find_quiet_public_servers, place_id, len(rec_records))
 
         lanes: dict[int, ReceiverLane] = {}
+        lane_idx = 0
         for idx, rec in enumerate(rec_records):
             jid = ""
             ps_link = ""
             if manual_targets:
-                jid, ps_link = manual_targets[idx % len(manual_targets)]
+                jid, ps_link = manual_targets[lane_idx % len(manual_targets)]
             elif idx < len(quiet_pool):
                 jid = str(quiet_pool[idx].get("job_id") or "")
             lanes[rec["id"]] = ReceiverLane(
@@ -405,8 +502,28 @@ class TradeHubManager:
                 label=rec["label"],
                 target_job_id=jid,
                 private_link=ps_link,
+                is_external=False,
             )
+            lane_idx += 1
 
+        now_ts = time.time()
+        for e_idx, eb in enumerate(ext_resolved):
+            virt_id = -(e_idx + 1)
+            jid, ps_link = manual_targets[lane_idx % len(manual_targets)]
+            lanes[virt_id] = ReceiverLane(
+                account_id=virt_id,
+                label=f"@{eb['username']}",
+                target_job_id=jid,
+                private_link=ps_link,
+                user_id=int(eb["user_id"]),
+                username=str(eb["username"]),
+                is_external=True,
+                status="ready",
+                ready_at=now_ts,
+            )
+            lane_idx += 1
+
+        initial_status = "running" if any(ln.status == "ready" for ln in lanes.values()) else "starting_receiver"
         job = TradeJob(
             user_id=user_id,
             place_id=place_id,
@@ -417,6 +534,7 @@ class TradeHubManager:
             resume_farming=bool(resume_farming),
             receiver_script_code=rec_code,
             sender_script_code=snd_code,
+            status=initial_status,
             queue=deque(senders),
             allowed_usernames=[],
         )
@@ -427,7 +545,15 @@ class TradeHubManager:
             self._account_to_user[sid] = user_id
 
         n_bankers = len(lanes)
-        if manual_targets:
+        if ext_resolved and not rec_records:
+            b_names = ", ".join(f"@{e['username']}" for e in ext_resolved[:4])
+            if len(ext_resolved) > 4:
+                b_names += f" (+{len(ext_resolved) - 4})"
+            job.push_log(
+                f"External Banker ready ({b_names}) — dispatching {len(senders)} senders immediately.",
+                "success",
+            )
+        elif manual_targets:
             if len(manual_targets) == 1:
                 kind = "Private Server" if manual_targets[0][1] else f"Job {manual_targets[0][0][:10]}…"
                 job.push_log(
@@ -463,7 +589,8 @@ class TradeHubManager:
 
         to_stop: list[int] = []
         for ln in job.lanes.values():
-            to_stop.append(ln.account_id)
+            if not ln.is_external and ln.account_id > 0:
+                to_stop.append(ln.account_id)
             to_stop.extend(list(ln.active_senders.keys()))
             ln.active_senders.clear()
             if ln.status in ("starting", "ready"):
@@ -725,18 +852,21 @@ class TradeHubManager:
     async def _run_job(self, job: TradeJob) -> None:
         boot_tasks: list[asyncio.Task] = []
         try:
-            rec_tpl = job.receiver_script_code or RECEIVER_SCRIPT_PATH.read_text(encoding="utf-8")
+            rec_tpl = job.receiver_script_code
             snd_tpl = job.sender_script_code or SENDER_SCRIPT_PATH.read_text(encoding="utf-8")
 
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
-            rec_code = self._build_config_lua(rec_cfg) + "\n" + rec_tpl
+            rec_code = (self._build_config_lua(rec_cfg) + "\n" + rec_tpl) if rec_tpl else ""
 
-            # Boot all Bankers concurrently (lightly staggered so proxies/Roblox don't spike).
-            # The moment ANY Banker reports [TRADE_READY], dispatching begins immediately!
-            for idx, lane in enumerate(job.lanes.values()):
+            # Boot all panel Bankers concurrently; external Bankers are already ready!
+            boot_idx = 0
+            for lane in job.lanes.values():
+                if lane.is_external:
+                    continue
                 boot_tasks.append(
-                    asyncio.create_task(self._boot_receiver_lane(job, lane, rec_code, idx * 1.2))
+                    asyncio.create_task(self._boot_receiver_lane(job, lane, rec_code, boot_idx * 1.2))
                 )
+                boot_idx += 1
 
             while job.status in ("starting_receiver", "running"):
                 any_booting = any(not t.done() for t in boot_tasks)
@@ -749,10 +879,10 @@ class TradeHubManager:
                         job.push_log("All Bankers failed to join & report JobId/UserId.", "error")
                     break
 
-                # Detect mid-sweep Banker crash/disconnect and requeue its active senders onto live Bankers
+                # Detect mid-sweep panel Banker crash/disconnect (skip external manual Bankers)
                 now = time.time()
                 for ln in ready_lanes:
-                    if now - ln.ready_at < 5.0:
+                    if ln.is_external or now - ln.ready_at < 5.0:
                         continue
                     w_r = self.fleet.workers.get(ln.account_id)
                     acc_r = db.get_account_with_secret(ln.account_id)
@@ -885,11 +1015,12 @@ class TradeHubManager:
                     "success",
                 )
                 for ln in job.lanes.values():
-                    try:
-                        await self.fleet.stop_single(ln.account_id)
-                    except Exception:
-                        pass
-                    self._account_to_user.pop(ln.account_id, None)
+                    if not ln.is_external and ln.account_id > 0:
+                        try:
+                            await self.fleet.stop_single(ln.account_id)
+                        except Exception:
+                            pass
+                        self._account_to_user.pop(ln.account_id, None)
                     if ln.status in ("starting", "ready"):
                         ln.status = "stopped"
         except asyncio.CancelledError:

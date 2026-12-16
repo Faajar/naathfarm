@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217f" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217g" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -1521,26 +1521,43 @@
             <!-- Multi-Banker / Receiver Picker -->
             <div class="field">
               <div class="nf-banker-head">
-                <label style="margin:0;">Banker / Receiver Accounts <span class="muted-xs">(custom 1–50 parallel lanes)</span></label>
-                <span class="nf-banker-badge mono" id="tradeBankerSummary">0 bankers</span>
-              </div>
-              <div class="nf-banker-controls">
-                <select id="tradeBankerFolderFilter" class="input-sm" onchange="renderTradeBankerList()" title="Filter banker source folder">
-                  <option value="ALL">All Folders</option>
-                </select>
-                <div class="nf-banker-autopick">
-                  <input type="number" id="tradeBankerCountInput" class="input-sm mono" min="1" max="50" value="1" title="Custom jumlah Banker" />
-                  <button type="button" class="btn btn-ghost btn-sm" onclick="autoPickTradeBankers()">Auto-Pick</button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick="clearTradeBankers()">Clear</button>
+                <label style="margin:0;">Banker / Receiver <span class="muted-xs">(Panel atau External Username)</span></label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div class="ws-seg-toggle" id="tradeBankerModeToggle" style="padding:2px;">
+                    <button type="button" class="ws-seg-btn active" data-bmode="panel" onclick="switchTradeBankerMode('panel')" style="padding:3px 9px;font-size:11.5px;">Panel Accounts</button>
+                    <button type="button" class="ws-seg-btn" data-bmode="external" onclick="switchTradeBankerMode('external')" style="padding:3px 9px;font-size:11.5px;">External Banker</button>
+                  </div>
+                  <span class="nf-banker-badge mono" id="tradeBankerSummary">0 bankers</span>
                 </div>
-                <input type="text" id="tradeBankerSearch" class="input-sm" placeholder="Search banker..." oninput="renderTradeBankerList()" />
               </div>
-              <div id="tradeBankerChips" class="nf-banker-chips hidden"></div>
-              <div id="tradeBankerList" class="nf-banker-list"></div>
+
+              <div id="tradeBankerPanelWrap">
+                <div class="nf-banker-controls">
+                  <select id="tradeBankerFolderFilter" class="input-sm" onchange="renderTradeBankerList()" title="Filter banker source folder">
+                    <option value="ALL">All Folders</option>
+                  </select>
+                  <div class="nf-banker-autopick">
+                    <input type="number" id="tradeBankerCountInput" class="input-sm mono" min="1" max="50" value="1" title="Custom jumlah Banker" />
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="autoPickTradeBankers()">Auto-Pick</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="clearTradeBankers()">Clear</button>
+                  </div>
+                  <input type="text" id="tradeBankerSearch" class="input-sm" placeholder="Search banker..." oninput="renderTradeBankerList()" />
+                </div>
+                <div id="tradeBankerChips" class="nf-banker-chips hidden"></div>
+                <div id="tradeBankerList" class="nf-banker-list"></div>
+              </div>
+
+              <div id="tradeBankerExternalWrap" class="hidden" style="margin-top:8px;">
+                <div style="display:flex;gap:8px;align-items:flex-start;">
+                  <textarea id="tradeExternalBankerInput" rows="2" class="mono" placeholder="Masukkan Username atau User ID Roblox Banker (1 per baris, tanpa perlu cookie)" oninput="onExternalBankerInput()" style="flex:1;resize:vertical;min-height:44px;"></textarea>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnVerifyExtBanker" onclick="verifyExternalBankers()" style="white-space:nowrap;">Check Username</button>
+                </div>
+                <div id="tradeExtBankerStatus" class="muted-xs" style="margin-top:5px;">Akun Banker cukup standby manual di Roblox PC/HP (tanpa import cookie), lalu tempel Private Server link atau Job ID di kolom Target Server bawah.</div>
+              </div>
             </div>
 
             <div class="field">
-              <label>Target Server(s) <span class="muted-xs">(optional — 1 per line for multiple Bankers)</span></label>
+              <label id="tradeTargetSrvLabel">Target Server(s) <span class="muted-xs">(optional — 1 per line for multiple Bankers)</span></label>
               <div style="display:flex;gap:8px;align-items:flex-start;">
                 <textarea id="tradeJobIdInput" rows="2" class="mono" placeholder="Leave blank to auto-assign 1 quiet server per Banker, or paste 1+ PS link / Job ID (1 per line)" style="flex:1;resize:vertical;min-height:42px;"></textarea>
                 <button type="button" class="btn btn-ghost btn-sm" id="btnFindQuietSrv" onclick="findQuietTradeServer()" style="white-space:nowrap;">Find Quiet Servers</button>
@@ -2051,6 +2068,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217f"></script>
+  <script src="/static/app.js?v=20261217g"></script>
 </body>
 </html>

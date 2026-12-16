@@ -7122,13 +7122,90 @@ function onTradeGameChange() {
   renderTradeView();
 }
 
+let tradeBankerMode = "panel"; // "panel" | "external"
+
+function getExternalBankerList() {
+  const raw = document.getElementById("tradeExternalBankerInput")?.value || "";
+  const out = [];
+  const seen = new Set();
+  for (const part of raw.replace(/,/g, "\n").split(/\r?\n/)) {
+    const tok = part.trim().replace(/^@+/, "");
+    if (tok && !seen.has(tok.toLowerCase())) {
+      seen.add(tok.toLowerCase());
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+function switchTradeBankerMode(mode) {
+  tradeBankerMode = mode === "external" ? "external" : "panel";
+  document.querySelectorAll("#tradeBankerModeToggle .ws-seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.bmode === tradeBankerMode);
+  });
+  document.getElementById("tradeBankerPanelWrap")?.classList.toggle("hidden", tradeBankerMode !== "panel");
+  document.getElementById("tradeBankerExternalWrap")?.classList.toggle("hidden", tradeBankerMode !== "external");
+  const srvLbl = document.getElementById("tradeTargetSrvLabel");
+  if (srvLbl) {
+    srvLbl.innerHTML =
+      tradeBankerMode === "external"
+        ? `Target Server(s) <span class="muted-xs" style="color:#fbbf24;">(wajib — link Private Server atau Job ID Banker)</span>`
+        : `Target Server(s) <span class="muted-xs">(optional — 1 per line for multiple Bankers)</span>`;
+  }
+  renderTradeBankerChips();
+  updateTradeSenderHint();
+  renderTradeView();
+}
+
+function onExternalBankerInput() {
+  const list = getExternalBankerList();
+  const sum = document.getElementById("tradeBankerSummary");
+  if (sum && tradeBankerMode === "external") {
+    sum.textContent = `${list.length} external ${list.length === 1 ? "banker" : "bankers"}`;
+  }
+  updateTradeSenderHint();
+}
+
+async function verifyExternalBankers() {
+  const list = getExternalBankerList();
+  if (list.length === 0) return showToast("Masukkan username atau User ID Banker dulu.", true);
+  const btn = document.getElementById("btnVerifyExtBanker");
+  const st = document.getElementById("tradeExtBankerStatus");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+  }
+  try {
+    const res = await api(`/api/trade/resolve-banker?q=${encodeURIComponent(list.join("\n"))}`);
+    const found = res.bankers || [];
+    if (st) {
+      st.innerHTML = `<span style="color:#34d399;font-weight:600;">✓ Terverifikasi:</span> ${found
+        .map((b) => `<code class="mono">@${escHtml(b.username)} (${b.user_id})</code>`)
+        .join(" · ")}`;
+    }
+    showToast(`${found.length} Banker Roblox terverifikasi!`);
+  } catch (err) {
+    if (st) st.innerHTML = `<span style="color:#f87171;">✕ ${escHtml(err.message)}</span>`;
+    showToast(err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Check Username";
+    }
+  }
+}
+
 function getTradeBankerPool() {
   const accounts = state?.accounts || [];
   const activeTradeGame = getSelectedTradeGame();
-  const gameAccounts = accounts.filter(
-    (a) => !activeTradeGame?.id || !a.game_id || Number(a.game_id) === Number(activeTradeGame.id)
-  );
-  return gameAccounts.length > 0 ? gameAccounts : accounts;
+  const gid = activeTradeGame?.id ? Number(activeTradeGame.id) : 0;
+  // Always allow picking ANY account across ALL folders as a Banker (sort same-game accounts first)
+  return [...accounts].sort((a, b) => {
+    const am = gid && Number(a.game_id) === gid ? 0 : 1;
+    const bm = gid && Number(b.game_id) === gid ? 0 : 1;
+    if (am !== bm) return am - bm;
+    return Number(a.id) - Number(b.id);
+  });
 }
 
 function getFilteredTradeBankerPool() {
@@ -7187,6 +7264,11 @@ function clearTradeBankers() {
 function renderTradeBankerChips() {
   const box = document.getElementById("tradeBankerChips");
   const sum = document.getElementById("tradeBankerSummary");
+  if (tradeBankerMode === "external") {
+    const ext = getExternalBankerList();
+    if (sum) sum.textContent = `${ext.length} external ${ext.length === 1 ? "banker" : "bankers"}`;
+    return;
+  }
   const pool = state?.accounts || [];
   const chosen = [...tradeSelectedBankers]
     .map((id) => pool.find((a) => Number(a.id) === Number(id)))
@@ -7263,20 +7345,21 @@ function updateTradeSenderHint() {
   const batchPerBanker = Number(document.getElementById("tradeBatchSelect")?.value || 3);
   const game = getSelectedTradeGame();
   const accounts = state?.accounts || [];
+  const isExt = tradeBankerMode === "external";
   const eligible = accounts.filter((a) => {
-    if (tradeSelectedBankers.has(Number(a.id))) return false;
+    if (!isExt && tradeSelectedBankers.has(Number(a.id))) return false;
     if (folderVal) return String(a.vault_id) === folderVal;
     if (game && game.id && a.game_id) return Number(a.game_id) === Number(game.id);
     return true;
   });
-  const nb = tradeSelectedBankers.size;
+  const nb = isExt ? getExternalBankerList().length : tradeSelectedBankers.size;
   const maxConc = nb > 0 ? nb * batchPerBanker : 0;
   const el = document.getElementById("tradeSenderCountHint");
   if (el) {
     el.textContent =
       nb > 0
-        ? `${nb} ${nb === 1 ? "banker" : "bankers"} · ${eligible.length} senders · ${maxConc}x parallel`
-        : `${eligible.length} senders (pilih banker)`;
+        ? `${nb} ${isExt ? "ext " : ""}${nb === 1 ? "banker" : "bankers"} · ${eligible.length} senders · ${maxConc}x parallel`
+        : `${eligible.length} senders (${isExt ? "isi username banker" : "pilih banker"})`;
   }
 }
 
@@ -7350,9 +7433,10 @@ function renderTradeView() {
   if (noticeEl) {
     if (!hasBuiltInScript) {
       noticeEl.classList.remove("hidden");
+      const needLbl = tradeBankerMode === "external" ? "Sender script" : "Receiver &amp; Sender script";
       noticeEl.innerHTML = isOwner
-        ? `<strong>${escHtml(activeTradeGame.name)}</strong> belum punya file <code>scripts/choptree_trade_receiver.luau</code> &amp; <code>choptree_trade_sender.luau</code>. Pilih Receiver &amp; Sender script di atas (atau simpan file-nya di folder <code>scripts/</code>) sebelum klik Start.`
-        : `Auto-Trade untuk <strong>${escHtml(activeTradeGame.name)}</strong> menunggu Owner memasang Receiver &amp; Sender script.`;
+        ? `<strong>${escHtml(activeTradeGame.name)}</strong> belum punya file <code>scripts/choptree_trade_*.luau</code>. Pilih ${needLbl} di atas (atau simpan di folder <code>scripts/</code>) sebelum klik Start.`
+        : `Auto-Trade untuk <strong>${escHtml(activeTradeGame.name)}</strong> menunggu Owner memasang ${needLbl}.`;
     } else {
       noticeEl.classList.add("hidden");
     }
@@ -7362,7 +7446,7 @@ function renderTradeView() {
   const vaults = state.vaults || [];
   const gameVaults = vaults.filter((v) => !activeTradeGame?.id || !v.game_id || Number(v.game_id) === Number(activeTradeGame.id));
   const gameAccounts = accounts.filter((a) => !activeTradeGame?.id || !a.game_id || Number(a.game_id) === Number(activeTradeGame.id));
-  const recPool = gameAccounts.length > 0 ? gameAccounts : accounts;
+  const recPool = getTradeBankerPool();
   const sig = `${activeTradeGame.place_id}|${recPool.map((a) => `${a.id}:${a.label}:${a.vault_id}:${a.status}`).join(",")}|${gameVaults.map((v) => `${v.id}:${v.name}:${v.total_accounts}`).join(",")}`;
 
   const fldSel = document.getElementById("tradeFolderSelect");
@@ -7474,7 +7558,7 @@ function renderTradeView() {
           };
           const [stLbl, stCls] = stMap[ln.status] || [ln.status || "Idle", "idle"];
           const title = ln.username ? `@${ln.username}` : ln.label;
-          const srvTxt = ln.is_private ? "Private Server" : ln.job_id ? `Job ${ln.job_id.slice(0, 8)}…` : "Allocating…";
+          const srvTxt = `${ln.is_external ? "External · " : ""}${ln.is_private ? "Private Server" : ln.job_id ? `Job ${ln.job_id.slice(0, 8)}…` : "Allocating…"}`;
           return `
             <div class="nf-trade-lane-card lane-${escHtml(ln.status || "idle")}" title="${escHtml(ln.error || srvTxt)}">
               <div class="nf-trade-lane-top">
@@ -7576,12 +7660,18 @@ async function startTradeSweep() {
   const game = getSelectedTradeGame();
   const place_id = Number(game?.place_id || 127888232241302);
   const modeKey = getTradeModeKey(game);
-  const recIds = [...tradeSelectedBankers];
-  if (recIds.length === 0) return showToast("Pilih minimal 1 akun Banker / Receiver dulu.", true);
+  const isExt = tradeBankerMode === "external";
+  const recIds = isExt ? [] : [...tradeSelectedBankers];
+  const extBankers = isExt ? getExternalBankerList() : [];
+  if (!isExt && recIds.length === 0) return showToast("Pilih minimal 1 akun Banker / Receiver dulu.", true);
+  if (isExt && extBankers.length === 0) return showToast("Masukkan minimal 1 Username / User ID External Banker dulu.", true);
   const folderVal = document.getElementById("tradeFolderSelect")?.value || "";
   const vault_id = folderVal ? Number(folderVal) : null;
   const batch_size = Number(document.getElementById("tradeBatchSelect")?.value || 3);
   const manual_job_id = (document.getElementById("tradeJobIdInput")?.value || "").trim();
+  if (isExt && !manual_job_id) {
+    return showToast("External Banker wajib isi Target Server (Private Server link atau Job ID).", true);
+  }
   const protect_team = !!document.getElementById("tradeProtectTeam")?.checked;
   const resume_farming = !!document.getElementById("tradeResumeFarm")?.checked;
   const recScriptVal = document.getElementById("tradeReceiverScriptSelect")?.value || "";
@@ -7592,8 +7682,9 @@ async function startTradeSweep() {
     await api("/api/trade/start", {
       method: "POST",
       body: JSON.stringify({
-        receiver_account_id: recIds[0],
+        receiver_account_id: recIds[0] || null,
         receiver_account_ids: recIds,
+        external_bankers: extBankers,
         vault_id,
         place_id,
         filters,
@@ -7604,7 +7695,8 @@ async function startTradeSweep() {
         sender_script_id: sndScriptVal ? Number(sndScriptVal) : null,
       }),
     });
-    showToast(`Auto-Trade started with ${recIds.length} Banker${recIds.length > 1 ? "s" : ""} (${game?.name || place_id})!`);
+    const bCount = isExt ? extBankers.length : recIds.length;
+    showToast(`Auto-Trade started with ${bCount} ${isExt ? "External " : ""}Banker${bCount > 1 ? "s" : ""} (${game?.name || place_id})!`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);
