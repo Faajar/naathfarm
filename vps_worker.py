@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import platform
+import secrets
 import shutil
 import signal
 import subprocess
@@ -33,6 +35,7 @@ import threading
 import time
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import psutil
@@ -79,6 +82,11 @@ class VpsWorkerAgent:
         self._bridge_loop: asyncio.AbstractEventLoop | None = None
         self._bridge_ready = threading.Event()
 
+        # Localhost HTTP Relay for live Rove [TRACKSTATS]/[LOG] + Zero-Restart Live Hot-Reload!
+        self._relay_token = secrets.token_urlsafe(18)
+        self._relay_server: ThreadingHTTPServer | None = None
+        self._relay_port: int = 0
+
     def _resolve_upstream(self, account_id: int) -> tuple[int | None, str | None]:
         with self._lock:
             url = self._account_proxies.get(account_id)
@@ -110,6 +118,298 @@ class VpsWorkerAgent:
     def stop_bridge(self) -> None:
         if self._bridge_loop and self._bridge_loop.is_running():
             self._bridge_loop.call_soon_threadsafe(self._bridge_loop.stop)
+
+    def start_relay(self) -> int:
+        agent = self
+
+        class _RelayHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _check_tok(self) -> bool:
+                tok = (self.headers.get("X-Ingest-Token") or "").strip()
+                return bool(tok and secrets.compare_digest(tok, agent._relay_token))
+
+            def do_POST(self) -> None:
+                if self.path != "/api/remote/push" or not self._check_tok():
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                try:
+                    clen = int(self.headers.get("Content-Length") or "0")
+                    raw = self.rfile.read(min(clen, 4 * 1024 * 1024))
+                    payload = json.loads(raw.decode("utf-8", errors="replace"))
+                    agent._ingest_local_push(payload)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                except Exception:
+                    self.send_response(500)
+                    self.end_headers()
+
+            def do_GET(self) -> None:
+                if not self._check_tok():
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/api/internal/hot/check":
+                    upstream = f"{agent.panel_url}/api/remote/hot/check?{parsed.query}"
+                elif parsed.path == "/api/internal/hot/pull":
+                    upstream = f"{agent.panel_url}/api/remote/hot/pull?{parsed.query}"
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                try:
+                    req = urllib.request.Request(
+                        upstream,
+                        headers={
+                            "X-Ingest-Token": agent.node_token,
+                            "User-Agent": f"NaathFarm-VPS-Worker/1.0 ({agent.node_name})",
+                        },
+                        method="GET",
+                    )
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        body = resp.read()
+                        ctype = resp.headers.get("Content-Type") or "text/plain; charset=utf-8"
+                        self.send_response(resp.status)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                except urllib.error.HTTPError as exc:
+                    self.send_response(exc.code)
+                    self.end_headers()
+                except Exception:
+                    self.send_response(502)
+                    self.end_headers()
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _RelayHandler)
+        srv.daemon_threads = True
+        self._relay_server = srv
+        self._relay_port = int(srv.server_address[1])
+        threading.Thread(target=srv.serve_forever, daemon=True, name="LocalRelayHTTP").start()
+        return self._relay_port
+
+    def stop_relay(self) -> None:
+        if self._relay_server is not None:
+            try:
+                self._relay_server.shutdown()
+                self._relay_server.server_close()
+            except Exception:
+                pass
+            self._relay_server = None
+
+    def _ingest_local_push(self, payload: dict[str, Any]) -> None:
+        """Update in-memory worker state from live Rove HTTP pushes so 2s poll_once stays 100% in sync."""
+        tabs = payload.get("tabs") if isinstance(payload, dict) else None
+        if not isinstance(tabs, list):
+            return
+        with self._lock:
+            for tab in tabs:
+                if not isinstance(tab, dict) or tab.get("account_id") is None:
+                    continue
+                aid = int(tab["account_id"])
+                w = self._workers.get(aid)
+                if not w:
+                    continue
+                if tab.get("status"):
+                    w["status"] = str(tab["status"])
+                if tab.get("primary") is not None:
+                    w["primary"] = str(tab["primary"])
+                if tab.get("secondary") is not None:
+                    w["secondary"] = str(tab["secondary"])
+                if tab.get("activity") is not None:
+                    w["activity"] = str(tab["activity"])
+                logs = tab.get("logs")
+                if isinstance(logs, list):
+                    for ln in logs:
+                        s = str(ln)
+                        if TRACKSTATS_PREFIX in s:
+                            try:
+                                d = json.loads(s.split(TRACKSTATS_PREFIX, 1)[1].strip())
+                                if isinstance(d, dict):
+                                    if "primary" in d:
+                                        w["primary"] = str(d["primary"])
+                                    if "secondary" in d:
+                                        w["secondary"] = str(d["secondary"])
+                                    if "activity" in d:
+                                        w["activity"] = str(d["activity"])
+                                    if isinstance(d.get("extra"), dict):
+                                        w["extra"] = d["extra"]
+                                    w["status"] = "running"
+                            except Exception:
+                                pass
+                            w["logs"].append(s[:240] + ("..." if len(s) > 240 else ""))
+                        else:
+                            w["logs"].append(s[:380])
+
+    def _wrap_script_with_local_relay(
+        self,
+        code: str,
+        account_id: int,
+        label: str,
+        group_name: str,
+        script_id: int | None,
+        user_id: int | None,
+        vault_id: int | None,
+        cur_sv: str,
+        cur_gv: str,
+    ) -> str:
+        """Inject localhost TrackStats/Log Bridge + 12s Live Hot-Reload Watcher pointing to this worker's relay."""
+        if not self._relay_port or not code:
+            return code
+        safe_label = label.replace("\\", "\\\\").replace('"', '\\"')
+        safe_group = group_name.replace("\\", "\\\\").replace('"', '\\"')
+        safe_node = self.node_name.replace("\\", "\\\\").replace('"', '\\"')
+        push_url = f"http://127.0.0.1:{self._relay_port}/api/remote/push"
+        tok = self._relay_token
+
+        hot_block = ""
+        if script_id is not None:
+            qs_parts = [f"script_id={int(script_id)}"]
+            if user_id is not None:
+                qs_parts.append(f"user_id={int(user_id)}")
+            if vault_id is not None:
+                qs_parts.append(f"vault_id={int(vault_id)}")
+            qs = "&".join(qs_parts)
+            check_url = f"http://127.0.0.1:{self._relay_port}/api/internal/hot/check?{qs}"
+            pull_url = f"http://127.0.0.1:{self._relay_port}/api/internal/hot/pull?{qs}"
+            hot_block = f'''
+    if _req and type(loadstring) == "function" and not _G.__NAATH_HOT_WATCHING then
+        _G.__NAATH_HOT_WATCHING = true
+        task.spawn(function()
+            local cur_sv = "{cur_sv}"
+            local cur_gv = "{cur_gv}"
+            local check_url = "{check_url}"
+            local pull_base = "{pull_url}"
+            local hdrs = {{ ["X-Ingest-Token"] = "{tok}" }}
+            while true do
+                task.wait(12)
+                local ok, res = pcall(_req, {{ Url = check_url, Method = "GET", Headers = hdrs }})
+                if ok and type(res) == "table" and tonumber(res.StatusCode) == 200 and type(res.Body) == "string" then
+                    local sv = string.match(res.Body, '"sv"%s*:%s*"([^"]+)"')
+                    local gv = string.match(res.Body, '"gv"%s*:%s*"([^"]+)"')
+                    if sv and sv ~= cur_sv then
+                        local pok, pres = pcall(_req, {{ Url = pull_base .. "&want=both", Method = "GET", Headers = hdrs }})
+                        if pok and type(pres) == "table" and tonumber(pres.StatusCode) == 200 and type(pres.Body) == "string" and #pres.Body > 100 then
+                            local fn, cerr = loadstring(pres.Body)
+                            if type(fn) == "function" then
+                                if type(setfenv) == "function" and type(getfenv) == "function" then
+                                    pcall(setfenv, fn, getfenv(0))
+                                end
+                                if type(_G.__NAATH_TEARDOWN) == "function" then
+                                    pcall(_G.__NAATH_TEARDOWN)
+                                end
+                                cur_sv = sv
+                                if gv then cur_gv = gv end
+                                _nf_log("[LOG] [BOT] Hot-Reloaded Script #{int(script_id)} LIVE (v=" .. sv .. ") — zero restart!")
+                                task.spawn(function()
+                                    local rok, rerr = pcall(fn)
+                                    if not rok then
+                                        _nf_log("[LOG] [BOT] Hot-Reload runtime err: " .. tostring(rerr))
+                                    end
+                                end)
+                            else
+                                _nf_log("[LOG] [BOT] Hot-Reload skipped (compile err): " .. tostring(cerr))
+                            end
+                        end
+                    elseif gv and gv ~= cur_gv then
+                        local pok, pres = pcall(_req, {{ Url = pull_base .. "&want=settings", Method = "GET", Headers = hdrs }})
+                        if pok and type(pres) == "table" and tonumber(pres.StatusCode) == 200 and type(pres.Body) == "string" and #pres.Body > 10 then
+                            local fn, cerr = loadstring(pres.Body)
+                            if type(fn) == "function" then
+                                if type(setfenv) == "function" and type(getfenv) == "function" then
+                                    pcall(setfenv, fn, getfenv(0))
+                                end
+                                local rok = pcall(fn)
+                                if rok then
+                                    cur_gv = gv
+                                    if type(_G.__NAATH_APPLY_SETTINGS) == "function" then
+                                        pcall(_G.__NAATH_APPLY_SETTINGS)
+                                        _nf_log("[LOG] [BOT] Hot-Reloaded Game Settings LIVE (v=" .. gv .. ") — zero restart!")
+                                    else
+                                        cur_sv = ""
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+'''
+
+        preamble = f'''-- [NaathFarm Remote Worker Live Bridge + Hot-Reload]
+do
+    local _orig_print = print
+    local _req = (type(request) == "function" and request) or (type(http_request) == "function" and http_request)
+    local function _nf_esc(s)
+        return tostring(s or "-"):gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", " "):gsub("\\r", "")
+    end
+    local function _nf_push(primary, secondary, activity, raw_log)
+        if not _req then return end
+        local body = string.format(
+            '{{"node_name":"{safe_node}","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","primary":"%s","secondary":"%s","activity":"%s","logs":["%s"]}}]}}',
+            _nf_esc(primary), _nf_esc(secondary), _nf_esc(activity), _nf_esc(raw_log)
+        )
+        task.spawn(function()
+            pcall(_req, {{
+                Url = "{push_url}",
+                Method = "POST",
+                Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{tok}" }},
+                Body = body,
+            }})
+        end)
+    end
+    local function _nf_log(raw_log)
+        if not _req then return end
+        local body = string.format(
+            '{{"node_name":"{safe_node}","tabs":[{{"account_id":{account_id},"label":"{safe_label}","group_name":"{safe_group}","status":"running","logs":["%s"]}}]}}',
+            _nf_esc(raw_log)
+        )
+        task.spawn(function()
+            pcall(_req, {{
+                Url = "{push_url}",
+                Method = "POST",
+                Headers = {{ ["Content-Type"] = "application/json", ["X-Ingest-Token"] = "{tok}" }},
+                Body = body,
+            }})
+        end)
+    end
+    _nf_push("Connected", "-", "Script Started ({safe_node})", "Luau script started on {safe_node}")
+    if not _G.__NAATH_PRINT_WRAPPED then
+        _G.__NAATH_PRINT_WRAPPED = true
+        getfenv(0).print = function(...)
+            _orig_print(...)
+            local parts = {{}}
+            for i = 1, select("#", ...) do
+                parts[i] = tostring(select(i, ...))
+            end
+            local line = table.concat(parts, " ")
+            local idx = string.find(line, "[TRACKSTATS]", 1, true)
+            if idx then
+                local j = string.sub(line, idx + 12)
+                local p = string.match(j, '"primary"%s*:%s*"([^"]*)"') or "-"
+                local s = string.match(j, '"secondary"%s*:%s*"([^"]*)"') or "-"
+                local a = string.match(j, '"activity"%s*:%s*"([^"]*)"') or "Running"
+                _nf_push(p, s, a, line)
+            elseif string.find(line, "[LOG]", 1, true)
+                or string.find(line, "[TRADE_READY]", 1, true)
+                or string.find(line, "[TRADE_EVENT]", 1, true)
+                or string.find(line, "[TRADE_DONE]", 1, true)
+            then
+                _nf_log(line)
+            end
+        end
+    end{hot_block}
+end
+-- [End Bridge]
+'''
+        return preamble + "\n" + code
 
     def _read_rss_mb(self, pid: int) -> float:
         try:
@@ -188,24 +488,51 @@ class VpsWorkerAgent:
                 cookie_path.write_text(str(acc["cookie"]).strip() + "\n", encoding="utf-8")
                 lock_file_permissions(cookie_path)
 
-                cmd = [
-                    str(self.rove_bin),
-                    "join",
-                    "--place-id",
-                    str(int(profile["place_id"])),
-                    "--credential-file",
-                    str(cookie_path),
-                    "--session-seconds",
-                    str(int(profile.get("session_seconds", 86400))),
-                ]
-                if profile.get("job_id"):
-                    cmd.extend(["--job-id", str(profile["job_id"]).strip()])
+                priv_link = str(profile.get("private_link") or "").strip()
+                if priv_link:
+                    ps_path = self.secrets_dir / f"ps_{aid}.txt"
+                    ps_path.write_text(priv_link + "\n", encoding="utf-8")
+                    lock_file_permissions(ps_path)
+                    cmd = [
+                        str(self.rove_bin),
+                        "join",
+                        "--private-link-file",
+                        str(ps_path),
+                        "--credential-file",
+                        str(cookie_path),
+                        "--session-seconds",
+                        str(int(profile.get("session_seconds", 86400))),
+                    ]
+                else:
+                    cmd = [
+                        str(self.rove_bin),
+                        "join",
+                        "--place-id",
+                        str(int(profile["place_id"])),
+                        "--credential-file",
+                        str(cookie_path),
+                        "--session-seconds",
+                        str(int(profile.get("session_seconds", 86400))),
+                    ]
+                    if profile.get("job_id"):
+                        cmd.extend(["--job-id", str(profile["job_id"]).strip()])
                 cmd.append("--afk" if profile.get("afk", True) else "--lightweight")
                 cmd.append("--no-physics" if profile.get("no_physics", True) else "--physics")
 
-                code = str(profile.get("script_code") or "").strip()
+                code = str(acc.get("script_code") or profile.get("script_code") or "").strip()
                 if code:
-                    script_path.write_text(code, encoding="utf-8")
+                    wrapped = self._wrap_script_with_local_relay(
+                        code,
+                        account_id=aid,
+                        label=label,
+                        group_name=group,
+                        script_id=profile.get("script_id"),
+                        user_id=acc.get("user_id"),
+                        vault_id=acc.get("vault_id"),
+                        cur_sv=str(profile.get("script_hash") or ""),
+                        cur_gv=str(acc.get("settings_hash") or ""),
+                    )
+                    script_path.write_text(wrapped, encoding="utf-8")
                     cmd.extend(
                         [
                             "--script",
@@ -266,12 +593,23 @@ class VpsWorkerAgent:
                             except Exception:
                                 pass
                             w["logs"].append(line[:240] + ("..." if len(line) > 240 else ""))
+                        elif line.startswith("{") and line.endswith("}"):
+                            try:
+                                sj = json.loads(line)
+                                if isinstance(sj, dict):
+                                    st = str(sj.get("stage") or "")
+                                    er = str(sj.get("error") or sj.get("message") or "")
+                                    if sj.get("ok") is False:
+                                        w["last_error"] = (er or f"Sesi gagal di stage: {st}")[:180]
+                                    w["logs"].append(f"[ROVE_SUMMARY] ok={sj.get('ok')} stage={st} err={er[:120]}")
+                            except Exception:
+                                w["logs"].append(line[:240])
                         else:
                             w["logs"].append(line[:380])
                             low = line.lower()
                             if any(k in low for k in ("connected", "joined", "world")):
                                 w["status"] = "running"
-                            elif any(k in low for k in ("401", "403", "moderated", "unauthorized", "invalid cookie")):
+                            elif any(k in low for k in ("401", "403", "moderated", "unauthorized", "invalid cookie", "challenge_required", "captcha")):
                                 w["last_error"] = line[:180]
 
                 rc = proc.wait()
@@ -366,11 +704,13 @@ class VpsWorkerAgent:
 
     def run_forever(self) -> None:
         bridge_port = self.start_bridge()
+        relay_port = self.start_relay()
         vm = psutil.virtual_memory()
         print(f"[NaathFarm Worker] Node '{self.node_name}' starting...")
         print(f"  Master URL  : {self.panel_url}")
         print(f"  Worker Bin  : {self.rove_bin}")
         print(f"  Proxy Bridge: 127.0.0.1:{bridge_port} (HTTPS / SOCKS5h / HTTP)")
+        print(f"  Live Relay  : 127.0.0.1:{relay_port} (TrackStats + Live Hot-Reload)")
         print(f"  Host Specs  : {os.cpu_count()} vCPU | {round(vm.total / (1024**3), 1)} GB RAM")
 
         backoff = self.poll_interval
@@ -395,8 +735,9 @@ class VpsWorkerAgent:
                     backoff = min(15.0, backoff * 1.5)
                 self._stop_event.wait(backoff)
         finally:
-            print("[NaathFarm Worker] Shutting down all tabs & SmartProxyBridge...")
+            print("[NaathFarm Worker] Shutting down all tabs, Live Relay & SmartProxyBridge...")
             self.stop_all_workers()
+            self.stop_relay()
             self.stop_bridge()
 
 

@@ -2607,6 +2607,44 @@ async def poll_remote_node(
     return {"ok": True, "updated": len(updated_ids), "commands": commands}
 
 
+@app.get("/api/remote/hot/check")
+async def remote_hot_check(
+    script_id: int,
+    user_id: int | None = None,
+    vault_id: int | None = None,
+    x_ingest_token: str | None = Header(default=None),
+):
+    """Authenticated version hash check for remote VPS worker Live Hot-Reload."""
+    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
+    script = db.get_script(script_id)
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    sv = fleet.compute_script_hash(script["code"])
+    gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+    return {"ok": True, "sv": sv, "gv": gv}
+
+
+@app.get("/api/remote/hot/pull")
+async def remote_hot_pull(
+    script_id: int,
+    user_id: int | None = None,
+    vault_id: int | None = None,
+    want: str = "both",
+    x_ingest_token: str | None = Header(default=None),
+):
+    """Authenticated live NAATH_SETTINGS / Luau script pull for remote VPS worker Live Hot-Reload."""
+    if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
+    settings_lua = fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
+    if want == "settings":
+        return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
+    script = db.get_script(script_id)
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+    return PlainTextResponse(settings_lua + "\n" + script["code"], media_type="text/plain; charset=utf-8")
+
+
 @app.post("/api/system/bench-naath")
 async def bench_naath_engine(payload: BenchNaathRequest, request: Request):
     """Run the Pure-Rust single-process multi-session scale benchmark directly from the dashboard."""

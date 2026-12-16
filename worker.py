@@ -580,10 +580,14 @@ class FleetManager:
 
         raw_sc_code = ""
         script_code = ""
+        resolved_script_id: int | None = None
+        script_hash = ""
         if profile.get("script_id"):
             sc = db.get_script(profile["script_id"])
             if sc:
                 raw_sc_code = sc["code"]
+                resolved_script_id = int(profile["script_id"])
+                script_hash = self.compute_script_hash(raw_sc_code)
                 script_code = self._settings_luau_header() + "\n" + raw_sc_code
 
         # Distribute accounts by most free RAM (least-loaded VPS balancer, ~0.055 GB projected per tab)
@@ -610,8 +614,10 @@ class FleetManager:
             self._remote_account_node[aid] = target_node
             self._remote_account_profile[aid] = int(profile_id)
             self._remote_pending_failover.pop(aid, None)
+            uid = acc.get("user_id")
+            vid = acc.get("vault_id")
             acc_script = (
-                self._settings_luau_header(user_id=acc.get("user_id"), vault_id=acc.get("vault_id")) + "\n" + raw_sc_code
+                self._settings_luau_header(user_id=uid, vault_id=vid) + "\n" + raw_sc_code
                 if raw_sc_code
                 else ""
             )
@@ -620,6 +626,9 @@ class FleetManager:
                     "account_id": aid,
                     "label": acc["label"],
                     "group_name": acc["group_name"],
+                    "user_id": uid,
+                    "vault_id": vid,
+                    "settings_hash": self.compute_settings_hash(user_id=uid, vault_id=vid),
                     "cookie": plaintext_cookie,
                     "proxy": proxy_url or "",
                     "script_code": acc_script,
@@ -636,6 +645,7 @@ class FleetManager:
             "name": profile["name"],
             "place_id": int(profile["place_id"]),
             "job_id": profile.get("job_id", ""),
+            "private_link": profile.get("private_link", ""),
             "session_seconds": int(profile.get("session_seconds", 3600)),
             "afk": bool(profile.get("afk", True)),
             "afk_fps": int(profile.get("afk_fps", 2)),
@@ -645,6 +655,8 @@ class FleetManager:
             "stagger_seconds": stagger,
             "auto_restart": bool(profile.get("auto_restart", True)),
             "use_tmpfs": bool(profile.get("use_tmpfs", True)),
+            "script_id": resolved_script_id,
+            "script_hash": script_hash,
             "script_code": script_code,
         }
         for n_name, jobs in per_node_jobs.items():
