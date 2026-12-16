@@ -4167,6 +4167,50 @@ select option {
   border: 1px solid var(--border);
   font-size: 12.5px;
 }
+.uni-meta-pcoin {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.08);
+}
+.pcoin-ico {
+  display: inline-block;
+  vertical-align: -3px;
+  flex-shrink: 0;
+}
+.pcoin-text { color: #c084fc !important; }
+.pcoin-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #d8b4fe;
+  font-weight: 700;
+}
+.pcoin-cell { font-weight: 700; }
+.ws-kpi-card.uni-kpi-pcoin {
+  border-color: rgba(168, 85, 247, 0.65);
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.16) 0%, rgba(16, 18, 28, 0.98) 100%);
+  box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.3), 0 8px 24px rgba(168, 85, 247, 0.14);
+}
+.uni-res-chip.pcoin-chip {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.09);
+  color: #e9d5ff;
+}
+.uni-acc-pcoin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #d8b4fe;
+}
+.pcoin-rate {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #34d399;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.12);
+}
 
 /* ==================== IMPORT .TXT DROPZONE & COPY COOKIES MODAL ==================== */
 .nf-dropzone {

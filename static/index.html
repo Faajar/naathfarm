@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217b" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217c" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -467,28 +467,28 @@
 
       <!-- Universal / Chop a Tree Summary KPI Cards (shown for non-APL games) -->
       <div class="ws-kpi-grid uni-kpi-grid hidden" id="uniKpiGrid">
-        <div class="ws-kpi-card active" onclick="setTsSort('status')">
+        <div class="ws-kpi-card" id="uniKpiCard1" onclick="setTsSort('status')">
           <div class="ws-kpi-label" id="uniKpi1Label">Accounts</div>
           <div class="ws-kpi-val mono" id="uniKpi1Val">0</div>
           <div class="ws-kpi-sub mono" id="uniKpi1Sub">0 running · 0 stopped</div>
         </div>
-        <div class="ws-kpi-card" onclick="setTsSort('primary')">
-          <div class="ws-kpi-label" id="uniKpi2Label">Primary Metric</div>
-          <div class="ws-kpi-val mono text-emerald" id="uniKpi2Val">0</div>
+        <div class="ws-kpi-card active" id="uniKpiCard2" onclick="onUniKpi2Click()">
+          <div class="ws-kpi-label" id="uniKpi2Label">Playtime Coins (P)</div>
+          <div class="ws-kpi-val mono" id="uniKpi2Val">0</div>
           <div class="ws-kpi-sub mono" id="uniKpi2Sub">Waiting for live stats</div>
         </div>
-        <div class="ws-kpi-card" onclick="switchUniTab('eggs')">
-          <div class="ws-kpi-label" id="uniKpi3Label">Eggs &amp; Pets</div>
-          <div class="ws-kpi-val mono" style="color:#fbbf24;" id="uniKpi3Val">0</div>
-          <div class="ws-kpi-sub mono" id="uniKpi3Sub">0 unique tracked</div>
+        <div class="ws-kpi-card" id="uniKpiCard3" onclick="onUniKpi3Click()">
+          <div class="ws-kpi-label" id="uniKpi3Label">Coins / Cash</div>
+          <div class="ws-kpi-val mono text-emerald" id="uniKpi3Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi3Sub">0 tracked</div>
         </div>
-        <div class="ws-kpi-card" onclick="switchUniTab('items')">
-          <div class="ws-kpi-label" id="uniKpi4Label">Fruits &amp; Items</div>
-          <div class="ws-kpi-val mono text-cyan" id="uniKpi4Val">0</div>
+        <div class="ws-kpi-card" id="uniKpiCard4" onclick="switchUniTab('eggs')">
+          <div class="ws-kpi-label" id="uniKpi4Label">Eggs &amp; Fruits</div>
+          <div class="ws-kpi-val mono" style="color:#fbbf24;" id="uniKpi4Val">0</div>
           <div class="ws-kpi-sub mono" id="uniKpi4Sub">0 types held</div>
         </div>
-        <div class="ws-kpi-card" onclick="setTsSort('uptime')">
-          <div class="ws-kpi-label" id="uniKpi5Label">Active Folders &amp; Uptime</div>
+        <div class="ws-kpi-card" id="uniKpiCard5" onclick="setTsSort('uptime')">
+          <div class="ws-kpi-label" id="uniKpi5Label">Folders &amp; Uptime</div>
           <div class="ws-kpi-val mono" id="uniKpi5Val">0</div>
           <div class="ws-kpi-sub mono" id="uniKpi5Sub">Avg uptime 0m</div>
         </div>
@@ -2015,6 +2015,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217b"></script>
+  <script src="/static/app.js?v=20261217d"></script>
 </body>
 </html>

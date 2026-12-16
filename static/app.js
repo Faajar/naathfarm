@@ -294,9 +294,59 @@ function selectGameTrack(gameId) {
   renderTrackStatsView();
 }
 
+const PCOIN_SVG = `<svg class="pcoin-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="url(#pcoinGrad)" stroke="#d8b4fe" stroke-width="1.6"/><circle cx="12" cy="12" r="7.2" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1"/><text x="12" y="16" text-anchor="middle" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="12" font-weight="800">P</text><defs><linearGradient id="pcoinGrad" x1="3" y1="3" x2="21" y2="21"><stop stop-color="#c084fc"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs></svg>`;
+
 function isChopTreeGame(game) {
   if (!game) return false;
   return Number(game.place_id || 0) === 86473586185495 || /chop.*tree/i.test(String(game.name || game.slug || ""));
+}
+
+function getAccountPlaytimeCoins(acc) {
+  if (!acc) return 0;
+  const ex = acc.extra || {};
+  const directKeys = ["playtime_coins", "playtimeCoins", "playtime_points", "playtime", "p_coins", "pCoins", "points", "p_points", "p"];
+  for (const k of directKeys) {
+    if (ex[k] !== undefined && ex[k] !== null) {
+      const n = parseMetricNumber(ex[k]);
+      if (n > 0) return Math.floor(n);
+    }
+  }
+  for (const bag of [ex.currencies, ex.resources, ex.stats, ex.items]) {
+    if (!bag || typeof bag !== "object" || Array.isArray(bag)) continue;
+    for (const [k, v] of Object.entries(bag)) {
+      if (/playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(String(k).trim())) {
+        const n = parseMetricNumber(v);
+        if (n > 0) return Math.floor(n);
+      }
+    }
+  }
+  for (const raw of [acc.primary_metric, acc.secondary_metric]) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    const p = parseLabeledMetric(s);
+    if (p && p.hasNum && /playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(p.label)) {
+      return Math.floor(p.num);
+    }
+    const suffixMatch = s.match(/(?:^|\s)(\d[\d,]*(?:\.\d+)?\s*[kmb]?)\s*P\b/);
+    if (suffixMatch) {
+      const n = parseMetricNumber(suffixMatch[1]);
+      if (n > 0) return Math.floor(n);
+    }
+  }
+  return 0;
+}
+
+function onUniKpi2Click() {
+  const games = state?.games || [];
+  const activeGame = games.find((g) => g.id === selectedGameId) || games[0];
+  setTsSort(isChopTreeGame(activeGame) ? "playtime" : "primary");
+}
+
+function onUniKpi3Click() {
+  const games = state?.games || [];
+  const activeGame = games.find((g) => g.id === selectedGameId) || games[0];
+  if (isChopTreeGame(activeGame)) setTsSort("primary");
+  else switchUniTab("eggs");
 }
 
 function parseMetricNumber(val) {
@@ -1676,20 +1726,41 @@ function extractAccountUniversalHoldings(acc) {
   for (const raw of [acc.primary_metric, acc.secondary_metric]) {
     const parsed = parseLabeledMetric(raw);
     if (parsed && parsed.hasNum && parsed.num > 0 && parsed.label !== "Metric") {
-      const resId = `res_${parsed.label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+      const isPcoin = /playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(parsed.label);
+      const normName = isPcoin ? "Playtime Coins (P)" : parsed.label;
+      const resId = isPcoin ? "res_playtime_coins" : `res_${parsed.label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
       if (!resources.some((r) => r.id === resId)) {
         resources.push({
           id: resId,
-          name: parsed.label,
+          name: normName,
           kind: "Resource",
-          rarity: "Rare",
+          rarity: isPcoin ? "Epic" : "Rare",
           count: parsed.num,
         });
       }
     }
   }
 
-  return { eggs, items, resources, totalHeld: eggs.reduce((s, x) => s + x.count, 0) + items.reduce((s, x) => s + x.count, 0) };
+  // Normalize any Playtime Coins resource entry under a single canonical key
+  const pCoins = getAccountPlaytimeCoins(acc);
+  if (pCoins > 0) {
+    for (let i = resources.length - 1; i >= 0; i--) {
+      if (/playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(resources[i].name) && resources[i].id !== "res_playtime_coins") {
+        resources.splice(i, 1);
+      }
+    }
+    if (!resources.some((r) => r.id === "res_playtime_coins")) {
+      resources.unshift({
+        id: "res_playtime_coins",
+        name: "Playtime Coins (P)",
+        kind: "Resource",
+        rarity: "Epic",
+        count: pCoins,
+      });
+    }
+  }
+
+  return { eggs, items, resources, playtimeCoins: pCoins, totalHeld: eggs.reduce((s, x) => s + x.count, 0) + items.reduce((s, x) => s + x.count, 0) };
 }
 
 function buildUniversalTrackStats(scopedAccs, game) {
@@ -1698,6 +1769,10 @@ function buildUniversalTrackStats(scopedAccs, game) {
   let issues = 0;
   let uptimeSum = 0;
   let uptimeCnt = 0;
+
+  let playtimeTotal = 0;
+  let playtimeBest = 0;
+  let playtimeBestAcc = "";
 
   const primaryLabelVotes = new Map();
   let primaryTotal = 0;
@@ -1732,15 +1807,28 @@ function buildUniversalTrackStats(scopedAccs, game) {
       uptimeCnt++;
     }
 
+    const pCoins = getAccountPlaytimeCoins(a);
+    playtimeTotal += pCoins;
+    if (pCoins > playtimeBest) {
+      playtimeBest = pCoins;
+      playtimeBestAcc = a.label || "";
+    }
+
     const pm = parseLabeledMetric(a.primary_metric);
-    if (pm && pm.hasNum) {
-      primaryTotal += pm.num;
-      if (pm.num > primaryBest) {
-        primaryBest = pm.num;
+    const sm = parseLabeledMetric(a.secondary_metric);
+    const isPmPcoin =
+      pm &&
+      (/playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(pm.label) ||
+        /\d[\d.,]*\s*[kmb]?\s*P\b/.test(String(a.primary_metric || "")));
+    const cashMetric = isPmPcoin && sm && sm.hasNum ? sm : isPmPcoin ? null : pm;
+    if (cashMetric && cashMetric.hasNum) {
+      primaryTotal += cashMetric.num;
+      if (cashMetric.num > primaryBest) {
+        primaryBest = cashMetric.num;
         primaryBestAcc = a.label || "";
       }
-      if (pm.label && pm.label !== "Metric") {
-        primaryLabelVotes.set(pm.label, (primaryLabelVotes.get(pm.label) || 0) + 1);
+      if (cashMetric.label && cashMetric.label !== "Metric") {
+        primaryLabelVotes.set(cashMetric.label, (primaryLabelVotes.get(cashMetric.label) || 0) + 1);
       }
     }
 
@@ -1750,7 +1838,7 @@ function buildUniversalTrackStats(scopedAccs, game) {
     for (const r of h.resources) mergeEntry(resMap, r, a.id);
   }
 
-  let primaryLabel = isChopTreeGame(game) ? "Coins / Chocolate" : "Primary Metric";
+  let primaryLabel = isChopTreeGame(game) ? "Coins / Cash" : "Primary Metric";
   let topVote = 0;
   for (const [lbl, cnt] of primaryLabelVotes.entries()) {
     if (cnt > topVote) {
@@ -1759,7 +1847,12 @@ function buildUniversalTrackStats(scopedAccs, game) {
     }
   }
 
-  const sortByTotal = (arr) => arr.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const sortByTotal = (arr) =>
+    arr.sort((a, b) => {
+      if (a.id === "res_playtime_coins") return -1;
+      if (b.id === "res_playtime_coins") return 1;
+      return b.total - a.total || a.name.localeCompare(b.name);
+    });
   const eggs = sortByTotal(Array.from(eggMap.values()));
   const items = sortByTotal(Array.from(itemMap.values()));
   const resources = sortByTotal(Array.from(resMap.values()));
@@ -1771,6 +1864,11 @@ function buildUniversalTrackStats(scopedAccs, game) {
     stopped,
     issues,
     avgUptimeSec: uptimeCnt > 0 ? Math.round(uptimeSum / uptimeCnt) : 0,
+    playtimeTotal,
+    playtimeAvg: scopedAccs.length > 0 ? Math.round(playtimeTotal / scopedAccs.length) : 0,
+    playtimeBest,
+    playtimeBestAcc,
+    playtimePerHour: running * 60,
     primaryLabel,
     primaryTotal,
     primaryBest,
@@ -1802,15 +1900,24 @@ function syncTsTableSchema(isApl, activeGame) {
         <th>Holds</th>
         <th>Updated</th>
         <th class="text-right">Actions</th>`;
+    } else if (modeKey === "choptree") {
+      headRow.innerHTML = `
+        <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="tsSelectAllCb" onchange="toggleSelectAllVisible('results', this.checked)" title="Select All Visible" /></th>
+        <th>Account</th>
+        <th>Playtime (P)</th>
+        <th>Coins &amp; Stats</th>
+        <th>Activity</th>
+        <th>Eggs &amp; Fruits</th>
+        <th>Uptime</th>
+        <th class="text-right">Actions</th>`;
     } else {
-      const holdsLabel = modeKey === "choptree" ? "Eggs &amp; Fruits" : "Tracked Items";
       headRow.innerHTML = `
         <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="tsSelectAllCb" onchange="toggleSelectAllVisible('results', this.checked)" title="Select All Visible" /></th>
         <th>Account</th>
         <th>Primary Stat</th>
         <th>Secondary Stat</th>
         <th>Activity</th>
-        <th>${holdsLabel}</th>
+        <th>Tracked Items</th>
         <th>Uptime</th>
         <th class="text-right">Actions</th>`;
     }
@@ -1827,6 +1934,15 @@ function syncTsTableSchema(isApl, activeGame) {
         <option value="story">Sort: Story ↓</option>
         <option value="wave">Sort: Best Wave ↓</option>
         <option value="mythic">Sort: Mythic+ ↓</option>
+        ${isOwner ? `<option value="ram" id="tsSortRamOpt">Sort: RAM ↑</option>` : ""}`;
+    } else if (modeKey === "choptree") {
+      sortSel.innerHTML = `
+        <option value="playtime">Sort: Playtime Coins (P) ↓</option>
+        <option value="status">Sort: Status (Live)</option>
+        <option value="primary">Sort: Coins / Stat ↓</option>
+        <option value="items">Sort: Eggs &amp; Fruits ↓</option>
+        <option value="uptime">Sort: Uptime ↓</option>
+        <option value="label">Sort: Label (A-Z)</option>
         ${isOwner ? `<option value="ram" id="tsSortRamOpt">Sort: RAM ↑</option>` : ""}`;
     } else {
       sortSel.innerHTML = `
@@ -2412,7 +2528,15 @@ function openInvModal(accountId) {
         </div>`;
     };
 
-    const metaCards = `
+    const metaCards = chop
+      ? `
+      <div class="uni-modal-meta">
+        <div class="uni-meta-box uni-meta-pcoin"><span class="muted-xs">Playtime Coins (P)</span><strong class="mono pcoin-val">${PCOIN_SVG} ${fmtNum(h.playtimeCoins)} P</strong></div>
+        <div class="uni-meta-box"><span class="muted-xs">Status</span><div>${renderAccStatusBadge(acc, true)}</div></div>
+        <div class="uni-meta-box"><span class="muted-xs">Coins / Primary</span><strong class="mono text-emerald">${escHtml(acc.primary_metric || "-")}</strong></div>
+        <div class="uni-meta-box"><span class="muted-xs">Secondary &amp; Uptime</span><strong class="mono">${escHtml(acc.secondary_metric || "-")}${acc.uptime_sec > 0 ? ` · ${fmtUptime(acc.uptime_sec)}` : ""}</strong></div>
+      </div>`
+      : `
       <div class="uni-modal-meta">
         <div class="uni-meta-box"><span class="muted-xs">Status</span><div>${renderAccStatusBadge(acc, true)}</div></div>
         <div class="uni-meta-box"><span class="muted-xs">Primary Stat</span><strong class="mono text-emerald">${escHtml(acc.primary_metric || "-")}</strong></div>
@@ -2894,23 +3018,59 @@ function renderTrackStatsView() {
     setTxt("uniKpi1Val", fmtNum(uni.accounts));
     setTxt("uniKpi1Sub", `${uni.running} running · ${uni.issues > 0 ? `${uni.issues} issue · ` : ""}${uni.stopped} stopped`);
 
-    setTxt("uniKpi2Label", uni.primaryLabel);
-    setTxt("uniKpi2Val", uni.primaryTotal > 0 ? fmtCompact(uni.primaryTotal) : "0");
-    setTxt(
-      "uniKpi2Sub",
-      uni.primaryBest > 0 ? `best ${fmtCompact(uni.primaryBest)} (${uni.primaryBestAcc})` : "Waiting for live TrackStats"
-    );
+    const kpi2Card = document.getElementById("uniKpiCard2");
+    const kpi2Lbl = document.getElementById("uniKpi2Label");
+    const kpi2Val = document.getElementById("uniKpi2Val");
+    if (isChop) {
+      kpi2Card?.classList.add("uni-kpi-pcoin");
+      if (kpi2Lbl) kpi2Lbl.innerHTML = `${PCOIN_SVG} Playtime Coins (P)`;
+      if (kpi2Val) {
+        kpi2Val.className = "ws-kpi-val mono pcoin-text";
+        kpi2Val.textContent = `${fmtCompact(uni.playtimeTotal)} P`;
+        kpi2Val.title = `Total ${fmtNum(uni.playtimeTotal)} Playtime Coins (P) · Avg ${fmtNum(uni.playtimeAvg)} P`;
+      }
+      setTxt(
+        "uniKpi2Sub",
+        uni.playtimeBest > 0
+          ? `best ${fmtCompact(uni.playtimeBest)} P (${uni.playtimeBestAcc})${uni.playtimePerHour > 0 ? ` · +${fmtNum(uni.playtimePerHour)}/h` : ""}`
+          : uni.playtimePerHour > 0
+          ? `+${fmtNum(uni.playtimePerHour)} P/h (${uni.running}×60/h)`
+          : "+1 P / menit online"
+      );
 
-    setTxt("uniKpi3Label", isChop ? "Eggs & Pets" : "Units & Pets");
-    setTxt("uniKpi3Val", fmtCompact(uni.eggsTotal));
-    setTxt("uniKpi3Sub", `${uni.eggs.length} unique tracked`);
+      setTxt("uniKpi3Label", uni.primaryLabel);
+      setTxt("uniKpi3Val", uni.primaryTotal > 0 ? fmtCompact(uni.primaryTotal) : "0");
+      setTxt(
+        "uniKpi3Sub",
+        uni.primaryBest > 0 ? `best ${fmtCompact(uni.primaryBest)} (${uni.primaryBestAcc})` : "Waiting for live stats"
+      );
 
-    setTxt("uniKpi4Label", isChop ? "Fruits & Items" : "Items & Resources");
-    setTxt("uniKpi4Val", fmtCompact(uni.itemsTotal > 0 ? uni.itemsTotal : uni.resources.length));
-    setTxt(
-      "uniKpi4Sub",
-      uni.items.length > 0 ? `${uni.items.length} item types held` : `${uni.resources.length} resource metrics`
-    );
+      setTxt("uniKpi4Label", "Eggs & Fruits");
+      setTxt("uniKpi4Val", fmtCompact(uni.eggsTotal + uni.itemsTotal));
+      setTxt("uniKpi4Sub", `${uni.eggs.length} eggs/pets · ${uni.items.length} fruits/bag`);
+    } else {
+      kpi2Card?.classList.remove("uni-kpi-pcoin");
+      setTxt("uniKpi2Label", uni.primaryLabel);
+      if (kpi2Val) {
+        kpi2Val.className = "ws-kpi-val mono text-emerald";
+        kpi2Val.textContent = uni.primaryTotal > 0 ? fmtCompact(uni.primaryTotal) : "0";
+      }
+      setTxt(
+        "uniKpi2Sub",
+        uni.primaryBest > 0 ? `best ${fmtCompact(uni.primaryBest)} (${uni.primaryBestAcc})` : "Waiting for live TrackStats"
+      );
+
+      setTxt("uniKpi3Label", "Units & Pets");
+      setTxt("uniKpi3Val", fmtCompact(uni.eggsTotal));
+      setTxt("uniKpi3Sub", `${uni.eggs.length} unique tracked`);
+
+      setTxt("uniKpi4Label", "Items & Resources");
+      setTxt("uniKpi4Val", fmtCompact(uni.itemsTotal > 0 ? uni.itemsTotal : uni.resources.length));
+      setTxt(
+        "uniKpi4Sub",
+        uni.items.length > 0 ? `${uni.items.length} item types held` : `${uni.resources.length} resource metrics`
+      );
+    }
 
     setTxt("uniKpi5Label", "Folders & Uptime");
     setTxt("uniKpi5Val", fmtNum(gameVaults.length));
@@ -2991,9 +3151,9 @@ function renderTrackStatsView() {
                   .slice(0, 6)
                   .map(
                     (r) => `
-                  <button type="button" class="uni-res-chip" onclick="filterAccountsByUniItem('${escHtml(r.id)}','${escHtml(r.kind)}')">
-                    <span class="uni-res-lbl">${escHtml(r.name)}</span>
-                    <strong class="mono">${fmtCompact(r.total)}</strong>
+                  <button type="button" class="uni-res-chip ${r.id === "res_playtime_coins" ? "pcoin-chip" : ""}" onclick="filterAccountsByUniItem('${escHtml(r.id)}','${escHtml(r.kind)}')">
+                    <span class="uni-res-lbl">${r.id === "res_playtime_coins" ? `${PCOIN_SVG} ` : ""}${escHtml(r.name)}</span>
+                    <strong class="mono">${fmtCompact(r.total)}${r.id === "res_playtime_coins" ? " P" : ""}</strong>
                   </button>`
                   )
                   .join("")}
@@ -3017,7 +3177,7 @@ function renderTrackStatsView() {
               <span>${
                 accounts.length === 0
                   ? isChop
-                    ? "Tambahkan atau pindahkan akun ke folder CHOP TREE untuk memantau Coins, Chocolate, Eggs, Fruits, dan live status di sini."
+                    ? "Tambahkan atau pindahkan akun ke folder CHOP TREE untuk memantau Playtime Coins (P), Coins, Chocolate, Eggs, Fruits, dan live status di sini."
                     : "Tambahkan atau pindahkan akun ke folder game ini untuk memantau live TrackStats di sini."
                   : "Coba ubah kata kunci pencarian."
               }</span>
@@ -3036,6 +3196,7 @@ function renderTrackStatsView() {
                         <strong class="mono">${escHtml(a.label)}</strong>
                         ${renderAccStatusBadge(a, false)}
                       </div>
+                      ${isChop ? `<div class="uni-acc-pcoin mono">${PCOIN_SVG} ${fmtNum(h.playtimeCoins)} P${a.status === "running" ? `<span class="pcoin-rate">+60/h</span>` : ""}</div>` : ""}
                       <div class="uni-acc-primary mono">${escHtml(a.primary_metric || "Waiting stats...")}</div>
                       <div class="uni-acc-secondary mono">${escHtml(a.secondary_metric || "-")}</div>
                       <div class="uni-acc-meta">
@@ -3627,6 +3788,7 @@ function renderTrackStatsView() {
     } else {
       const rankStatus = (s) => (s === "running" ? 0 : s === "joining" || s === "waiting" ? 1 : s === "issue" ? 3 : 2);
       list.sort((a, b) => {
+        if (sortBy === "playtime") return getAccountPlaytimeCoins(b) - getAccountPlaytimeCoins(a) || rankStatus(a.status) - rankStatus(b.status);
         if (sortBy === "primary") return parseMetricNumber(b.primary_metric) - parseMetricNumber(a.primary_metric);
         if (sortBy === "items") return extractAccountUniversalHoldings(b).totalHeld - extractAccountUniversalHoldings(a).totalHeld;
         if (sortBy === "uptime") return (b.uptime_sec || 0) - (a.uptime_sec || 0);
@@ -3639,6 +3801,7 @@ function renderTrackStatsView() {
     visibleAccountIdsByView.results = list.map((a) => Number(a.id));
     let accRowsHtml = "";
     if (!isApl) {
+      const isChopRow = isChopTreeGame(activeGame);
       accRowsHtml =
         list.length === 0
           ? `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px;">Belum ada akun di ${escHtml(activeGame.name)}${q ? " yang cocok dengan filter" : ""}.</td></tr>`
@@ -3661,6 +3824,19 @@ function renderTrackStatsView() {
                         ${extraCnt > 0 ? `<button class="ws-more-link" onclick="openInvModal(${a.id})">+${extraCnt} more</button>` : ""}
                       </div>`
                     : `<span class="muted-xs">-</span>`;
+                const colsMid = isChopRow
+                  ? `
+              <td class="mono pcoin-cell">
+                <div class="pcoin-val">${PCOIN_SVG} ${fmtNum(h.playtimeCoins)} P</div>
+                <div style="font-size:11px;font-weight:600;color:${a.status === "running" ? "#34d399" : "var(--muted)"};margin-top:2px;">${a.status === "running" ? "+60 P/h" : "- /h"}</div>
+              </td>
+              <td class="mono">
+                <div class="text-emerald" style="font-weight:700;">${escHtml(a.primary_metric || "-")}</div>
+                <div class="muted-xs" style="margin-top:2px;">${escHtml(a.secondary_metric || "-")}</div>
+              </td>`
+                  : `
+              <td class="mono text-emerald" style="font-weight:700;">${escHtml(a.primary_metric || "-")}</td>
+              <td class="mono" style="font-weight:600;">${escHtml(a.secondary_metric || "-")}</td>`;
                 return `
             <tr class="${isSel ? "nf-row-selected" : ""}">
               <td style="text-align:center;"><input type="checkbox" class="nf-sel-cb" ${isSel ? "checked" : ""} onclick="event.stopPropagation(); toggleAccountSelection('results', ${a.id}, this.checked, event)" /></td>
@@ -3676,8 +3852,7 @@ function renderTrackStatsView() {
                   </div>
                 </div>
               </td>
-              <td class="mono text-emerald" style="font-weight:700;">${escHtml(a.primary_metric || "-")}</td>
-              <td class="mono" style="font-weight:600;">${escHtml(a.secondary_metric || "-")}</td>
+              ${colsMid}
               <td class="muted-xs" style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(a.activity || "-")}">${escHtml(a.activity || "-")}</td>
               <td>${holdsHtml}</td>
               <td class="mono muted-xs">${a.uptime_sec > 0 ? fmtUptime(a.uptime_sec) : (a.status === "running" ? "just now" : "-")}</td>
@@ -5253,6 +5428,7 @@ const GS_PRESETS = {
       mode: "Fast Gems", raidDifficulty: "Auto Highest", raidPartyMode: "Solo",
       storyDifficulty: "Auto Highest", storyTargetMode: "Push Next Stage",
       arenaTarget: "Lowest Power", ramenPreferredMeal: "Auto Best",
+      summonBanner: "standard", summonTier: "normal", summonSize: "x50",
     },
     tuning: { waveResetAt: 0, summonUntilPower: 87500, gemsToKeep: 0, raidIntervalSec: 15 },
   },
@@ -5285,6 +5461,9 @@ const GS_PRESETS = {
     options: {
       mode: "Fast Gems",
       raidDifficulty: "Auto Highest",
+      summonBanner: "standard",
+      summonTier: "normal",
+      summonSize: "x50",
       heroMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
       gearMaxEquipRarity: "Max Legendary (Keep Mythic+ Free)",
       gearUpgradeMinRarity: "Legendary+",
@@ -5309,6 +5488,9 @@ const GS_PRESETS = {
     },
     options: {
       mode: "Auto Balanced",
+      summonBanner: "standard",
+      summonTier: "normal",
+      summonSize: "x50",
       heroMaxEquipRarity: "Any (All Rarities)",
       gearMaxEquipRarity: "Any (All Rarities)",
       gearUpgradeMinRarity: "Legendary+",
@@ -5715,6 +5897,7 @@ const GS_CLIENT_FALLBACK_DEFAULTS = {
     auctionSkipShinyPets: true,
   },
   options: {
+    summonTier: "normal",
     auctionCategory: "All Matching",
     auctionGearMinRarity: "Mythic Only (Keep Secret/Divine Safe)",
     auctionPetMinRarity: "Mythic Only (Keep Secret/Divine Safe)",
@@ -6112,18 +6295,18 @@ async function saveGameSettings() {
       : null;
     showToast(
       v
-        ? `Settings saved for folder "${v.name}". Restart its tabs to apply.`
-        : "Global settings saved. Restart tabs to apply changes."
+        ? `Settings saved for folder "${v.name}" — active tabs auto-apply within ~12s.`
+        : "Global settings saved — active tabs auto-apply within ~12s."
     );
   } catch (err) {
     showToast(err.message, true);
   }
 }
 
-function exportGameSettings() {
+async function exportGameSettings() {
   const txt = JSON.stringify(gsDraft, null, 2);
-  navigator.clipboard.writeText(txt);
-  showToast("Settings JSON copied.");
+  const ok = await copyTextToClipboard(txt);
+  showToast(ok ? "Settings JSON copied." : "Gagal copy JSON ke clipboard.", !ok);
 }
 
 async function importGameSettings() {
