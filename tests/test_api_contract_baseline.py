@@ -120,15 +120,23 @@ class APIContractBaselineTests(unittest.TestCase):
     def test_01_all_83_routes_registered_with_exact_methods(self) -> None:
         http_pairs: set[tuple[str, str]] = set()
         ws_paths: set[str] = set()
-        for r in self.app.routes:
-            path = getattr(r, "path", "")
-            methods = getattr(r, "methods", None)
-            if methods:
-                for m in methods:
-                    if m not in ("HEAD", "OPTIONS"):
-                        http_pairs.add((m.upper(), path))
-            elif type(r).__name__ == "APIWebSocketRoute":
-                ws_paths.add(path)
+
+        def _walk(routes_list, prefix: str = "") -> None:
+            for r in routes_list:
+                if type(r).__name__ == "_IncludedRouter":
+                    sub_prefix = getattr(getattr(r, "include_context", None), "prefix", "") or ""
+                    _walk(r.original_router.routes, prefix + sub_prefix)
+                    continue
+                path = prefix + getattr(r, "path", "")
+                methods = getattr(r, "methods", None)
+                if methods:
+                    for m in methods:
+                        if m not in ("HEAD", "OPTIONS"):
+                            http_pairs.add((m.upper(), path))
+                elif type(r).__name__ == "APIWebSocketRoute":
+                    ws_paths.add(path)
+
+        _walk(self.app.routes)
 
         missing_http = BASELINE_HTTP_ROUTES - http_pairs
         missing_ws = BASELINE_WS_ROUTES - ws_paths
@@ -164,14 +172,22 @@ class APIContractBaselineTests(unittest.TestCase):
         self.assertIsNotNone(snap["host"])
         self.assertGreaterEqual(len(snap["scripts"]), 1)
 
-        # Create game, folder (via db.save_vault due to baseline VaultPayload split in KNOWN_ISSUES.md #2), script, and folder override
+        # Create game, folder via HTTP API (verifying KI-02 VaultPayload restoration), script, and folder override
         g = self.client.post("/api/games", {"name": "Chop Synthetic", "place_id": 86473586185495, "mode": "universal"})
         self.assertEqual(g.status_code, 200)
         gid = g.json()["id"]
 
-        import db as db_mod
-
-        vid = db_mod.save_vault("Test Folder", game_id=gid, proxy_mode="countries", proxy_countries=["SG"])
+        v_create = self.client.post(
+            "/api/vaults",
+            {"name": "Test Folder", "game_id": gid, "proxy_mode": "countries", "proxy_countries": ["SG"], "notes": "phase2"},
+        )
+        self.assertEqual(v_create.status_code, 200, v_create.text)
+        vid = v_create.json()["id"]
+        v_upd = self.client.put(
+            f"/api/vaults/{vid}",
+            {"name": "Test Folder Updated", "game_id": gid, "proxy_mode": "countries", "proxy_countries": ["SG", "ID"], "notes": "ok"},
+        )
+        self.assertEqual(v_upd.status_code, 200, v_upd.text)
 
         sc = self.client.post("/api/scripts", {"name": "Synthetic Script", "description": "test", "code": "print('[LOG] synthetic')"})
         self.assertEqual(sc.status_code, 200)

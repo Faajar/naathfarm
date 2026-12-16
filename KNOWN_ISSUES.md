@@ -17,7 +17,8 @@ Per refactoring rules, pre-existing bugs discovered during the Phase 0 audit and
 - **Location:** `app.py` lines 351–365 (`VaultPayload` & `FolderScriptPayload`)
 - **Severity:** High (broken API on baseline `8665e64`)
 - **Root Cause:** In baseline commit `35f4234`, `FolderScriptPayload` was inserted between `VaultPayload.proxy_group` and `VaultPayload.proxy_mode`, causing `proxy_mode`, `proxy_countries`, and `notes` to attach to `FolderScriptPayload` instead of `VaultPayload`. As a result, `POST /api/vaults` and `PUT /api/vaults/{vault_id}` raise `AttributeError: 'VaultPayload' object has no attribute 'proxy_mode'` (HTTP 400).
-- **Refactor Handling:** Explicitly documented in Phase 0; cleanly restored onto `VaultPayload` in Phase 2 (`backend/schemas/vaults.py`) and verified with API contract tests in Phase 2/6 (strictly transparent, not silently changed).
+- **Status:** **Resolved transparently in Phase 2** (`backend/schemas/vaults.py`).
+- **Refactor Handling:** Restored `proxy_mode`, `proxy_countries`, and `notes` onto `VaultPayload` (and kept `FolderScriptPayload` focused on `vault_id`, `profile_id`, `script_id`). Verified with live ASGI contract tests (`POST /api/vaults` and `PUT /api/vaults/{id}` returning HTTP 200 in `tests/test_api_contract_baseline.py`).
 
 ---
 
@@ -33,7 +34,8 @@ Per refactoring rules, pre-existing bugs discovered during the Phase 0 audit and
 - **Location:** `app.py` lines 49–51, 99–110
 - **Severity:** Medium (testability & startup isolation)
 - **Root Cause:** Creating directories, touching `data/panel.db`, generating secret key files, and instantiating `FleetManager` at module import time couples importing `app` to filesystem side effects.
-- **Refactor Handling:** Centralized into `backend/runtime.py` with clean factory/lazy-safe access while maintaining backward compatibility for `uvicorn app:app` and direct `import app` callers.
+- **Status:** **Resolved in Phase 2** (`backend/runtime.py` + `backend/app_factory.py`).
+- **Refactor Handling:** Centralized runtime initialization into `backend/runtime.py` (`init_runtime()`, `get_runtime()`, `reset_runtime()`) and FastAPI assembly into `backend/app_factory.py` (`create_app()`), allowing `backend.*` submodules to be imported cleanly without filesystem side effects while keeping `uvicorn app:app` and `import app` 100% backward compatible.
 
 ---
 

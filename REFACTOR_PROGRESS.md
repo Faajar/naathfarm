@@ -7,7 +7,7 @@
 |---|---|---|---|
 | **Phase 0** | Baseline audit, dependency map, `REFACTOR_PLAN.md`, `KNOWN_ISSUES.md`, isolated baseline regression tests (`tests/`) | **DONE** | `14/14` unittest passing in `1.37s` (isolated temp DB + ASGI HTTP/WS + JS/CSS parity) |
 | **Phase 1** | Frontend ES Modules (`static/js/`) & modular CSS (`static/css/`) | **DONE** | `16/16` unittest passing in `2.40s` (`node --check`, zero circular imports, 167 inline handlers bound, Node ESM runtime + unit checks, CSS brace & import parity) |
-| **Phase 2** | Backend FastAPI modular architecture (`backend/` routers, services, schemas, deps) | **PENDING** | — |
+| **Phase 2** | Backend FastAPI modular architecture (`backend/` routers, services, schemas, deps) | **DONE** | `16/16` unittest passing in `2.51s` (all 83 routes verified, `POST/PUT /api/vaults` restored, RBAC/WS/Hot-Reload verified, `0` circular imports across 61 Python modules) |
 | **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **PENDING** | — |
 | **Phase 4** | Cross-cutting modularity & separation of concerns | **PENDING** | — |
 | **Phase 5** | Code quality, dead-code/unused-import cleanup, typing & logging | **PENDING** | — |
@@ -31,3 +31,11 @@
 - Replaced inline `gsScriptEditorState` global mutations in Game Settings Studio markup with clean `updateGsScriptEditorField(...)` handler.
 - Updated `static/index.html` to `<script type="module" src="/static/js/main.js?v=20261217r1"></script>` and removed monolithic `static/app.js`.
 - Verified with `node --check`, static acyclic ES import verifier, real Node v24 ESM runtime & unit tests, and full `unittest` suite (`16/16` OK).
+
+### Phase 2 — Completed
+- Refactored monolithic `app.py` (2,854 lines) into a modular `backend/` FastAPI package + lightweight 65-line `app.py` entrypoint:
+  - Core: `backend/logging_config.py`, `backend/runtime.py` (`AppRuntime` singleton resolving KI-04), `backend/exceptions.py`, `backend/dependencies.py`, `backend/app_factory.py`, `backend/websocket.py`.
+  - Schemas (`backend/schemas/`): `auth.py`, `accounts.py`, `games.py`, `vaults.py` (transparently restoring `VaultPayload` fields for KI-02), `scripts.py`, `proxies.py`, `fleet.py`, `trade.py`, `remote.py`.
+  - Services (`backend/services/`): `auth_service.py`, `account_service.py`, `trackstats_service.py`, `state_service.py` (decomposed `build_state_snapshot`), `proxy_service.py`, `hot_reload_service.py` (unified local/remote hot-reload), `remote_service.py`, `binary_service.py`.
+  - Routers (`backend/routers/`): 14 `APIRouter` modules (`pages`, `auth`, `admin`, `games`, `vaults`, `accounts`, `scripts`, `profiles`, `proxies`, `game_settings`, `fleet`, `trade`, `remote`, `system`) preserving all 82 HTTP routes + `/ws`.
+- Verified with `compileall`, AST circular-dependency check (61 modules, 0 cycles), and full `unittest` suite (`16/16` OK).
