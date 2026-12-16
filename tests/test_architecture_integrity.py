@@ -1,0 +1,202 @@
+"""Phase 6 Architecture Integrity & Pure Unit Regression Suite.
+
+Validates:
+- Zero circular imports across all Python modules (`backend/`, `database/`, root modules).
+- Zero unused top-level imports across production Python modules.
+- Lightweight `app.py` entrypoint and `db.py` façade constraints.
+- Pure unit behavior of extracted services (`runtime_guards`, `account_service`,
+  `auth_service`, `trackstats_service`, `proxy_service`).
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import defaultdict
+from pathlib import Path
+import unittest
+
+from backend.services.account_service import parse_account_line
+from backend.services.auth_service import GMAIL_RE, USERNAME_RE, hash_password, verify_password
+from backend.services.proxy_service import normalize_proxy_line
+from backend.services.trackstats_service import aggregate_trackstats
+import runtime_guards
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+class ArchitectureIntegrityTests(unittest.TestCase):
+    def _prod_py_files(self) -> list[Path]:
+        return [
+            p
+            for p in sorted(ROOT_DIR.rglob("*.py"))
+            if ".venv" not in p.parts and "naath-engine" not in p.parts and "tests" not in p.parts
+        ]
+
+    def test_zero_circular_python_imports(self) -> None:
+        py_files = self._prod_py_files()
+
+        def _mod_name(p: Path) -> str:
+            parts = list(p.relative_to(ROOT_DIR).with_suffix("").parts)
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            return ".".join(parts)
+
+        known = {_mod_name(p): p for p in py_files}
+        graph: dict[str, set[str]] = defaultdict(set)
+
+        for m, p in known.items():
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name in known and alias.name != m:
+                            graph[m].add(alias.name)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    added_sub = False
+                    for alias in node.names:
+                        cand = f"{node.module}.{alias.name}"
+                        if cand in known and cand != m:
+                            graph[m].add(cand)
+                            added_sub = True
+                    if not added_sub and node.module in known and node.module != m:
+                        graph[m].add(node.module)
+
+        color = {k: 0 for k in known}
+        cycles: list[list[str]] = []
+
+        def _dfs(u: str, stack: list[str]) -> None:
+            color[u] = 1
+            for v in graph.get(u, ()):
+                if color.get(v) == 1:
+                    cycles.append(stack[stack.index(v):] + [v])
+                elif color.get(v) == 0:
+                    _dfs(v, stack + [v])
+            color[u] = 2
+
+        for mod in sorted(known):
+            if color[mod] == 0:
+                _dfs(mod, [mod])
+
+        self.assertEqual(cycles, [], f"Circular Python imports detected: {cycles}")
+
+    def test_zero_unused_top_level_imports(self) -> None:
+        unused: list[tuple[str, int, str]] = []
+        for p in self._prod_py_files():
+            if p.name in ("app.py", "db.py", "__init__.py"):
+                continue
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            imported: dict[str, int] = {}
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        imported[a.asname or a.name.split(".")[0]] = node.lineno
+                elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+                    for a in node.names:
+                        if a.name != "*":
+                            imported[a.asname or a.name] = node.lineno
+
+            used: set[str] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name):
+                    used.add(node.id)
+                elif isinstance(node, ast.Attribute):
+                    cur = node
+                    while isinstance(cur, ast.Attribute):
+                        cur = cur.value
+                    if isinstance(cur, ast.Name):
+                        used.add(cur.id)
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    for k in imported:
+                        if k in node.value:
+                            used.add(k)
+
+            for local, ln in imported.items():
+                if local not in used:
+                    unused.append((p.relative_to(ROOT_DIR).as_posix(), ln, local))
+
+        self.assertEqual(unused, [], f"Unused top-level imports found: {unused}")
+
+    def test_entrypoint_and_facade_are_lightweight(self) -> None:
+        app_lines = len((ROOT_DIR / "app.py").read_text(encoding="utf-8").splitlines())
+        db_lines = len((ROOT_DIR / "db.py").read_text(encoding="utf-8").splitlines())
+        self.assertLess(app_lines, 120, f"app.py should stay lightweight, got {app_lines} lines")
+        self.assertLess(db_lines, 220, f"db.py façade should stay concise, got {db_lines} lines")
+        self.assertFalse((ROOT_DIR / "static" / "app.js").exists(), "Legacy monolithic static/app.js should be removed")
+
+    def test_runtime_guards_unit_behavior(self) -> None:
+        self.assertEqual(runtime_guards.classify_issue_reason("HTTP 401 unauthorized"), ("expired", "Cookie Expired"))
+        self.assertEqual(runtime_guards.classify_issue_reason("Account_Challenge_Required captcha"), ("captcha", "Captcha"))
+        self.assertEqual(runtime_guards.classify_issue_reason("Proxy timed out on socket"), ("proxy", "Proxy Error"))
+        self.assertEqual(runtime_guards.classify_issue_reason("Kicked code 273"), ("kicked", "Disconnected"))
+
+        self.assertTrue(runtime_guards.is_fatal_account_error("Invalid cookie / 401"))
+        self.assertTrue(runtime_guards.is_fatal_account_error("Account banned permanently"))
+        self.assertFalse(runtime_guards.is_fatal_account_error("Proxy timed out"))
+
+        normal_wait = runtime_guards.compute_reconnect_backoff(1, exit_code=1)
+        oom_wait = runtime_guards.compute_reconnect_backoff(1, exit_code=137)
+        self.assertGreaterEqual(normal_wait, 5.5)
+        self.assertLessEqual(normal_wait, 8.5)
+        self.assertGreaterEqual(oom_wait, 20.5)
+
+    def test_pure_backend_services(self) -> None:
+        # Password PBKDF2 round-trip
+        pw_hash = hash_password("SecretPass123!")
+        self.assertTrue(verify_password("SecretPass123!", pw_hash))
+        self.assertFalse(verify_password("WrongPass!", pw_hash))
+        self.assertTrue(USERNAME_RE.match("naath_user.1"))
+        self.assertTrue(GMAIL_RE.match("tester@gmail.com"))
+        self.assertIsNone(GMAIL_RE.match("tester@yahoo.com"))
+
+        # Account line parser
+        lbl, pw, ck = parse_account_line("bot1:pass123:_|WARNING:-DO-NOT-SHARE-THIS|--synthetic")
+        self.assertEqual(lbl, "bot1")
+        self.assertEqual(pw, "pass123")
+        self.assertTrue(ck.startswith("_|WARNING:"))
+
+        lbl2, pw2, ck2 = parse_account_line("_|WARNING:-DO-NOT-SHARE-THIS|--onlycookie")
+        self.assertIsNone(lbl2)
+        self.assertIsNone(pw2)
+        self.assertTrue(ck2.startswith("_|WARNING:"))
+
+        # Proxy normalizer
+        norm = normalize_proxy_line("127.0.0.1:1080:user1:pass1")
+        self.assertIsNotNone(norm)
+        display, url, proto = norm
+        self.assertIn("127.0.0.1:1080", display)
+        self.assertNotIn("pass1", display)
+        self.assertTrue(url.startswith("http://"))
+        self.assertEqual(proto, "http")
+
+        # TrackStats aggregator
+        ts = aggregate_trackstats(
+            [
+                {
+                    "id": 9001,
+                    "label": "Bot1",
+                    "extra": {
+                        "gems": 15000,
+                        "power": 500000,
+                        "story": 65,
+                        "best_wave": 42,
+                        "level": 90,
+                        "heroes": [{"id": "gojo", "name": "Gojo", "rarity": "Secret", "count": 2}],
+                    },
+                },
+                {
+                    "id": 9002,
+                    "label": "Bot2",
+                    "extra": {"gems": 5000, "power": 250000, "story": 55, "best_wave": 30, "level": 80},
+                },
+            ],
+            running=2,
+        )
+        self.assertEqual(ts["total_gems"], 20000)
+        self.assertEqual(ts["total_power"], 750000)
+        self.assertEqual(ts["best_story"], 65)
+        self.assertEqual(ts["max_best_wave"], 42)
+        self.assertEqual(ts["heroes_held_total"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

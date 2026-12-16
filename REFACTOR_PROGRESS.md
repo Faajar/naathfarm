@@ -11,7 +11,7 @@
 | **Phase 3** | Database modularization (`database/` connection, schema, migrations, repositories) | **DONE** | `18/18` unittest passing in `2.51s` (all 66 `db` functions preserved, single `init_db()` verified, non-destructive legacy DB migration verified, AES-256-GCM compatibility verified) |
 | **Phase 4** | Cross-cutting modularity & separation of concerns | **DONE** | `18/18` unittest passing in `2.63s` (`runtime_guards.py` extracted, `settings_schema.js` & `trackstats_modals.js` isolated, `state_service.py` decoupled from `worker.py`) |
 | **Phase 5** | Code quality, dead-code/unused-import cleanup, typing & logging | **DONE** | `0` unused top-level imports across 85 Python files, standardized `backend/logging_config.py`, typed backend/database/guard modules |
-| **Phase 6** | Full parity audit, circular-dependency check, final documentation (`ARCHITECTURE.md`, `README.md`, `REFACTOR_REPORT.md`) | **PENDING** | — |
+| **Phase 6** | Full parity audit, circular-dependency check, final documentation (`ARCHITECTURE.md`, `README.md`, `REFACTOR_REPORT.md`) | **DONE** | `23/23` unittest passing in `3.53s` (all 83 routes, 66 `db` APIs, 21 ES modules, 10 CSS modules, 0 circular imports in Python & JS, 0 unused imports, non-destructive legacy DB migration) |
 
 ## Phase Log
 ### Phase 0 — Completed
@@ -51,3 +51,9 @@
 - Decoupled `backend/services/state_service.py` from `worker.py` by importing `classify_issue_reason` directly from `runtime_guards.py`.
 - Separated declarative Game Settings presets/schema (`static/js/settings_schema.js`) from UI logic (`static/js/settings.js`), and isolated TrackStats breakdown/inventory modals (`static/js/trackstats_modals.js`) from main TrackStats rendering (`static/js/trackstats.js`).
 - Removed verified unused imports (`shutil`, `sys` in `vps_worker.py`), verified `0` remaining unused top-level imports across all Python modules, and verified `18/18` tests passing.
+
+### Phase 6 — Completed
+- Added `tests/test_architecture_integrity.py` enforcing zero circular Python imports, zero unused top-level imports, lightweight `app.py`/`db.py` constraints, and pure unit tests for `runtime_guards`, `account_service`, `auth_service`, `proxy_service`, and `trackstats_service`.
+- Verified `compileall` across all Python packages, `node --check` across all 21 ES modules, real Node v24 ESM runtime & unit assertions, CSS import/brace balance, and full `unittest` suite (`23/23` OK in `3.53s`).
+- Produced final deliverables: `ARCHITECTURE.md`, updated `README.md`, finalized `KNOWN_ISSUES.md`, `REFACTOR_PROGRESS.md`, and comprehensive `REFACTOR_REPORT.md`.
+- Confirmed `main` branch remains untouched at baseline commit `8665e64c55451832dc9c0f63bd091acc713966fd`.
