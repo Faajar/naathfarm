@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217a" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217b" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -890,6 +890,7 @@
           <p class="ws-ts-sub">Group accounts by folder, check cookies, and manage proxy routing.</p>
         </div>
         <div class="btn-group">
+          <button class="btn btn-ghost btn-sm" onclick="openCopyCookiesModal()">Copy Cookies</button>
           <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ New Folder</button>
           <button class="btn btn-cyan btn-sm" onclick="openImportAccountsModal()">+ Import Accounts</button>
         </div>
@@ -1775,7 +1776,7 @@
       <div class="modal-header">
         <div>
           <h3>Import Accounts</h3>
-          <div class="muted-xs">Paste one account per line. Cookies are stored encrypted.</div>
+          <div class="muted-xs">Paste lines or upload <code>.txt</code> files. Cookies &amp; passwords are stored encrypted.</div>
         </div>
         <button class="btn-icon" onclick="closeImportAccountsModal()">✕</button>
       </div>
@@ -1785,11 +1786,33 @@
           <select id="importVaultSelect"></select>
         </div>
         <div class="field">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <label>Accounts (<code>user:cookie</code>, <code>user:pass:cookie</code>, or <code>cookie</code>)</label>
-            <span class="mono muted-xs" id="importLineCount">0 lines</span>
+          <label>Upload File (.txt)</label>
+          <input type="file" id="importTxtInput" accept=".txt,text/plain" multiple class="hidden" onchange="handleImportTxtFiles(this.files)" />
+          <div
+            id="importTxtDropzone"
+            class="nf-dropzone"
+            onclick="document.getElementById('importTxtInput').click()"
+            ondragover="event.preventDefault(); this.classList.add('drag-over');"
+            ondragleave="this.classList.remove('drag-over');"
+            ondrop="handleImportTxtDrop(event)"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div class="nf-dropzone-text">
+              <strong>Upload .txt</strong>
+              <span class="muted-xs">or drag &amp; drop here (supports multiple .txt files)</span>
+            </div>
+            <span id="importTxtBadge" class="nf-dropzone-badge mono hidden"></span>
           </div>
-          <textarea id="bulkCookiesInput" rows="9" class="mono" oninput="updateImportLineCount()" placeholder="user1:_|WARNING:-DO-NOT-SHARE-THIS...&#10;user2:pass123:_|WARNING:-DO-NOT-SHARE-THIS...&#10;_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
+        </div>
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <label>Accounts (<code>user:pass:cookie</code>, <code>user:cookie</code>, or <code>cookie</code>)</label>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="mono muted-xs" id="importLineCount">0 lines</span>
+              <button type="button" class="btn-xs btn-ghost" onclick="clearImportTextarea()">Clear</button>
+            </div>
+          </div>
+          <textarea id="bulkCookiesInput" rows="8" class="mono" oninput="updateImportLineCount()" placeholder="user1:pass123:_|WARNING:-DO-NOT-SHARE-THIS...&#10;user2:_|WARNING:-DO-NOT-SHARE-THIS...&#10;_|WARNING:-DO-NOT-SHARE-THIS..."></textarea>
         </div>
         <div class="field checkbox-field">
           <label class="checkbox-label">
@@ -1800,6 +1823,57 @@
         <div class="form-actions" style="justify-content:flex-end;">
           <button class="btn btn-ghost btn-sm" onclick="closeImportAccountsModal()">Cancel</button>
           <button class="btn btn-cyan btn-sm" onclick="bulkImportAccounts()">Import Accounts</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Copy Cookies Modal -->
+  <div id="copyCookiesModal" class="modal-backdrop hidden" onclick="if(event.target.id==='copyCookiesModal') closeCopyCookiesModal()">
+    <div class="modal-drawer nf-copy-modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3>Copy Cookies</h3>
+          <div class="muted-xs">Pilih akun dan format export (<code>usn:pw:cookie</code> atau hanya <code>cookie</code>).</div>
+        </div>
+        <button class="btn-icon" onclick="closeCopyCookiesModal()">✕</button>
+      </div>
+      <div class="form-stack" style="padding:16px 20px 18px;gap:14px;">
+        <div class="field">
+          <label>Format</label>
+          <div class="nf-copy-fmt-grid" id="copyFormatPicker">
+            <button type="button" class="nf-copy-fmt-card active" data-fmt="usn_pw_cookie" onclick="setCopyCookieFormat('usn_pw_cookie')">
+              <strong class="mono">usn:pw:cookie</strong>
+              <span class="muted-xs">Username, password tersimpan, dan cookie per baris</span>
+            </button>
+            <button type="button" class="nf-copy-fmt-card" data-fmt="cookie" onclick="setCopyCookieFormat('cookie')">
+              <strong class="mono">Cookie Only</strong>
+              <span class="muted-xs">Hanya <code>.ROBLOSECURITY</code> cookie per baris</span>
+            </button>
+          </div>
+          <div id="copyPwNotice" class="muted-xs" style="margin-top:4px;"></div>
+        </div>
+
+        <div class="field" style="gap:8px;">
+          <div class="nf-copy-toolbar">
+            <select id="copyFolderFilter" class="input-sm" onchange="renderCopyCookiesList()">
+              <option value="ALL">All Folders</option>
+            </select>
+            <input type="text" id="copySearchInput" class="input-sm" placeholder="Filter username..." oninput="renderCopyCookiesList()" />
+            <div class="btn-group">
+              <button type="button" class="btn-xs btn-ghost" onclick="copyCookiesSelectVisible(true)">Select All</button>
+              <button type="button" class="btn-xs btn-ghost" onclick="copyCookiesSelectVisible(false)">Clear</button>
+            </div>
+          </div>
+          <div id="copyCookiesList" class="nf-copy-list"></div>
+        </div>
+
+        <div class="nf-copy-footer">
+          <span class="mono muted-xs" id="copySelectedSummary">0 accounts selected</span>
+          <div class="btn-group">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnDownloadCookiesTxt" onclick="executeCopyCookies('download')">Download .txt</button>
+            <button type="button" class="btn btn-cyan btn-sm" id="btnCopyCookiesRun" onclick="executeCopyCookies('copy')">Copy to Clipboard</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1941,6 +2015,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217a"></script>
+  <script src="/static/app.js?v=20261217b"></script>
 </body>
 </html>

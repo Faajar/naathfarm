@@ -445,6 +445,276 @@ function closeImportAccountsModal() {
   document.getElementById("importAccountsModal")?.classList.add("hidden");
 }
 
+function clearImportTextarea() {
+  const ta = document.getElementById("bulkCookiesInput");
+  if (ta) ta.value = "";
+  const fi = document.getElementById("importTxtInput");
+  if (fi) fi.value = "";
+  const badge = document.getElementById("importTxtBadge");
+  if (badge) {
+    badge.textContent = "";
+    badge.classList.add("hidden");
+  }
+  updateImportLineCount();
+}
+
+async function handleImportTxtFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f && (f.name.toLowerCase().endsWith(".txt") || (f.type || "").startsWith("text/")));
+  if (files.length === 0) {
+    showToast("Pilih file .txt terlebih dahulu.", true);
+    return;
+  }
+  const ta = document.getElementById("bulkCookiesInput");
+  if (!ta) return;
+  const chunks = [];
+  let loadedLines = 0;
+  for (const f of files) {
+    try {
+      const txt = await f.text();
+      const cleaned = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      if (cleaned) {
+        chunks.push(cleaned);
+        loadedLines += cleaned.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).length;
+      }
+    } catch (_) {}
+  }
+  if (chunks.length === 0) {
+    showToast("File .txt kosong atau tidak ada baris valid.", true);
+    return;
+  }
+  const existing = ta.value.trim();
+  ta.value = existing ? `${existing}\n${chunks.join("\n")}` : chunks.join("\n");
+  updateImportLineCount();
+  const badge = document.getElementById("importTxtBadge");
+  if (badge) {
+    const label = files.length === 1 ? files[0].name : `${files.length} files`;
+    badge.textContent = `${label} (+${loadedLines})`;
+    badge.classList.remove("hidden");
+  }
+  const fi = document.getElementById("importTxtInput");
+  if (fi) fi.value = "";
+  showToast(`Loaded ${loadedLines} line(s) from ${files.length === 1 ? files[0].name : `${files.length} .txt files`}.`);
+}
+
+function handleImportTxtDrop(event) {
+  event.preventDefault();
+  document.getElementById("importTxtDropzone")?.classList.remove("drag-over");
+  if (event.dataTransfer?.files?.length) {
+    handleImportTxtFiles(event.dataTransfer.files);
+  }
+}
+
+let copyCookieFormat = "usn_pw_cookie";
+const copySelectedIds = new Set();
+
+function openCopyCookiesModal(preselectIds = null) {
+  const modal = document.getElementById("copyCookiesModal");
+  if (!modal) return;
+  const vaults = state?.vaults || [];
+  const fSel = document.getElementById("copyFolderFilter");
+  if (fSel) {
+    fSel.innerHTML =
+      `<option value="ALL">All Folders (${(state?.accounts || []).length})</option>` +
+      vaults
+        .map((v) => {
+          const cnt = (state?.accounts || []).filter((a) => a.vault_id === v.id).length;
+          return `<option value="${v.id}">${escHtml(v.name)} (${cnt})</option>`;
+        })
+        .join("");
+    if (Array.isArray(preselectIds) && preselectIds.length > 0) {
+      fSel.value = "ALL";
+    } else if (selectedVaultId !== null && vaults.some((v) => v.id === selectedVaultId)) {
+      fSel.value = String(selectedVaultId);
+    } else {
+      fSel.value = "ALL";
+    }
+  }
+  const searchEl = document.getElementById("copySearchInput");
+  if (searchEl) searchEl.value = "";
+
+  copySelectedIds.clear();
+  const allIdSet = new Set((state?.accounts || []).map((a) => Number(a.id)));
+  if (Array.isArray(preselectIds) && preselectIds.length > 0) {
+    for (const id of preselectIds) {
+      if (allIdSet.has(Number(id))) copySelectedIds.add(Number(id));
+    }
+  } else if (selectedAccountIds.size > 0) {
+    for (const id of selectedAccountIds) {
+      if (allIdSet.has(Number(id))) copySelectedIds.add(Number(id));
+    }
+  }
+
+  setCopyCookieFormat(copyCookieFormat);
+  renderCopyCookiesList();
+  modal.classList.remove("hidden");
+}
+
+function closeCopyCookiesModal() {
+  document.getElementById("copyCookiesModal")?.classList.add("hidden");
+}
+
+function setCopyCookieFormat(fmt) {
+  copyCookieFormat = fmt === "cookie" ? "cookie" : "usn_pw_cookie";
+  document.querySelectorAll("#copyFormatPicker .nf-copy-fmt-card").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.fmt === copyCookieFormat);
+  });
+  updateCopyCookieSummary();
+}
+
+function getVisibleCopyAccounts() {
+  const all = state?.accounts || [];
+  const fv = document.getElementById("copyFolderFilter")?.value || "ALL";
+  const q = (document.getElementById("copySearchInput")?.value || "").toLowerCase().trim();
+  return all.filter((a) => {
+    if (fv !== "ALL" && String(a.vault_id || "") !== String(fv)) return false;
+    if (q && !`${a.label} ${a.group_name} ${a.status}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function updateCopyCookieSummary() {
+  const all = state?.accounts || [];
+  const chosen = all.filter((a) => copySelectedIds.has(Number(a.id)));
+  const cnt = chosen.length;
+  setTxt("copySelectedSummary", `${cnt} account${cnt === 1 ? "" : "s"} selected`);
+  const copyBtn = document.getElementById("btnCopyCookiesRun");
+  const dlBtn = document.getElementById("btnDownloadCookiesTxt");
+  if (copyBtn) copyBtn.disabled = cnt === 0;
+  if (dlBtn) dlBtn.disabled = cnt === 0;
+
+  const notice = document.getElementById("copyPwNotice");
+  if (notice) {
+    if (copyCookieFormat === "usn_pw_cookie") {
+      const noPw = chosen.filter((a) => !a.has_password).length;
+      if (cnt > 0 && noPw > 0) {
+        notice.textContent = `Catatan: ${noPw}/${cnt} akun terpilih di-import tanpa password (akan terformat usn::cookie). Import baru dengan usn:pw:cookie otomatis menyimpan password terenkripsi.`;
+      } else {
+        notice.textContent = "Format baris: username:password:cookie";
+      }
+    } else {
+      notice.textContent = "Format baris: hanya .ROBLOSECURITY cookie";
+    }
+  }
+}
+
+function toggleCopyAccountId(aid, checked) {
+  const id = Number(aid);
+  if (checked) copySelectedIds.add(id);
+  else copySelectedIds.delete(id);
+  const row = document.querySelector(`#copyCookiesList .nf-copy-row[data-aid="${id}"]`);
+  if (row) row.classList.toggle("selected", checked);
+  updateCopyCookieSummary();
+}
+
+function copyCookiesSelectVisible(selectAll) {
+  const vis = getVisibleCopyAccounts();
+  for (const a of vis) {
+    if (selectAll) copySelectedIds.add(Number(a.id));
+    else copySelectedIds.delete(Number(a.id));
+  }
+  renderCopyCookiesList();
+}
+
+function renderCopyCookiesList() {
+  const box = document.getElementById("copyCookiesList");
+  if (!box) return;
+  const vis = getVisibleCopyAccounts();
+  if (vis.length === 0) {
+    box.innerHTML = `<div class="muted-xs" style="text-align:center;padding:24px 12px;">Tidak ada akun yang cocok.</div>`;
+    updateCopyCookieSummary();
+    return;
+  }
+  box.innerHTML = vis
+    .map((a) => {
+      const checked = copySelectedIds.has(Number(a.id));
+      return `
+        <label class="nf-copy-row ${checked ? "selected" : ""}" data-aid="${a.id}">
+          <input type="checkbox" class="nf-sel-cb" ${checked ? "checked" : ""} onchange="toggleCopyAccountId(${a.id}, this.checked)" />
+          <div class="nf-copy-row-main">
+            <strong class="mono">${escHtml(a.label)}</strong>
+            <span class="muted-xs">${escHtml(a.vault_name || a.group_name)}</span>
+          </div>
+          <div class="nf-copy-row-badges">
+            ${a.has_password ? `<span class="nf-pw-pill mono" title="Password tersimpan terenkripsi">pw</span>` : ""}
+            ${renderAccStatusBadge(a, false)}
+          </div>
+        </label>`;
+    })
+    .join("");
+  updateCopyCookieSummary();
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-9999px";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch (_) {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+async function executeCopyCookies(mode = "copy") {
+  const ids = [...copySelectedIds];
+  if (ids.length === 0) return showToast("Pilih minimal 1 akun dulu.", true);
+  const copyBtn = document.getElementById("btnCopyCookiesRun");
+  const dlBtn = document.getElementById("btnDownloadCookiesTxt");
+  if (copyBtn) copyBtn.disabled = true;
+  if (dlBtn) dlBtn.disabled = true;
+  try {
+    const res = await api("/api/accounts/export-cookies", {
+      method: "POST",
+      body: JSON.stringify({ account_ids: ids, format: copyCookieFormat }),
+    });
+    const fmtLabel = res.format === "usn_pw_cookie" ? "usn:pw:cookie" : "cookie";
+    if (mode === "download") {
+      const blob = new Blob([res.text + "\n"], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `naathfarm_${res.format === "usn_pw_cookie" ? "usn_pw_cookie" : "cookies"}_${res.count}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${res.count} account(s) (${fmtLabel}).`);
+      closeCopyCookiesModal();
+    } else {
+      const copied = await copyTextToClipboard(res.text);
+      if (!copied) {
+        showToast("Gagal akses clipboard browser — coba pakai Download .txt.", true);
+        return;
+      }
+      const pwWarn =
+        res.format === "usn_pw_cookie" && res.missing_password > 0
+          ? ` (${res.missing_password} tanpa pw tersimpan)`
+          : "";
+      showToast(`Copied ${res.count} account(s) [${fmtLabel}]${pwWarn}.`);
+      closeCopyCookiesModal();
+    }
+  } catch (err) {
+    showToast(err.message || "Gagal export cookie.", true);
+  } finally {
+    updateCopyCookieSummary();
+  }
+}
+
 function updateImportLineCount() {
   const txt = document.getElementById("bulkCookiesInput")?.value || "";
   const lines = txt.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
@@ -3881,6 +4151,7 @@ function syncBulkSelectionUI() {
             <button type="button" class="btn btn-cyan btn-sm" onclick="bulkActionSelected('start')" ${dis}>▶ Start (${cnt})</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="bulkActionSelected('restart')" ${dis}>↻ Restart (${cnt})</button>
             <button type="button" class="btn btn-danger-ghost btn-sm" onclick="bulkActionSelected('stop')" ${dis}>■ Stop (${cnt})</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="openCopyCookiesModal([...selectedAccountIds])" ${dis}>Copy Cookies</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="clearAccountSelection()" ${dis}>Clear</button>
           </div>`;
       }
@@ -4259,6 +4530,7 @@ function renderVault() {
         </button>
       </td>
       <td class="text-right">
+        <button class="btn-xs btn-ghost" onclick="openCopyCookiesModal([${a.id}])" title="Copy cookie / usn:pw:cookie">Copy</button>
         <button class="btn-xs btn-ghost" onclick="openConsoleModal(${a.id})">Log</button>
         ${
           isRun
@@ -4334,11 +4606,11 @@ async function bulkImportAccounts() {
       method: "POST",
       body: JSON.stringify({ raw_lines, group_name, vault_id, is_spare }),
     });
-    document.getElementById("bulkCookiesInput").value = "";
-    updateImportLineCount();
+    clearImportTextarea();
     closeImportAccountsModal();
     const resInfo = res.resolved_usernames ? ` (${res.resolved_usernames} Roblox usernames resolved)` : "";
-    showToast(`Imported ${res.added} accounts into '${group_name}'${resInfo}.`);
+    const pwInfo = res.saved_passwords ? ` · ${res.saved_passwords} passwords saved` : "";
+    showToast(`Imported ${res.added} accounts into '${group_name}'${resInfo}${pwInfo}.`);
     await refreshOnce();
   } catch (err) {
     showToast(err.message, true);

@@ -188,6 +188,7 @@ def init_db() -> None:
                 label TEXT NOT NULL,
                 group_name TEXT NOT NULL DEFAULT 'Default',
                 encrypted_cookie TEXT NOT NULL,
+                encrypted_password TEXT NOT NULL DEFAULT '',
                 cookie_fp TEXT NOT NULL,
                 is_spare INTEGER NOT NULL DEFAULT 0,
                 is_demo INTEGER NOT NULL DEFAULT 0,
@@ -343,6 +344,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE accounts ADD COLUMN proxy_session_salt TEXT NOT NULL DEFAULT 's1'")
         if "user_id" not in acc_cols:
             conn.execute("ALTER TABLE accounts ADD COLUMN user_id INTEGER")
+        if "encrypted_password" not in acc_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN encrypted_password TEXT NOT NULL DEFAULT ''")
 
         game_cols = {r["name"] for r in conn.execute("PRAGMA table_info(games)").fetchall()}
         if "enabled" not in game_cols:
@@ -521,6 +524,7 @@ def list_accounts(user_id: int | None = None) -> list[dict[str, Any]]:
             f"""
             SELECT
                 a.id, a.user_id, a.label, a.group_name, a.vault_id, a.assigned_proxy_id, a.cookie_fp, a.is_spare, a.is_demo,
+                CASE WHEN COALESCE(a.encrypted_password, '') != '' THEN 1 ELSE 0 END AS has_password,
                 a.status, a.last_error, a.profile_id, a.created_at, a.updated_at,
                 COALESCE(v.name, a.group_name) AS vault_name,
                 COALESCE(v.proxy_mode, 'smart') AS vault_proxy_mode,
@@ -556,6 +560,7 @@ def list_accounts(user_id: int | None = None) -> list[dict[str, Any]]:
             d = dict(r)
             d["is_spare"] = bool(d["is_spare"])
             d["is_demo"] = bool(d["is_demo"])
+            d["has_password"] = bool(d.get("has_password", 0))
             try:
                 d["extra"] = json.loads(d.pop("extra_json", "{}"))
             except json.JSONDecodeError:
@@ -579,6 +584,7 @@ def add_account(
     is_demo: bool = False,
     vault_id: int | None = None,
     user_id: int | None = None,
+    encrypted_password: str = "",
 ) -> int:
     now = time.time()
     with get_conn() as conn:
@@ -605,12 +611,12 @@ def add_account(
         cur = conn.execute(
             """
             INSERT INTO accounts (
-                user_id, label, group_name, vault_id, encrypted_cookie, cookie_fp,
+                user_id, label, group_name, vault_id, encrypted_cookie, encrypted_password, cookie_fp,
                 is_spare, is_demo, status, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
             """,
-            (uid, label, vname, vid, encrypted_cookie, cookie_fp, int(is_spare), int(is_demo), now, now),
+            (uid, label, vname, vid, encrypted_cookie, encrypted_password or "", cookie_fp, int(is_spare), int(is_demo), now, now),
         )
         acc_id = cur.lastrowid
         conn.execute(

@@ -270,6 +270,7 @@ class AccountCreate(BaseModel):
     group_name: str = Field(default="Default", max_length=40)
     vault_id: int | None = None
     cookie: str = Field(min_length=5)
+    password: str = Field(default="", max_length=256)
     is_spare: bool = False
 
 
@@ -278,6 +279,11 @@ class AccountBulkImport(BaseModel):
     group_name: str = Field(default="Default", max_length=40)
     vault_id: int | None = None
     is_spare: bool = False
+
+
+class AccountCookieExport(BaseModel):
+    account_ids: list[int] = Field(min_length=1, max_length=500)
+    format: str = Field(default="cookie", max_length=24)
 
 
 class AccountPatch(BaseModel):
@@ -990,11 +996,13 @@ async def create_account(payload: AccountCreate, request: Request):
             label = uname
             resolved_uid = r_uid
     enc = vault.encrypt(payload.cookie)
+    enc_pw = vault.encrypt(payload.password.strip()) if payload.password.strip() else ""
     fp = vault.fingerprint(payload.cookie)
     aid = db.add_account(
         label=label or f"user_{fp[:6]}",
         group_name=payload.group_name.strip() or "Default",
         encrypted_cookie=enc,
+        encrypted_password=enc_pw,
         cookie_fp=fp,
         is_spare=payload.is_spare,
         vault_id=payload.vault_id,
@@ -1006,9 +1014,9 @@ async def create_account(payload: AccountCreate, request: Request):
     return {"id": aid, "label": label, "cookie_fp": fp}
 
 
-def parse_account_line(raw_line: str) -> tuple[str | None, str] | None:
+def parse_account_line(raw_line: str) -> tuple[str | None, str | None, str] | None:
     """Parse flexible formats: `cookie`, `usn:cookie`, `usn:pw:cookie`, or `usn|pw|cookie`.
-    Returns `(explicit_label_or_None, cookie)` so cookie-only lines resolve the real Roblox username."""
+    Returns `(explicit_label_or_None, password_or_None, cookie)` so cookie-only lines resolve the real Roblox username."""
     line = raw_line.strip()
     if not line or line.startswith("#"):
         return None
@@ -1020,25 +1028,31 @@ def parse_account_line(raw_line: str) -> tuple[str | None, str] | None:
         cookie = line[idx:].strip()
         prefix = line[:idx].rstrip(":|;,\t ")
         if not prefix:
-            return None, cookie
+            return None, None, cookie
         sep = ":" if ":" in prefix else ("|" if "|" in prefix else (";" if ";" in prefix else None))
-        label = prefix.split(sep, 1)[0].strip() if sep else prefix.strip()
-        return (label[:64] if label else None), cookie
+        if sep:
+            parts = prefix.split(sep, 1)
+            label = parts[0].strip()
+            pw = parts[1].strip() if len(parts) > 1 else ""
+            return (label[:64] if label else None), (pw[:256] if pw else None), cookie
+        label = prefix.strip()
+        return (label[:64] if label else None), None, cookie
 
     # 2. Cookie without `_|WARNING:` marker: support `cookie`, `usn:cookie`, `usn:pw:cookie`
     sep = ":" if ":" in line else ("|" if "|" in line else (";" if ";" in line else None))
     if sep:
         parts = [p.strip() for p in line.split(sep) if p.strip()]
         if len(parts) == 1:
-            return None, parts[0]
+            return None, None, parts[0]
         if len(parts) == 2:
-            return parts[0][:64], parts[1]
-        # 3+ parts (e.g. usn:pw:cookie) -> first is username, last is cookie, middle password ignored
-        return parts[0][:64], parts[-1]
+            return parts[0][:64], None, parts[1]
+        # 3+ parts (e.g. usn:pw:cookie) -> first is username, middle is password, last is cookie
+        pw = sep.join(parts[1:-1]).strip()
+        return parts[0][:64], (pw[:256] if pw else None), parts[-1]
 
     if len(line) < 8:
         return None
-    return None, line
+    return None, None, line
 
 
 @app.post("/api/accounts/bulk")
@@ -1048,15 +1062,15 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
     if payload.vault_id is not None:
         _check_vault_access(user, db.get_vault(payload.vault_id))
 
-    parsed_rows: list[tuple[str | None, str]] = []
+    parsed_rows: list[tuple[str | None, str | None, str]] = []
     for raw in payload.raw_lines.splitlines():
         parsed = parse_account_line(raw)
         if not parsed:
             continue
-        label, cookie = parsed
+        label, password, cookie = parsed
         if len(cookie) < 5:
             continue
-        parsed_rows.append((label, cookie))
+        parsed_rows.append((label, password, cookie))
 
     if not parsed_rows:
         raise HTTPException(status_code=400, detail="No valid cookie lines found.")
@@ -1064,27 +1078,32 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
     # Resolve real Roblox usernames concurrently for cookie-only lines
     sem = asyncio.Semaphore(16)
 
-    async def _resolve_row(label: str | None, cookie: str) -> tuple[str, str, int | None, bool]:
+    async def _resolve_row(label: str | None, password: str | None, cookie: str) -> tuple[str, str | None, str, int | None, bool]:
         if label:
-            return label, cookie, None, False
+            return label, password, cookie, None, False
         async with sem:
             uname, r_uid = await asyncio.to_thread(resolve_roblox_username_from_cookie, cookie)
         if uname:
-            return uname, cookie, r_uid, True
+            return uname, password, cookie, r_uid, True
         fp = vault.fingerprint(cookie)
-        return f"user_{fp[:6]}", cookie, None, False
+        return f"user_{fp[:6]}", password, cookie, None, False
 
-    resolved = await asyncio.gather(*(_resolve_row(lbl, ck) for lbl, ck in parsed_rows))
+    resolved = await asyncio.gather(*(_resolve_row(lbl, pw, ck) for lbl, pw, ck in parsed_rows))
 
     added = 0
     resolved_names = 0
-    for label, cookie, r_uid, was_valid in resolved:
+    saved_passwords = 0
+    for label, password, cookie, r_uid, was_valid in resolved:
         enc = vault.encrypt(cookie)
+        enc_pw = vault.encrypt(password) if password else ""
+        if enc_pw:
+            saved_passwords += 1
         fp = vault.fingerprint(cookie)
         aid = db.add_account(
             label=label,
             group_name=payload.group_name.strip() or "Default",
             encrypted_cookie=enc,
+            encrypted_password=enc_pw,
             cookie_fp=fp,
             is_spare=payload.is_spare,
             vault_id=payload.vault_id,
@@ -1096,7 +1115,69 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request):
         added += 1
 
     fleet.push_event("success", f"Imported {added} accounts ({resolved_names} Roblox usernames resolved).")
-    return {"added": added, "resolved_usernames": resolved_names}
+    return {"added": added, "resolved_usernames": resolved_names, "saved_passwords": saved_passwords}
+
+
+@app.post("/api/accounts/export-cookies")
+async def export_account_cookies(payload: AccountCookieExport, request: Request):
+    """Export decrypted cookies (cookie only or usn:pw:cookie) strictly for accounts owned by the authenticated caller."""
+    user = _require_user(request)
+    fmt = "usn_pw_cookie" if payload.format in ("usn_pw_cookie", "usn:pw:cookie") else "cookie"
+
+    seen: set[int] = set()
+    lines: list[str] = []
+    missing_password = 0
+    skipped = 0
+
+    for raw_id in payload.account_ids:
+        aid = int(raw_id)
+        if aid in seen:
+            continue
+        seen.add(aid)
+        acc = db.get_account_with_secret(aid)
+        if not acc:
+            skipped += 1
+            continue
+        _check_account_access(user, acc)
+        enc_ck = str(acc.get("encrypted_cookie") or "")
+        if not enc_ck or enc_ck == "REMOTE_MANAGED":
+            skipped += 1
+            continue
+        try:
+            cookie = vault.decrypt(enc_ck).strip()
+        except Exception:
+            skipped += 1
+            continue
+        if not cookie:
+            skipped += 1
+            continue
+
+        if fmt == "usn_pw_cookie":
+            enc_pw = str(acc.get("encrypted_password") or "")
+            pw = ""
+            if enc_pw:
+                try:
+                    pw = vault.decrypt(enc_pw).strip()
+                except Exception:
+                    pw = ""
+            if not pw:
+                missing_password += 1
+            label = str(acc.get("label") or "").strip()
+            lines.append(f"{label}:{pw}:{cookie}")
+        else:
+            lines.append(cookie)
+
+    if not lines:
+        raise HTTPException(status_code=400, detail="Tidak ada cookie valid yang bisa di-copy dari akun terpilih.")
+
+    return {
+        "ok": True,
+        "format": fmt,
+        "count": len(lines),
+        "missing_password": missing_password,
+        "skipped": skipped,
+        "text": "\n".join(lines),
+    }
 
 
 @app.patch("/api/accounts/{account_id}")
