@@ -83,8 +83,8 @@ end
 _regList("Rare", "bamboo,blossom,boar,brawler,butterfly,checker,cook,hunter,marksman,namek,rctdoc,sand,scarlet,slinger,sunblade,thunder,tide,twilight")
 _regList("Epic", "archer,assassin,captain,cherry,clay,cleaver,crow,diamond,firefist,flamepillar,frost,gemmaster,masked,paladin,prince,reaper,reindeer,rocket,sealer,skydragon,slayer,sniper,spirit,surgeon,swords3,titan")
 _regList("Legendary", "archdevil,avenger,bald,braid,chise,curse,dragonsaint,flame,fox,goddess,golden,gunner,light,limitless,redhair,rejector,rubber,scientist,shieldhero,spiky,tyrant,valkyrie,warlord,watergod,witch,wolf")
-_regList("Mythic", "antimagic,ashknight,elias,firefoot,flamemask,hawk,herohunter,knight,overseer,pride,shadow,sorcerer,swordsman,tempest,windspirit")
-_regList("Secret", "despair,finalmoonfang,herox,lioness,moonfang")
+_regList("Mythic", "antimagic,ashknight,crimsonhound,elias,firefoot,flamemask,hawk,herohunter,knight,overseer,pride,sawtooth,shadow,sorcerer,swordsman,tempest,windspirit")
+_regList("Secret", "contractqueen,despair,finalmoonfang,herox,lioness,moonfang")
 _regList("Divine", "soulking")
 
 local RARITY_RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Secret = 7, Divine = 8 }
@@ -159,7 +159,7 @@ local HERO_ELEM = {
     goddess = "light", light = "light", limitless = "light", paladin = "light", redhair = "light", rejector = "light", sealer = "light", sniper = "light", spiky = "light",
     antimagic = "dark", archdevil = "dark", avenger = "dark", curse = "dark", hawk = "dark", moonfang = "dark", overseer = "dark", shadow = "dark", shieldhero = "dark", sorcerer = "dark", swordsman = "dark", tyrant = "dark", valkyrie = "dark", warlord = "dark", wolf = "dark",
     checker = "fire", firefoot = "fire", flamemask = "fire", flamepillar = "fire", lioness = "fire", pride = "fire", sunblade = "fire",
-    frost = "water", namek = "water", slayer = "water", tempest = "water", watergod = "water",
+    contractqueen = "water", crimsonhound = "water", frost = "water", namek = "water", sawtooth = "water", slayer = "water", tempest = "water", watergod = "water",
     blossom = "nature", captain = "nature", chise = "nature", elias = "nature", reindeer = "nature", windspirit = "nature",
 }
 
@@ -174,6 +174,7 @@ local TEAMUP_COMBOS = {
     { a = "hawk",       b = "swordsman",  debuff = "armorbreak", bonus = 23000, name = "Band of the Hawk" },
     { a = "firefoot",   b = "ashknight",  debuff = "slow",       bonus = 22500, name = "Brothers of the Flame" },
     { a = "sorcerer",   b = "overseer",   debuff = "tank",       bonus = 21500, name = "Supreme Being & Overseer" },
+    { a = "sawtooth",   b = "crimsonhound", debuff = "bleed",    bonus = 22000, name = "Two Strays" },
     { a = "herohunter", b = "bald",       debuff = "weaken",     bonus = 16000, name = "Hero and Monster" },
     { a = "elias",      b = "chise",      debuff = "sustain",    bonus = 13000, name = "Magus and Bride" },
 }
@@ -3185,11 +3186,59 @@ local function setSummonActivity(txt)
     end
 end
 
-local function invokeRollFast(pullSize, bannerArg)
+local function normalizeSummonTier(raw)
+    local t = tostring(raw or "normal"):lower()
+    if t == "gold" or t == "diamond" then return t end
+    return "normal"
+end
+
+local function getSummonCost(pullSize, bannerArg, tierArg)
+    local b = tostring(bannerArg or "standard"):lower()
+    local t = normalizeSummonTier(tierArg)
+    local base = (b == "queenshounds") and 1000 or 100
+    local mult = (t == "diamond") and 75 or ((t == "gold") and 15 or 1)
+    return base * mult * (tonumber(pullSize) or 10)
+end
+
+local function getSummonWait(pullSize)
+    return ((tonumber(pullSize) or 10) >= 50) and 2.12 or 1.12
+end
+
+local function getRequestedPullSize()
+    local pref = tostring(O.summonSize or "x50"):lower()
+    if pref == "x1" then return 1 end
+    if pref == "x10" then return 10 end
+    return 50
+end
+
+local function ensureWornGearUp5(data)
+    if not F.autoUpgradeGear then return end
+    local gTbl = rawget(data, "gear")
+    local eTbl = rawget(data, "equip")
+    if type(gTbl) ~= "table" or type(eTbl) ~= "table" then return end
+    for _, hid in ipairs(getTeamArray(data)) do
+        local slots = eTbl[hid]
+        if type(slots) == "table" then
+            for _, gid in pairs(slots) do
+                local gv = gTbl[gid]
+                if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 and (tonumber(gv.l) or 0) < 5 then
+                    doGearAndBlacksmith(data)
+                    return
+                end
+            end
+        end
+    end
+end
+
+local function invokeRollFast(pullSize, bannerArg, tierArg)
     local ok, res
+    local b = (bannerArg and bannerArg ~= "standard" and #bannerArg > 0) and bannerArg or nil
+    local tier = normalizeSummonTier(tierArg)
     for attempt = 1, 4 do
-        if bannerArg and bannerArg ~= "standard" and #bannerArg > 0 then
-            ok, res = safeInvoke("Roll", pullSize, bannerArg)
+        if tier ~= "normal" then
+            ok, res = safeInvoke("Roll", pullSize, b, tier)
+        elseif b then
+            ok, res = safeInvoke("Roll", pullSize, b, "normal")
         else
             ok, res = safeInvoke("Roll", pullSize)
         end
@@ -3198,7 +3247,7 @@ local function invokeRollFast(pullSize, bannerArg)
         end
         local msg = (type(res) == "table" and res.msg) and tostring(res.msg):lower() or ""
         if attempt < 4 and (msg:find("fast") or msg:find("wait") or msg:find("second")) then
-            task.wait(0.38)
+            task.wait(0.45)
         else
             return false, res
         end
@@ -3226,8 +3275,10 @@ local function doSummonStep(data)
     local targetPwr = tonumber(T.summonUntilPower) or 0
     local budget = tonumber(T.summonBudget) or 0
     local curPwr = getCurrentPower(data)
-    local banner = tostring(O.summonBanner or "standard")
-    local sniperOn = (F.smartBannerSniper == true)
+    local banner = tostring(O.summonBanner or "standard"):lower()
+    local tier = normalizeSummonTier(O.summonTier)
+    local tierTag = (tier ~= "normal") and (" [" .. tier:upper() .. "]") or ""
+    local sniperOn = (F.smartBannerSniper == true) and (banner == "standard")
 
     if sniperOn and tostring(O.targetMythicCombo or "") == "dark_light_any" then
         local dlCount = countOwnedDarkLightLegPlus(data)
@@ -3239,10 +3290,10 @@ local function doSummonStep(data)
                 local curGems = tonumber(rawget(data, "gems")) or gems
                 local avail = curGems - keep
                 local pullSize = (avail >= 5000) and 50 or 10
-                local minCost = (pullSize == 50) and 5000 or 1000
+                local minCost = getSummonCost(pullSize, "standard", "normal")
                 if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
                 setSummonActivity("Early Summon x" .. pullSize .. " (DL " .. dlCount .. "/4)")
-                local ok, res = invokeRollFast(pullSize, nil)
+                local ok, res = invokeRollFast(pullSize, nil, "normal")
                 if not ok then
                     logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) paused -> " .. serializeShort(res))
                     task.wait(0.55)
@@ -3255,7 +3306,7 @@ local function doSummonStep(data)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", DL=" .. dlCount .. "/4) #" .. burst .. " OK")
                 end
-                task.wait(1.12)
+                task.wait(getSummonWait(pullSize))
             end
             if didEarly then
                 syncBestTeam(data)
@@ -3264,50 +3315,32 @@ local function doSummonStep(data)
             return
         end
 
-        -- Ensure worn Epic+ gears get upgraded to +5 with Gems FIRST before dumping Gems into Dark/Light banner!
-        local needsGearUp5 = false
-        if F.autoUpgradeGear then
-            local gTbl = rawget(data, "gear")
-            local eTbl = rawget(data, "equip")
-            if type(gTbl) == "table" and type(eTbl) == "table" then
-                for _, hid in ipairs(getTeamArray(data)) do
-                    local slots = eTbl[hid]
-                    if type(slots) == "table" then
-                        for _, gid in pairs(slots) do
-                            local gv = gTbl[gid]
-                            if type(gv) == "table" and (tonumber(gv.r) or 1) >= 3 and (tonumber(gv.l) or 0) < 5 then
-                                needsGearUp5 = true
-                                break
-                            end
-                        end
-                    end
-                    if needsGearUp5 then break end
-                end
-            end
-        end
-        if needsGearUp5 then
-            doGearAndBlacksmith(data)
-            gems = tonumber(rawget(data, "gems")) or gems
-        end
+        ensureWornGearUp5(data)
+        gems = tonumber(rawget(data, "gems")) or gems
 
         local feat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
         local featNext = tostring(RS:GetAttribute("FeaturedNext") or ""):lower()
+        local reqSize = getRequestedPullSize()
+        local minUnitCost = getSummonCost((reqSize == 1) and 1 or 10, "standard", tier)
         if #feat > 0 and isDarkLightElem(feat) then
-            if gems - keep >= 1000 and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or LOOP.spentGems < budget) then
+            if gems - keep >= minUnitCost and (targetPwr <= 0 or curPwr < targetPwr) and (budget <= 0 or LOOP.spentGems < budget) then
                 local didAny = false
                 for burst = 1, 40 do
                     local curGems = tonumber(rawget(data, "gems")) or gems
                     local avail = curGems - keep
-                    if avail < 1000 then break end
+                    if avail < minUnitCost then break end
                     if budget > 0 and LOOP.spentGems >= budget then break end
                     local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                     if liveFeat ~= feat then break end
-                    local pSize = (avail >= 5000) and 50 or 10
-                    local pCost = (pSize == 50) and 5000 or 1000
-                    setSummonActivity("DL Banner x" .. pSize .. " (" .. prettyName(feat) .. ")")
-                    local ok, res = invokeRollFast(pSize, nil)
+                    local cost50 = getSummonCost(50, "standard", tier)
+                    local cost10 = getSummonCost(10, "standard", tier)
+                    local pSize = (reqSize == 50 and avail >= cost50) and 50 or ((reqSize >= 10 and avail >= cost10) and 10 or 1)
+                    local pCost = getSummonCost(pSize, "standard", tier)
+                    if avail < pCost then break end
+                    setSummonActivity("DL Banner x" .. pSize .. tierTag .. " (" .. prettyName(feat) .. ")")
+                    local ok, res = invokeRollFast(pSize, nil, tier)
                     if not ok then
-                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") paused -> " .. serializeShort(res))
+                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. "," .. tier .. ") paused -> " .. serializeShort(res))
                         task.wait(0.55)
                         break
                     end
@@ -3316,9 +3349,9 @@ local function doSummonStep(data)
                     didAny = true
                     markNewSummonedSecrets(data, res)
                     if burst == 1 or burst % 10 == 0 then
-                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. ") #" .. burst .. " OK")
+                        logBot("DL Banner Roll(" .. pSize .. "," .. feat .. "," .. tier .. ") #" .. burst .. " OK")
                     end
-                    task.wait(1.12)
+                    task.wait(getSummonWait(pSize))
                 end
                 if didAny then
                     syncBestTeam(data)
@@ -3362,10 +3395,10 @@ local function doSummonStep(data)
                 local curGems = tonumber(rawget(data, "gems")) or gems
                 local avail = curGems - keep
                 local pullSize = (avail >= 5000) and 50 or 10
-                local minCost = (pullSize == 50) and 5000 or 1000
+                local minCost = getSummonCost(pullSize, "standard", "normal")
                 if avail < minCost or (budget > 0 and LOOP.spentGems >= budget) then break end
                 setSummonActivity("Early Summon x" .. pullSize)
-                local ok, res = invokeRollFast(pullSize, nil)
+                local ok, res = invokeRollFast(pullSize, nil, "normal")
                 if not ok then
                     task.wait(0.55)
                     break
@@ -3377,7 +3410,7 @@ local function doSummonStep(data)
                 if burst == 1 or burst % 5 == 0 then
                     logBot("Early Roll(" .. pullSize .. ", standard) #" .. burst .. " OK")
                 end
-                task.wait(1.12)
+                task.wait(getSummonWait(pullSize))
             end
             if didEarly then syncBestTeam(data) end
         else
@@ -3391,23 +3424,28 @@ local function doSummonStep(data)
                 useBanner = "cloverrivals"
                 activeTarget = missingSet["antimagic"] and "antimagic" or "windspirit"
             end
-            if useBanner and gems - keep >= 1000 and (budget <= 0 or LOOP.spentGems < budget) then
+            local reqSize = getRequestedPullSize()
+            local minUnitCost = useBanner and getSummonCost((reqSize == 1) and 1 or 10, useBanner, tier) or 1000
+            if useBanner and gems - keep >= minUnitCost and (budget <= 0 or LOOP.spentGems < budget) then
                 for burst = 1, 40 do
                     local curGems = tonumber(rawget(data, "gems")) or gems
                     local avail = curGems - keep
-                    if avail < 1000 then break end
+                    if avail < minUnitCost then break end
                     if budget > 0 and LOOP.spentGems >= budget then break end
                     if activeTarget and isHeroOwned(data, activeTarget) then break end
                     if useBanner == "standard" then
                         local liveFeat = tostring(RS:GetAttribute("FeaturedMythic") or ""):lower()
                         if liveFeat ~= feat then break end
                     end
-                    local pSize = (avail >= 5000) and 50 or 10
-                    local pCost = (pSize == 50) and 5000 or 1000
-                    setSummonActivity("Sniper x" .. pSize .. " (" .. prettyName(activeTarget or useBanner) .. ")")
-                    local ok, res = invokeRollFast(pSize, useBanner)
+                    local cost50 = getSummonCost(50, useBanner, tier)
+                    local cost10 = getSummonCost(10, useBanner, tier)
+                    local pSize = (reqSize == 50 and avail >= cost50) and 50 or ((reqSize >= 10 and avail >= cost10) and 10 or 1)
+                    local pCost = getSummonCost(pSize, useBanner, tier)
+                    if avail < pCost then break end
+                    setSummonActivity("Sniper x" .. pSize .. tierTag .. " (" .. prettyName(activeTarget or useBanner) .. ")")
+                    local ok, res = invokeRollFast(pSize, useBanner, tier)
                     if not ok then
-                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. ") paused -> " .. serializeShort(res))
+                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. "," .. tier .. ") paused -> " .. serializeShort(res))
                         task.wait(0.55)
                         break
                     end
@@ -3415,9 +3453,9 @@ local function doSummonStep(data)
                     gems = curGems - pCost
                     markNewSummonedSecrets(data, res)
                     if burst == 1 or burst % 10 == 0 then
-                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
+                        logBot("Sniper Roll(" .. pSize .. "," .. useBanner .. "," .. tier .. " -> " .. tostring(activeTarget) .. ") #" .. burst .. " OK")
                     end
-                    task.wait(1.12)
+                    task.wait(getSummonWait(pSize))
                     if activeTarget and (isHeroOwned(data, activeTarget) or rollResultHasHero(res, activeTarget)) then
                         logBot("Banner Sniper HIT! Got " .. tostring(activeTarget) .. " -> stopping pull & equipping combo!")
                         syncBestTeam(data)
@@ -3435,10 +3473,53 @@ local function doSummonStep(data)
         return
     end
 
-    -- Standard non-sniper mode (Normal x50 = 5,000 Gems or x10 = 1,000 Gems)
-    local pullSize = (O.summonSize == "x50" or (isKaitun and gems - keep >= 5000)) and 50 or 10
-    local minCost = (pullSize == 50) and 5000 or 1000
-    local maxBurst = (isKaitunV2 and pullSize == 50) and 30 or 10
+    -- Early-game Standard Normal warm-up for Kaitun accounts before spending on limited/high-tier banners
+    if (isKaitun or isKaitunV2) and (banner ~= "standard" or tier ~= "normal") then
+        local legCnt = countOwnedLegPlus(data)
+        if legCnt < 4 then
+            local didEarly = false
+            for burst = 1, 20 do
+                legCnt = countOwnedLegPlus(data)
+                if legCnt >= 4 then break end
+                local curGems = tonumber(rawget(data, "gems")) or gems
+                local avail = curGems - keep
+                local eSize = (avail >= 5000) and 50 or 10
+                local eCost = getSummonCost(eSize, "standard", "normal")
+                if avail < eCost or (budget > 0 and LOOP.spentGems >= budget) then break end
+                setSummonActivity("Early Standard x" .. eSize .. " (Leg+ " .. legCnt .. "/4)")
+                local ok, res = invokeRollFast(eSize, nil, "normal")
+                if not ok then
+                    logBot("Early Standard Roll(" .. eSize .. ", Leg+=" .. legCnt .. "/4) paused -> " .. serializeShort(res))
+                    task.wait(0.55)
+                    break
+                end
+                LOOP.spentGems += eCost
+                gems = curGems - eCost
+                didEarly = true
+                markNewSummonedSecrets(data, res)
+                if burst == 1 or burst % 5 == 0 then
+                    logBot("Early Standard Roll(" .. eSize .. ", Leg+=" .. legCnt .. "/4 -> target " .. banner .. ") #" .. burst .. " OK")
+                end
+                task.wait(getSummonWait(eSize))
+            end
+            if didEarly then
+                syncBestTeam(data)
+                if isKaitunV2 then doLevelAndAwaken(data) end
+            end
+            return
+        end
+    end
+
+    if isKaitunV2 then
+        ensureWornGearUp5(data)
+        gems = tonumber(rawget(data, "gems")) or gems
+    end
+
+    -- Target banner & tier pull (honors exact Pull Size: x50 / x10 / x1)
+    local pullSize = getRequestedPullSize()
+    local minCost = getSummonCost(pullSize, banner, tier)
+    local waitSec = getSummonWait(pullSize)
+    local maxBurst = (isKaitunV2 and pullSize >= 10) and 25 or 10
     local didAnyPull = false
     for burst = 1, maxBurst do
         local curGems = tonumber(rawget(data, "gems")) or gems
@@ -3446,10 +3527,11 @@ local function doSummonStep(data)
         if curGems - keep < minCost then break end
         if targetPwr > 0 and livePwr >= targetPwr then break end
         if budget > 0 and LOOP.spentGems >= budget then break end
-        setSummonActivity((isKaitunV2 and "Fast Power x" or "Summon x") .. pullSize .. (banner ~= "standard" and (" (" .. banner .. ")") or ""))
-        local ok, res = invokeRollFast(pullSize, banner)
+        local bLbl = (banner ~= "standard") and (" (" .. banner .. ")") or ""
+        setSummonActivity("Summon x" .. pullSize .. tierTag .. bLbl)
+        local ok, res = invokeRollFast(pullSize, banner, tier)
         if not ok then
-            logBot("Roll(" .. pullSize .. "," .. banner .. ") paused -> " .. serializeShort(res))
+            logBot("Roll(" .. pullSize .. "," .. banner .. "," .. tier .. ") paused -> " .. serializeShort(res))
             task.wait(0.55)
             break
         end
@@ -3458,9 +3540,9 @@ local function doSummonStep(data)
         didAnyPull = true
         markNewSummonedSecrets(data, res)
         if burst == 1 or burst % 10 == 0 then
-            logBot("Roll(" .. pullSize .. "," .. banner .. ") #" .. burst .. " OK (pwr=" .. tostring(livePwr) .. ")")
+            logBot("Roll(" .. pullSize .. "," .. banner .. "," .. tier .. ") #" .. burst .. " OK (cost=" .. tostring(minCost) .. ", pwr=" .. tostring(livePwr) .. ")")
         end
-        task.wait(1.12)
+        task.wait(waitSec)
     end
     if didAnyPull then
         syncBestTeam(data)
@@ -3559,7 +3641,8 @@ local function doBattleStep(data, now)
         local kNorm = getHighestCleared(rawget(data, "story"))
         local kHard = getHighestCleared(rawget(data, "storyHard"))
         local w = math.floor(tonumber(rawget(data, "wave")) or 1)
-        local dlCount = countOwnedDarkLightLegPlus(data)
+        local useDlCheck = (F.smartBannerSniper == true) and (tostring(O.summonBanner or "standard"):lower() == "standard") and (tostring(O.targetMythicCombo or "") == "dark_light_any")
+        local dlCount = useDlCheck and countOwnedDarkLightLegPlus(data) or countOwnedLegPlus(data)
         local minPurpleGear, teamHas2PurpleEach = getTeamMinEpicGearCount(data)
         local kv2NeedStory = isKaitunV2 and not (isEndgame and kLv >= 55) and (dlCount < 4 or (F.autoGear and not teamHas2PurpleEach))
         local inStoryFallback = now < BATTLE_STATE.storyFallbackUntil

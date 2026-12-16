@@ -120,6 +120,7 @@ DEFAULT_GAME_SETTINGS = {
         "elemRushBosses": "Puck, Guanyin, Ifrit, Adam, Statue of God",
         "arenaTarget": "Lowest Power",
         "summonBanner": "standard",
+        "summonTier": "normal",
         "summonSize": "x50",
         "targetMythicCombo": "brothers_nazarick",
         "heroMaxEquipRarity": "Any (All Rarities)",

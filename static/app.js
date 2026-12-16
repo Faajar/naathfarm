@@ -4849,6 +4849,7 @@ const GS_PRESETS = {
       raidPartyMode: "Solo",
       arenaTarget: "Lowest Power",
       summonBanner: "standard",
+      summonTier: "normal",
       summonSize: "x50",
       targetMythicCombo: "brothers_nazarick",
       heroMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
@@ -4873,7 +4874,7 @@ const GS_PRESETS = {
   kaitun_v2: {
     label: "Kaitun v2 (Fast Power + Raid)",
     features: {
-      autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: true,
+      autoStory: true, autoHardNightmare: false, autoSummon: true, autoFreeSummon: true, smartBannerSniper: false,
       autoBestTeam: true, autoLevelTeam: true, autoAwaken: true, autoBondFocus: true,
       autoGear: true, autoUnequipAboveCap: true, autoUpgradeGear: true, autoLimitBreakGear: true,
       autoReforgeGear: true, autoCrest: true, autoSalvage: true, smartSalvageLegend: true,
@@ -4883,7 +4884,7 @@ const GS_PRESETS = {
       autoBossRush: false, autoElementalRush: false, autoArena: false,
       autoGuild: true, autoGuildBoss: false, autoTavern: true, autoRamen: true,
       auto2xSpeed: true, keepAutoUltsOn: true, autoWaveStallReset: true,
-      autoRedeemBuiltinCodes: true, useSecretDivine: false, fightSecretBoss: false,
+      autoRedeemBuiltinCodes: true, useSecretDivine: false, keepSummonedSecretInBag: true, fightSecretBoss: false,
     },
     options: {
       mode: "Kaitun v2 (Fast Power)",
@@ -4893,8 +4894,9 @@ const GS_PRESETS = {
       raidDifficulty: "Auto Highest",
       raidPartyMode: "Solo",
       arenaTarget: "Lowest Power",
-      summonBanner: "standard",
-      summonSize: "x50",
+      summonBanner: "queenshounds",
+      summonTier: "normal",
+      summonSize: "x10",
       targetMythicCombo: "dark_light_any",
       heroMaxEquipRarity: "Max Mythic (Keep Secret/Divine Free)",
       gearMaxEquipRarity: "Max Legendary (Keep Mythic+ Free)",
@@ -4941,6 +4943,7 @@ const GS_PRESETS = {
       raidPartyMode: "Solo",
       arenaTarget: "Lowest Power",
       summonBanner: "standard",
+      summonTier: "normal",
       summonSize: "x50",
       targetMythicCombo: "dark_light_any",
       heroMaxEquipRarity: "Any (All Rarities)",
@@ -5151,9 +5154,10 @@ const GS_SCHEMA = {
     { sec: "features", key: "autoFreeSummon", type: "toggle", title: "Auto Free Summon", desc: "Claim free x10 pulls when ready." },
     {
       sec: "options", key: "summonBanner", type: "select", title: "Banner",
-      desc: "Standard or themed banner to pull from.",
+      desc: "Standard or limited banner to pull from.",
       choices: [
-        { value: "standard", label: "Standard Banner" },
+        { value: "standard", label: "Standard Banner (100/pull)" },
+        { value: "queenshounds", label: "The Queen's Hounds (Limited Secret · 1,000/pull)" },
         { value: "goldenage", label: "The Golden Age" },
         { value: "cloverrivals", label: "Clover Rivals" },
         { value: "tempest", label: "Tempest Flames" },
@@ -5162,8 +5166,17 @@ const GS_SCHEMA = {
         { value: "adolla", label: "Origin Flame" },
       ],
     },
-    { sec: "options", key: "summonSize", type: "select", title: "Pull Size", desc: "x50 uses 5,000 Gems per batch.", choices: ["x50", "x10"] },
-    { sec: "features", key: "smartBannerSniper", type: "toggle", title: "Banner Sniper", desc: "Hold Gems until the featured Mythic matches your combo." },
+    {
+      sec: "options", key: "summonTier", type: "select", title: "Summon Tier (Luck)",
+      desc: "Gold (15x pity / 7.5x rates) and Diamond (75x pity / 25x rates) cost more Gems per pull.",
+      choices: [
+        { value: "normal", label: "Normal (1x Cost · Pity 1x)" },
+        { value: "gold", label: "Gold (15x Cost · Pity 15x · 7.5x Rates)" },
+        { value: "diamond", label: "Diamond (75x Cost · Pity 75x · 25x Rates)" },
+      ],
+    },
+    { sec: "options", key: "summonSize", type: "select", title: "Pull Size", desc: "Pull batch count (x50 uses a 2s server cooldown; x10 uses 1s).", choices: ["x50", "x10", "x1"] },
+    { sec: "features", key: "smartBannerSniper", type: "toggle", title: "Banner Sniper", desc: "Hold Gems until the featured Mythic matches your combo (Standard banner only)." },
     {
       sec: "options", key: "targetMythicCombo", type: "select", title: "Target Combo",
       desc: "Mythic pool the sniper waits for before spending Gems.",
