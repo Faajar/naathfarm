@@ -1344,10 +1344,13 @@ end
 local function countOwnedLegPlus(data)
     local owned = data and rawget(data, "owned")
     if type(owned) ~= "table" then return 0 end
+    local maxRnk = F.useSecretDivine and RARITY_RANK.Divine or RARITY_RANK.Mythic
     local cnt = 0
     for hid, entry in pairs(owned) do
         local rnk = RARITY_RANK[getHeroRarity(hid, entry)] or 3
-        if rnk >= RARITY_RANK.Legendary and rnk <= RARITY_RANK.Mythic then cnt += 1 end
+        if rnk >= RARITY_RANK.Legendary and rnk <= maxRnk and not isSummonedSecretLocked(hid) then
+            cnt += 1
+        end
     end
     return cnt
 end
@@ -3474,7 +3477,7 @@ local function doSummonStep(data)
     end
 
     -- Early-game Standard Normal warm-up for Kaitun accounts before spending on limited/high-tier banners
-    if (isKaitun or isKaitunV2) and (banner ~= "standard" or tier ~= "normal") then
+    if (isKaitun or isKaitunV2) and not isEndgame and (banner ~= "standard" or tier ~= "normal") then
         local legCnt = countOwnedLegPlus(data)
         if legCnt < 4 then
             local didEarly = false
@@ -3506,7 +3509,8 @@ local function doSummonStep(data)
                 syncBestTeam(data)
                 if isKaitunV2 then doLevelAndAwaken(data) end
             end
-            return
+            if countOwnedLegPlus(data) < 4 then return end
+            gems = tonumber(rawget(data, "gems")) or gems
         end
     end
 

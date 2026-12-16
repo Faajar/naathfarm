@@ -2177,7 +2177,7 @@ async def update_game_settings_api(payload: dict[str, Any], request: Request, va
     uid = user["id"] if user["id"] > 0 else None
     vid, vname = _validate_vault_scope(vault_id, uid)
     saved = db.save_game_settings(payload, user_id=uid, vault_id=vid)
-    fleet.push_event("success", f"Game Settings disimpan untuk {vname} (aktif saat Start/Restart).")
+    fleet.push_event("success", f"Game Settings disimpan untuk {vname} (auto-apply ~12s ke tab aktif).")
     return saved
 
 
