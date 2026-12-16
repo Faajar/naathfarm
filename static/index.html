@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261216d" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217a" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -416,7 +416,7 @@
             <select id="tsFolderFilter" class="input-sm" onchange="onTsFolderChange()">
               <option value="ALL">All Folders</option>
             </select>
-            <div class="ws-gains-wrap">
+            <div class="ws-gains-wrap" id="tsGainsWrap">
               <span class="muted-xs">Gains</span>
               <div class="ws-seg-toggle" id="tsGainsToggle">
                 <button class="ws-seg-btn" data-win="1h" onclick="setTsGainWindow('1h')">1 h</button>
@@ -426,8 +426,8 @@
           </div>
         </div>
 
-      <!-- 7 Summary Stat Cards -->
-      <div class="ws-kpi-grid">
+      <!-- 7 Summary Stat Cards (Anime Pixel Legends mode) -->
+      <div class="ws-kpi-grid" id="aplKpiGrid">
         <div class="ws-kpi-card" onclick="setTsSort('gems')">
           <div class="ws-kpi-label">Accounts</div>
           <div class="ws-kpi-val mono" id="wsKpiAccounts">0</div>
@@ -462,6 +462,35 @@
           <div class="ws-kpi-label">Mythic+</div>
           <div class="ws-kpi-val mono" id="wsKpiMythic">0</div>
           <div class="ws-kpi-sub mono" id="wsKpiMythicGain">+0 in 24 h</div>
+        </div>
+      </div>
+
+      <!-- Universal / Chop a Tree Summary KPI Cards (shown for non-APL games) -->
+      <div class="ws-kpi-grid uni-kpi-grid hidden" id="uniKpiGrid">
+        <div class="ws-kpi-card active" onclick="setTsSort('status')">
+          <div class="ws-kpi-label" id="uniKpi1Label">Accounts</div>
+          <div class="ws-kpi-val mono" id="uniKpi1Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi1Sub">0 running · 0 stopped</div>
+        </div>
+        <div class="ws-kpi-card" onclick="setTsSort('primary')">
+          <div class="ws-kpi-label" id="uniKpi2Label">Primary Metric</div>
+          <div class="ws-kpi-val mono text-emerald" id="uniKpi2Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi2Sub">Waiting for live stats</div>
+        </div>
+        <div class="ws-kpi-card" onclick="switchUniTab('eggs')">
+          <div class="ws-kpi-label" id="uniKpi3Label">Eggs &amp; Pets</div>
+          <div class="ws-kpi-val mono" style="color:#fbbf24;" id="uniKpi3Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi3Sub">0 unique tracked</div>
+        </div>
+        <div class="ws-kpi-card" onclick="switchUniTab('items')">
+          <div class="ws-kpi-label" id="uniKpi4Label">Fruits &amp; Items</div>
+          <div class="ws-kpi-val mono text-cyan" id="uniKpi4Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi4Sub">0 types held</div>
+        </div>
+        <div class="ws-kpi-card" onclick="setTsSort('uptime')">
+          <div class="ws-kpi-label" id="uniKpi5Label">Active Folders &amp; Uptime</div>
+          <div class="ws-kpi-val mono" id="uniKpi5Val">0</div>
+          <div class="ws-kpi-sub mono" id="uniKpi5Sub">Avg uptime 0m</div>
         </div>
       </div>
 
@@ -585,18 +614,40 @@
         </div>
       </div>
 
-      <!-- Universal Game Panel (shown for any other added Roblox game) -->
-      <div class="card hidden" id="universalGamePanel" style="margin-bottom:20px;">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title" id="uniGameTitle">Game Overview</h2>
-            <p class="card-subtitle" id="uniGameSub">Live stats and items reported by accounts in this game.</p>
+      <!-- Universal / Custom Game Panel (Chop a Tree and Grow an Egg & any other Roblox game) -->
+      <div class="uni-panel hidden" id="universalGamePanel">
+        <div class="uni-panel-head">
+          <div class="uni-panel-title-wrap">
+            <div class="uni-title-row">
+              <span class="nf-vault-dot" id="uniGameDot" style="background:#f59e0b;width:8px;height:8px;"></span>
+              <h2 class="uni-panel-title" id="uniGameTitle">Game Overview</h2>
+              <span class="uni-place-pill mono" id="uniGamePlacePill">Place -</span>
+            </div>
+            <p class="uni-panel-sub" id="uniGameSub">Live stats, eggs, fruits, and inventory reported by accounts in this game.</p>
           </div>
-          <div class="btn-group">
+          <div class="uni-panel-actions">
+            <div class="uni-search-wrap">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input type="text" id="uniSearchInput" class="uni-search-input" placeholder="Search stats, eggs, items..." oninput="renderTrackStatsView()" />
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnUniStartFolder" onclick="startSelectedGameFolder()" style="display:none;">Start Folder</button>
             <button class="btn btn-ghost btn-sm" onclick="openVaultModal()">+ New Folder</button>
           </div>
         </div>
-        <div id="uniItemsGrid" class="nf-uni-grid"></div>
+
+        <div class="uni-tab-bar" id="uniTabBar">
+          <button type="button" class="uni-tab-btn active" data-unitab="overview" onclick="switchUniTab('overview')">Overview <span class="tab-pill" id="uniTabBadgeOverview">0</span></button>
+          <button type="button" class="uni-tab-btn" data-unitab="eggs" onclick="switchUniTab('eggs')" id="uniTabBtnEggs">Eggs &amp; Pets <span class="tab-pill" id="uniTabBadgeEggs">0</span></button>
+          <button type="button" class="uni-tab-btn" data-unitab="items" onclick="switchUniTab('items')" id="uniTabBtnItems">Fruits &amp; Bag <span class="tab-pill" id="uniTabBadgeItems">0</span></button>
+          <button type="button" class="uni-tab-btn" data-unitab="resources" onclick="switchUniTab('resources')">Resources <span class="tab-pill" id="uniTabBadgeRes">0</span></button>
+        </div>
+
+        <div id="uniPanelBody" class="uni-panel-body"></div>
+
+        <div class="uni-panel-foot">
+          <span id="uniFooterLeft" class="mono">0 accounts · 0 tracked metrics</span>
+          <span id="uniFooterRight" class="mono">Universal TrackStats</span>
+        </div>
       </div>
 
       <!-- Segmented Accounts | Items Table Section -->
@@ -627,7 +678,7 @@
         <div class="table-wrap" id="tsAccountsTableWrap">
           <table class="data-table">
             <thead>
-              <tr>
+              <tr id="tsAccountsHeadRow">
                 <th style="width:36px;text-align:center;"><input type="checkbox" class="nf-sel-cb" id="tsSelectAllCb" onchange="toggleSelectAllVisible('results', this.checked)" title="Select All Visible" /></th>
                 <th>Account</th>
                 <th>Gems &amp; Rate</th>
@@ -1890,6 +1941,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261216d"></script>
+  <script src="/static/app.js?v=20261217a"></script>
 </body>
 </html>
