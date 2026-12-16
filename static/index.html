@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261217g" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217h" />
 </head>
 <body>
   <!-- ==================== FULL-SCREEN AUTH OVERLAY (LOGIN / REGISTER / OWNER SETUP) ==================== -->
@@ -805,7 +805,7 @@
         <div class="gs-head-left">
           <div class="gs-title-row">
             <h1 class="ws-ts-title">Game Settings</h1>
-            <span class="gs-game-tag">Anime Pixel Legends</span>
+            <span class="gs-game-tag" id="gsGameTag">Anime Pixel Legends</span>
             <button type="button" id="gsChangedBadge" class="gs-changed-badge hidden" onclick="toggleGsChangedOnly()" title="Filter modified settings only">0 modified</button>
           </div>
           <p class="ws-ts-sub" id="gsScopeSub">Applies to all folders without custom settings.</p>
@@ -831,6 +831,21 @@
         <button type="button" class="gs-preset-pill" data-preset="fast_level" onclick="applyGsPreset('fast_level')" title="Infinity wave leveling">Fast Level</button>
         <button type="button" class="gs-preset-pill" data-preset="trade_farmer" onclick="applyGsPreset('trade_farmer')" title="Cap gear at Legend to keep Mythic+ free">Trade Farmer</button>
         <button type="button" class="gs-preset-pill" data-preset="balanced" onclick="applyGsPreset('balanced')" title="All modes enabled">Balanced</button>
+      </div>
+
+      <!-- Owner-Only Active Script Quick-Bar (hidden from regular users) -->
+      <div class="gs-owner-script-bar nf-owner-nav hidden" id="gsOwnerScriptBar">
+        <div class="gs-osb-left">
+          <span class="nf-owner-tag">OWNER</span>
+          <span class="gs-osb-lbl">Active Script</span>
+          <span class="gs-osb-scope mono" id="gsOwnerScriptScope">Default Profile</span>
+          <span class="gs-osb-badge hidden" id="gsOwnerScriptOverrideBadge">Custom</span>
+        </div>
+        <div class="gs-osb-right">
+          <select id="gsQuickScriptSelect" class="input-sm gs-script-select" title="Select script for this folder or default profile"></select>
+          <button type="button" class="btn btn-cyan btn-sm" onclick="applyGsQuickScript()">Apply</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="switchGsSection('scripts')">Manage Scripts</button>
+        </div>
       </div>
 
       <div class="gs-layout">
@@ -866,6 +881,11 @@
             </button>
             <button class="gs-nav-btn" data-sec="auction" onclick="switchGsSection('auction')">
               <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m14 13-7.5 7.5c-.83.83-2.17.83-3 0 0 0 0 0 0 0a2.12 2.12 0 0 1 0-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></svg>Auction House</span>
+            </button>
+            <div class="gs-nav-sep nf-owner-nav hidden" id="gsNavOwnerSep"></div>
+            <button class="gs-nav-btn nf-owner-nav hidden" id="gsNavScripts" data-sec="scripts" onclick="switchGsSection('scripts')">
+              <span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>Scripts</span>
+              <span class="nf-owner-tag">OWNER</span>
             </button>
           </nav>
         </aside>
@@ -2068,6 +2088,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/static/app.js?v=20261217g"></script>
+  <script src="/static/app.js?v=20261217h"></script>
 </body>
 </html>

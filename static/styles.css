@@ -3851,6 +3851,165 @@ select option {
 }
 .gs-scope-link:hover { color: var(--text); }
 
+/* Owner-only Scripts Bar & Studio inside Game Settings */
+.gs-owner-script-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+.gs-osb-left,
+.gs-osb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gs-osb-lbl {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.gs-osb-scope {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.gs-osb-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+.gs-script-select {
+  min-width: 240px;
+  max-width: 340px;
+  background-color: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  color-scheme: dark;
+}
+.gs-nav-sep {
+  height: 1px;
+  margin: 8px 6px;
+  background: var(--border);
+}
+.gs-sc-assign-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gs-sc-lib-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.gs-sc-list {
+  display: flex;
+  flex-direction: column;
+}
+.gs-sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  transition: background 0.12s ease;
+}
+.gs-sc-row:last-child { border-bottom: none; }
+.gs-sc-row:hover { background: rgba(255, 255, 255, 0.02); }
+.gs-sc-row.active { background: rgba(16, 185, 129, 0.05); }
+.gs-sc-meta { min-width: 0; flex: 1; }
+.gs-sc-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text);
+}
+.gs-sc-id {
+  font-size: 11px;
+  color: var(--muted);
+}
+.gs-sc-active-pill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+.gs-sc-active-pill.default {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+}
+.gs-sc-desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gs-sc-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.gs-sc-editor {
+  padding: 14px 16px;
+}
+.gs-sc-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.gs-sc-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 220px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1.5;
+  outline: none;
+}
+.gs-sc-textarea:focus {
+  border-color: rgba(16, 185, 129, 0.55);
+}
+.gs-sc-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 720px) {
+  .gs-sc-editor-grid { grid-template-columns: 1fr; }
+  .gs-sc-row { flex-direction: column; align-items: flex-start; }
+}
+
 /* ==================== UNIVERSAL / MULTI-GAME RESULTS PANEL ==================== */
 .uni-kpi-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));

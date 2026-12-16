@@ -363,6 +363,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE vaults ADD COLUMN proxy_mode TEXT NOT NULL DEFAULT 'smart'")
         if "proxy_countries_json" not in vault_cols:
             conn.execute("ALTER TABLE vaults ADD COLUMN proxy_countries_json TEXT NOT NULL DEFAULT '[]'")
+        if "script_id" not in vault_cols:
+            conn.execute("ALTER TABLE vaults ADD COLUMN script_id INTEGER")
         if "user_id" not in vault_cols:
             # Rebuild vaults so UNIQUE is (user_id, name) instead of global name UNIQUE
             conn.execute("PRAGMA foreign_keys = OFF")
@@ -808,8 +810,40 @@ def save_script(name: str, description: str, code: str, script_id: int | None = 
 
 def delete_script(script_id: int) -> bool:
     with get_conn() as conn:
+        conn.execute("UPDATE vaults SET script_id = NULL WHERE script_id = ?", (script_id,))
+        conn.execute("UPDATE profiles SET script_id = NULL WHERE script_id = ?", (script_id,))
         cur = conn.execute("DELETE FROM scripts WHERE id = ?", (script_id,))
         return cur.rowcount > 0
+
+
+def set_profile_script(profile_id: int, script_id: int | None) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE profiles SET script_id = ?, updated_at = ? WHERE id = ?",
+            (int(script_id) if script_id is not None else None, time.time(), int(profile_id)),
+        )
+        return cur.rowcount > 0
+
+
+def set_vault_script(vault_id: int, script_id: int | None) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE vaults SET script_id = ? WHERE id = ?",
+            (int(script_id) if script_id is not None else None, int(vault_id)),
+        )
+        return cur.rowcount > 0
+
+
+def resolve_effective_script_id(vault_id: int | None, fallback_script_id: int | None) -> int | None:
+    """Resolve folder-level Owner script override first, falling back to profile script_id."""
+    if vault_id is not None:
+        with get_conn() as conn:
+            row = conn.execute("SELECT script_id FROM vaults WHERE id = ?", (int(vault_id),)).fetchone()
+            if row and row["script_id"] is not None:
+                sid = int(row["script_id"])
+                if conn.execute("SELECT 1 FROM scripts WHERE id = ?", (sid,)).fetchone():
+                    return sid
+    return int(fallback_script_id) if fallback_script_id is not None else None
 
 
 def list_profiles() -> list[dict[str, Any]]:
@@ -1289,8 +1323,10 @@ def list_vaults(user_id: int | None = None) -> list[dict[str, Any]]:
             SELECT v.*,
                    COALESCE(g.name, 'Universal') AS game_name,
                    COALESCE(g.slug, 'universal') AS game_slug,
+                   COALESCE(g.mode, 'universal') AS game_mode,
                    COALESCE(g.place_id, 0) AS place_id,
                    COALESCE(g.accent, v.color) AS game_accent,
+                   g.default_profile_id AS game_default_profile_id,
                    (SELECT COUNT(*) FROM accounts a WHERE a.vault_id = v.id) AS total_accounts,
                    (SELECT COUNT(*) FROM accounts a WHERE a.vault_id = v.id AND a.status = 'running') AS running_accounts,
                    (SELECT COUNT(*) FROM accounts a WHERE a.vault_id = v.id AND a.status = 'issue') AS issue_accounts

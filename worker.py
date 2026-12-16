@@ -627,16 +627,26 @@ class FleetManager:
         if not profile:
             raise ValueError("Launch profile tidak ditemukan.")
 
+        script_cache: dict[int, dict[str, Any] | None] = {}
+
+        def _get_sc(sid: int | None) -> dict[str, Any] | None:
+            if sid is None:
+                return None
+            sid_i = int(sid)
+            if sid_i not in script_cache:
+                script_cache[sid_i] = db.get_script(sid_i)
+            return script_cache[sid_i]
+
         raw_sc_code = ""
         script_code = ""
         resolved_script_id: int | None = None
         script_hash = ""
         if profile.get("script_id"):
-            sc = db.get_script(profile["script_id"])
+            sc = _get_sc(profile["script_id"])
             if sc:
                 raw_sc_code = sc["code"]
                 resolved_script_id = int(profile["script_id"])
-                script_hash = self.compute_script_hash(raw_sc_code)
+                script_hash = self.compute_script_hash(f"{resolved_script_id}:{raw_sc_code}")
                 script_code = self._settings_luau_header() + "\n" + raw_sc_code
 
         # Distribute accounts by most free RAM (least-loaded VPS balancer, ~0.055 GB projected per tab)
@@ -665,9 +675,13 @@ class FleetManager:
             self._remote_pending_failover.pop(aid, None)
             uid = acc.get("user_id")
             vid = acc.get("vault_id")
+            eff_sid = db.resolve_effective_script_id(vid, profile.get("script_id"))
+            eff_sc = _get_sc(eff_sid)
+            eff_raw_code = eff_sc["code"] if eff_sc else ""
+            eff_hash = self.compute_script_hash(f"{eff_sid}:{eff_raw_code}") if (eff_sid is not None and eff_raw_code) else ""
             acc_script = (
-                self._settings_luau_header(user_id=uid, vault_id=vid) + "\n" + raw_sc_code
-                if raw_sc_code
+                self._settings_luau_header(user_id=uid, vault_id=vid) + "\n" + eff_raw_code
+                if eff_raw_code
                 else ""
             )
             per_node_jobs[target_node].append(
@@ -680,6 +694,8 @@ class FleetManager:
                     "settings_hash": self.compute_settings_hash(user_id=uid, vault_id=vid),
                     "cookie": plaintext_cookie,
                     "proxy": proxy_url or "",
+                    "script_id": eff_sid,
+                    "script_hash": eff_hash,
                     "script_code": acc_script,
                 }
             )
@@ -1301,7 +1317,7 @@ class FleetManager:
                 script_tag = "custom"
                 resolved_script_id: int | None = None
                 if raw_script_code is None:
-                    script_id = profile.get("script_id")
+                    script_id = db.resolve_effective_script_id(acc.get("vault_id"), profile.get("script_id"))
                     if script_id:
                         script = db.get_script(script_id)
                         if script:
@@ -1676,7 +1692,7 @@ class FleetManager:
             qs = "&".join(qs_parts)
             safe_check_url = f"{base_url}/api/internal/hot/check?{qs}".replace("\\", "\\\\").replace('"', '\\"')
             safe_pull_url = f"{base_url}/api/internal/hot/pull?{qs}".replace("\\", "\\\\").replace('"', '\\"')
-            cur_sv = self.compute_script_hash(code)
+            cur_sv = self.compute_script_hash(f"{int(script_id)}:{code}")
             cur_gv = self.compute_settings_hash(user_id=user_id, vault_id=vault_id)
             hot_block = f'''
     -- Live Zero-Restart Hot-Reload Watcher (polls local panel every 12s for Script & Game Settings updates)

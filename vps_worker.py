@@ -615,15 +615,17 @@ end
 
                 code = str(acc.get("script_code") or profile.get("script_code") or "").strip()
                 if code:
+                    eff_sid = acc.get("script_id") if acc.get("script_id") is not None else profile.get("script_id")
+                    eff_sv = str(acc.get("script_hash") or profile.get("script_hash") or "")
                     wrapped = self._wrap_script_with_local_relay(
                         code,
                         account_id=aid,
                         label=label,
                         group_name=group,
-                        script_id=profile.get("script_id"),
+                        script_id=eff_sid,
                         user_id=acc.get("user_id"),
                         vault_id=acc.get("vault_id"),
-                        cur_sv=str(profile.get("script_hash") or ""),
+                        cur_sv=eff_sv,
                         cur_gv=str(acc.get("settings_hash") or ""),
                     )
                     script_path.write_text(wrapped, encoding="utf-8")

@@ -1041,6 +1041,15 @@ function renderOwnerUi() {
   // Hide Owner-only Scripts & Profiles editing tabs from non-owner members
   document.querySelector('.nav-tab[data-view="scripts"]')?.classList.toggle("hidden", !isOwner);
   document.querySelector('.nav-tab[data-view="profiles"]')?.classList.toggle("hidden", !isOwner);
+  document.getElementById("gsOwnerScriptBar")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("gsNavOwnerSep")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("gsNavScripts")?.classList.toggle("hidden", !isOwner);
+  if (!isOwner && gsSection === "scripts") {
+    gsSection = "general";
+    document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sec === "general");
+    });
+  }
   const ramOpt = document.getElementById("tsSortRamOpt");
   if (ramOpt) ramOpt.hidden = !isOwner;
 
@@ -6063,12 +6072,337 @@ function resetGsField(sec, key) {
 }
 
 function switchGsSection(sec) {
+  if (sec === "scripts" && !isOwner) {
+    return showToast("Hanya Owner yang dapat mengakses semua script.", true);
+  }
   gsSection = sec;
   gsChangedOnly = false;
   document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.sec === sec);
   });
   renderGameSettings();
+}
+
+let gsScriptEditorState = null; // null | { id: number|null, name: string, description: string, code: string }
+let _lastGsQuickScriptKey = "";
+
+function getGsActiveScriptMeta() {
+  const vaults = state?.vaults || [];
+  const profiles = state?.profiles || [];
+  const scripts = state?.scripts || [];
+  const v = gsSelectedVaultId
+    ? vaults.find((x) => String(x.id) === String(gsSelectedVaultId))
+    : null;
+
+  let targetProfile = null;
+  if (v && v.game_default_profile_id) {
+    targetProfile = profiles.find((p) => Number(p.id) === Number(v.game_default_profile_id)) || null;
+  }
+  if (!targetProfile && v && v.place_id) {
+    targetProfile = profiles.find((p) => Number(p.place_id) === Number(v.place_id)) || null;
+  }
+  if (!targetProfile) targetProfile = profiles[0] || null;
+
+  const overrideScriptId = v && v.script_id != null ? Number(v.script_id) : null;
+  const fallbackScriptId = targetProfile && targetProfile.script_id != null ? Number(targetProfile.script_id) : null;
+  const effectiveScriptId = overrideScriptId ?? fallbackScriptId;
+  const effectiveScript = effectiveScriptId != null
+    ? scripts.find((s) => Number(s.id) === effectiveScriptId) || null
+    : null;
+  const fallbackScript = fallbackScriptId != null
+    ? scripts.find((s) => Number(s.id) === fallbackScriptId) || null
+    : null;
+
+  return {
+    vault: v,
+    profile: targetProfile,
+    overrideScriptId,
+    fallbackScriptId,
+    effectiveScriptId,
+    effectiveScript,
+    fallbackScript,
+    scopeLabel: v ? `Folder: ${v.name}` : (targetProfile ? `Default (${targetProfile.name})` : "Default Profile"),
+    gameName: v?.game_name || "Anime Pixel Legends",
+  };
+}
+
+function syncGsOwnerScriptBar() {
+  const meta = getGsActiveScriptMeta();
+  const gameTag = document.getElementById("gsGameTag");
+  if (gameTag) gameTag.textContent = meta.gameName;
+
+  const bar = document.getElementById("gsOwnerScriptBar");
+  if (bar) bar.classList.toggle("hidden", !isOwner);
+  document.getElementById("gsNavOwnerSep")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("gsNavScripts")?.classList.toggle("hidden", !isOwner);
+  if (!isOwner || !state) return;
+
+  setTxt("gsOwnerScriptScope", meta.scopeLabel);
+  const ovBadge = document.getElementById("gsOwnerScriptOverrideBadge");
+  if (ovBadge) {
+    ovBadge.classList.toggle("hidden", !(meta.vault && meta.overrideScriptId != null));
+  }
+
+  const sel = document.getElementById("gsQuickScriptSelect");
+  if (!sel) return;
+  const scripts = state.scripts || [];
+  const defaultLbl = meta.vault
+    ? `Default (${meta.fallbackScript ? meta.fallbackScript.name : "Tanpa Script"})`
+    : "-- Tanpa Script --";
+  const currentVal = meta.vault
+    ? (meta.overrideScriptId != null ? String(meta.overrideScriptId) : "")
+    : (meta.fallbackScriptId != null ? String(meta.fallbackScriptId) : "");
+  const syncKey = `${gsSelectedVaultId}|${currentVal}|${scripts.map((s) => `${s.id}:${s.name}`).join(",")}`;
+  if (_lastGsQuickScriptKey !== syncKey) {
+    _lastGsQuickScriptKey = syncKey;
+    sel.innerHTML =
+      `<option value="">${escHtml(defaultLbl)}</option>` +
+      scripts.map((s) => `<option value="${s.id}">#${s.id} · ${escHtml(s.name)}</option>`).join("");
+    sel.value = currentVal;
+  }
+}
+
+async function applyGsQuickScript(explicitScriptId = undefined) {
+  if (!isOwner) return showToast("Hanya Owner yang dapat mengganti script.", true);
+  const meta = getGsActiveScriptMeta();
+  let rawVal = explicitScriptId;
+  if (rawVal === undefined) {
+    rawVal = document.getElementById("gsQuickScriptSelect")?.value ?? "";
+  }
+  const script_id = rawVal === "" || rawVal === null ? null : Number(rawVal);
+  const payload = meta.vault
+    ? { vault_id: Number(meta.vault.id), script_id }
+    : { vault_id: null, profile_id: meta.profile ? Number(meta.profile.id) : null, script_id };
+  try {
+    await api("/api/admin/folder-script", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    _lastGsQuickScriptKey = "";
+    await refreshOnce();
+    syncGsOwnerScriptBar();
+    renderGameSettings();
+    const chosen = script_id != null ? (state?.scripts || []).find((s) => Number(s.id) === script_id) : null;
+    const scLabel = chosen ? chosen.name : "Default Profile";
+    showToast(`Script ${meta.scopeLabel} → '${scLabel}' (hot-reload ~12s).`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function openGsScriptEditor(scriptId = null, duplicate = false) {
+  if (!isOwner) return;
+  if (scriptId != null) {
+    const sc = (state?.scripts || []).find((s) => Number(s.id) === Number(scriptId));
+    if (!sc) return;
+    gsScriptEditorState = {
+      id: duplicate ? null : Number(sc.id),
+      name: duplicate ? `${sc.name} (Copy)` : sc.name,
+      description: sc.description || "",
+      code: sc.code || "",
+    };
+  } else {
+    gsScriptEditorState = {
+      id: null,
+      name: "",
+      description: "",
+      code: '-- Custom Luau Script\nprint("[LOG] Script started")\n',
+    };
+  }
+  renderGameSettings();
+}
+
+function closeGsScriptEditor() {
+  gsScriptEditorState = null;
+  renderGameSettings();
+}
+
+async function saveGsInlineScript(applyAfterSave = false) {
+  if (!isOwner || !gsScriptEditorState) return;
+  const name = String(gsScriptEditorState.name || "").trim();
+  const description = String(gsScriptEditorState.description || "").trim();
+  const code = String(gsScriptEditorState.code || "");
+  if (!name) return showToast("Nama script wajib diisi.", true);
+  if (!code.trim()) return showToast("Kode Luau script tidak boleh kosong.", true);
+  try {
+    let savedId = gsScriptEditorState.id;
+    if (savedId != null) {
+      await api(`/api/scripts/${savedId}`, {
+        method: "PUT",
+        body: JSON.stringify({ name, description, code }),
+      });
+    } else {
+      const res = await api("/api/scripts", {
+        method: "POST",
+        body: JSON.stringify({ name, description, code }),
+      });
+      savedId = Number(res.id);
+    }
+    gsScriptEditorState = null;
+    _lastGsQuickScriptKey = "";
+    await refreshOnce();
+    if (applyAfterSave && savedId) {
+      await applyGsQuickScript(savedId);
+    } else {
+      syncGsOwnerScriptBar();
+      renderGameSettings();
+      showToast(`Script '${name}' disimpan (hot-reload aktif).`);
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteGsScript(scriptId) {
+  if (!isOwner) return;
+  const sc = (state?.scripts || []).find((s) => Number(s.id) === Number(scriptId));
+  if (!sc) return;
+  if (!confirm(`Hapus script #${sc.id} "${sc.name}" permanen? Folder/profile yang memakai script ini akan kembali ke Default.`)) return;
+  try {
+    await api(`/api/scripts/${scriptId}`, { method: "DELETE" });
+    if (gsScriptEditorState && Number(gsScriptEditorState.id) === Number(scriptId)) {
+      gsScriptEditorState = null;
+    }
+    _lastGsQuickScriptKey = "";
+    await refreshOnce();
+    syncGsOwnerScriptBar();
+    renderGameSettings();
+    showToast(`Script '${sc.name}' dihapus.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderGsOwnerScriptsSection() {
+  const meta = getGsActiveScriptMeta();
+  const scripts = state?.scripts || [];
+  const vaults = state?.vaults || [];
+  const profiles = state?.profiles || [];
+  const q = (document.getElementById("gsFilterInput")?.value || "").toLowerCase().trim();
+  const filtered = scripts.filter(
+    (s) => !q || `${s.id} ${s.name} ${s.description || ""}`.toLowerCase().includes(q)
+  );
+
+  const fmtSize = (code) => {
+    const len = (code || "").length;
+    return len >= 1024 ? `${(len / 1024).toFixed(1)} KB` : `${len} B`;
+  };
+
+  const defaultLbl = meta.vault
+    ? `Default (${meta.fallbackScript ? `#${meta.fallbackScript.id} · ${meta.fallbackScript.name}` : "Tanpa Script"})`
+    : "-- Tanpa Script --";
+  const selVal = meta.vault
+    ? (meta.overrideScriptId != null ? String(meta.overrideScriptId) : "")
+    : (meta.fallbackScriptId != null ? String(meta.fallbackScriptId) : "");
+
+  const assignCard = `
+    <div class="gs-group">
+      <div class="gs-section-hdr">Active Script Assignment (Owner Only)</div>
+      <div class="gs-group-card">
+        <div class="gs-row">
+          <div class="gs-row-meta">
+            <div class="gs-row-title">
+              ${escHtml(meta.scopeLabel)}
+              <span class="gs-scope-pill ${meta.vault && meta.overrideScriptId == null ? "inherit" : ""}">
+                ${meta.vault ? (meta.overrideScriptId != null ? "Folder Override" : "Follows Default") : "Global Default"}
+              </span>
+            </div>
+            <div class="gs-row-desc">
+              Script aktif: <strong style="color:var(--text);">${escHtml(meta.effectiveScript ? `#${meta.effectiveScript.id} · ${meta.effectiveScript.name}` : "Tanpa Script")}</strong>
+              · Perubahan otomatis hot-reload ke tab aktif (~12 detik) dan tidak terlihat oleh user biasa.
+            </div>
+          </div>
+          <div class="gs-sc-assign-ctrls">
+            <select id="gsSectionScriptSelect" class="gs-ctrl-select" style="min-width:240px;">
+              <option value="">${escHtml(defaultLbl)}</option>
+              ${scripts
+                .map((s) => `<option value="${s.id}" ${selVal === String(s.id) ? "selected" : ""}>#${s.id} · ${escHtml(s.name)}</option>`)
+                .join("")}
+            </select>
+            <button type="button" class="btn btn-cyan btn-sm" onclick="applyGsQuickScript(document.getElementById('gsSectionScriptSelect')?.value)">Apply</button>
+            ${meta.vault && meta.overrideScriptId != null
+              ? `<button type="button" class="btn btn-ghost btn-sm" onclick="applyGsQuickScript('')">Reset</button>`
+              : ""}
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const editorCard = gsScriptEditorState
+    ? `
+    <div class="gs-group">
+      <div class="gs-section-hdr">${gsScriptEditorState.id != null ? `Edit Script #${gsScriptEditorState.id}` : "New Luau Script"}</div>
+      <div class="gs-group-card gs-sc-editor">
+        <div class="gs-sc-editor-grid">
+          <div class="field">
+            <label>Script Name</label>
+            <input type="text" class="gs-ctrl-text" style="width:100%;" value="${escHtml(gsScriptEditorState.name)}" placeholder="e.g. Chop a Tree Auto-Farm" oninput="if(gsScriptEditorState) gsScriptEditorState.name = this.value" />
+          </div>
+          <div class="field">
+            <label>Description</label>
+            <input type="text" class="gs-ctrl-text" style="width:100%;" value="${escHtml(gsScriptEditorState.description)}" placeholder="Ringkasan fitur script..." oninput="if(gsScriptEditorState) gsScriptEditorState.description = this.value" />
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label>Luau Source Code</label>
+          <textarea class="gs-sc-textarea mono" rows="12" spellcheck="false" oninput="if(gsScriptEditorState) gsScriptEditorState.code = this.value">${escHtml(gsScriptEditorState.code)}</textarea>
+        </div>
+        <div class="gs-sc-editor-actions">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="closeGsScriptEditor()">Cancel</button>
+          <div class="btn-group">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="saveGsInlineScript(false)">Save Script</button>
+            <button type="button" class="btn btn-cyan btn-sm" onclick="saveGsInlineScript(true)">Save &amp; Use on ${escHtml(meta.vault ? meta.vault.name : "Default")}</button>
+          </div>
+        </div>
+      </div>
+    </div>`
+    : "";
+
+  const libRows =
+    filtered.length === 0
+      ? `<div class="empty-state" style="padding:20px;">Tidak ada script yang cocok dengan pencarian.</div>`
+      : filtered
+          .map((s) => {
+            const isEff = meta.effectiveScriptId === Number(s.id);
+            const isOv = meta.vault && meta.overrideScriptId === Number(s.id);
+            const usedProfs = profiles.filter((p) => Number(p.script_id) === Number(s.id)).length;
+            const usedFolders = vaults.filter((v) => Number(v.script_id) === Number(s.id)).length;
+            const usageParts = [];
+            if (usedProfs > 0) usageParts.push(`${usedProfs} profile`);
+            if (usedFolders > 0) usageParts.push(`${usedFolders} folder`);
+            const usageText = usageParts.length ? usageParts.join(" · ") : "standby";
+            return `
+              <div class="gs-sc-row ${isEff ? "active" : ""}">
+                <div class="gs-sc-meta">
+                  <div class="gs-sc-title-row">
+                    <span class="mono gs-sc-id">#${s.id}</span>
+                    <strong>${escHtml(s.name)}</strong>
+                    ${isOv ? `<span class="gs-sc-active-pill">ACTIVE OVERRIDE</span>` : isEff ? `<span class="gs-sc-active-pill default">ACTIVE</span>` : ""}
+                  </div>
+                  <div class="gs-sc-desc">${escHtml(s.description || "Custom Luau script")} · <span class="mono">${fmtSize(s.code)}</span> · <span class="mono">${usageText}</span></div>
+                </div>
+                <div class="gs-sc-actions">
+                  ${!isEff || (meta.vault && !isOv)
+                    ? `<button type="button" class="btn-xs btn-cyan-ghost" onclick="applyGsQuickScript(${s.id})">Use Here</button>`
+                    : `<span class="muted-xs mono" style="padding:0 6px;">In Use</span>`}
+                  <button type="button" class="btn-xs btn-ghost" onclick="openGsScriptEditor(${s.id}, false)">Edit</button>
+                  <button type="button" class="btn-xs btn-ghost" onclick="openGsScriptEditor(${s.id}, true)">Copy</button>
+                  <button type="button" class="btn-xs btn-danger-ghost" onclick="deleteGsScript(${s.id})">Delete</button>
+                </div>
+              </div>`;
+          })
+          .join("");
+
+  const libraryCard = `
+    <div class="gs-group">
+      <div class="gs-sc-lib-hdr">
+        <div class="gs-section-hdr" style="margin:0;">All Available Scripts (${filtered.length})</div>
+        <button type="button" class="btn btn-cyan btn-sm" onclick="openGsScriptEditor(null, false)">+ New Script</button>
+      </div>
+      <div class="gs-group-card gs-sc-list">${libRows}</div>
+    </div>`;
+
+  return assignCard + editorCard + libraryCard;
 }
 
 function toggleGsChip(sec, key, val) {
@@ -6198,12 +6532,25 @@ function renderGsGrouped(items, fallbackTitle = "") {
 }
 
 function renderGameSettings() {
+  syncGsOwnerScriptBar();
   if (!gsDraft) return;
   const body = document.getElementById("gsBody");
   if (!body) return;
   const q = (document.getElementById("gsFilterInput")?.value || "").toLowerCase().trim();
 
   updateGsChangedIndicators();
+
+  if (gsSection === "scripts") {
+    if (!isOwner) {
+      gsSection = "general";
+      document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.sec === "general");
+      });
+    } else {
+      body.innerHTML = renderGsOwnerScriptsSection();
+      return;
+    }
+  }
 
   if (gsChangedOnly) {
     const allItems = Object.values(GS_SCHEMA).flat().filter((it) => it.kind !== "header" && isGsItemChanged(it));

@@ -353,6 +353,12 @@ class VaultPayload(BaseModel):
     game_id: int | None = None
     color: str = Field(default="#10b981", max_length=16)
     proxy_group: str = Field(default="Default", max_length=40)
+
+
+class FolderScriptPayload(BaseModel):
+    vault_id: int | None = None
+    profile_id: int | None = None
+    script_id: int | None = None
     proxy_mode: str = Field(default="smart", max_length=20)
     proxy_countries: list[str] = Field(default_factory=list)
     notes: str = Field(default="", max_length=200)
@@ -956,7 +962,11 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         },
         "accounts": visible_accounts,
         "games": games_list,
-        "vaults": vaults_list,
+        "vaults": (
+            vaults_list
+            if is_owner
+            else [{k: v for k, v in vrow.items() if k != "script_id"} for vrow in vaults_list]
+        ),
         "scripts": db.list_scripts() if is_owner else [],
         "profiles": (
             db.list_profiles()
@@ -1653,6 +1663,45 @@ async def remove_script(script_id: int, request: Request):
     if not db.delete_script(script_id):
         raise HTTPException(status_code=404, detail="Skrip tidak ditemukan")
     return {"ok": True}
+
+
+@app.put("/api/admin/folder-script")
+async def assign_folder_script_api(payload: FolderScriptPayload, request: Request):
+    """Owner-only: assign any script to a specific folder (override) or to a default profile."""
+    _require_owner(request)
+    script_name = "Default (Follow Profile)"
+    if payload.script_id is not None:
+        sc = db.get_script(int(payload.script_id))
+        if not sc:
+            raise HTTPException(status_code=404, detail="Script tidak ditemukan.")
+        script_name = sc["name"]
+
+    if payload.vault_id is not None:
+        v = db.get_vault(int(payload.vault_id))
+        if not v:
+            raise HTTPException(status_code=404, detail="Folder tidak ditemukan.")
+        db.set_vault_script(int(payload.vault_id), payload.script_id)
+        fleet.push_event(
+            "success",
+            f"[Owner] Script folder '{v['name']}' diatur ke '{script_name}' (live hot-reload aktif).",
+        )
+        return {"ok": True, "scope": "folder", "vault_id": int(payload.vault_id), "script_id": payload.script_id}
+
+    target_pid = payload.profile_id
+    if target_pid is None:
+        profs = db.list_profiles()
+        if not profs:
+            raise HTTPException(status_code=404, detail="Profile default tidak ditemukan.")
+        target_pid = int(profs[0]["id"])
+    prof = db.get_profile(int(target_pid))
+    if not prof:
+        raise HTTPException(status_code=404, detail="Profile tidak ditemukan.")
+    db.set_profile_script(int(target_pid), payload.script_id)
+    fleet.push_event(
+        "success",
+        f"[Owner] Script default profile '{prof['name']}' diatur ke '{script_name}' (live hot-reload aktif).",
+    )
+    return {"ok": True, "scope": "profile", "profile_id": int(target_pid), "script_id": payload.script_id}
 
 
 @app.post("/api/profiles")
@@ -2621,10 +2670,11 @@ async def internal_hot_check(
 ):
     """Return lightweight script + Game Settings version hashes for live hot-reload."""
     _verify_internal_hot_auth(request, x_ingest_token)
-    script = db.get_script(script_id)
+    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
-    sv = fleet.compute_script_hash(script["code"])
+    sv = fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
     gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
     return {"ok": True, "sv": sv, "gv": gv}
 
@@ -2643,7 +2693,8 @@ async def internal_hot_pull(
     settings_lua = fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
     if want == "settings":
         return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
-    script = db.get_script(script_id)
+    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
     return PlainTextResponse(settings_lua + "\n" + script["code"], media_type="text/plain; charset=utf-8")
@@ -2678,10 +2729,11 @@ async def remote_hot_check(
     """Authenticated version hash check for remote VPS worker Live Hot-Reload."""
     if not x_ingest_token or not secrets.compare_digest(x_ingest_token.strip(), fleet.ingest_token):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Ingest-Token")
-    script = db.get_script(script_id)
+    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
-    sv = fleet.compute_script_hash(script["code"])
+    sv = fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
     gv = fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
     return {"ok": True, "sv": sv, "gv": gv}
 
@@ -2700,7 +2752,8 @@ async def remote_hot_pull(
     settings_lua = fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
     if want == "settings":
         return PlainTextResponse(settings_lua, media_type="text/plain; charset=utf-8")
-    script = db.get_script(script_id)
+    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+    script = db.get_script(eff_sid) if eff_sid is not None else None
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
     return PlainTextResponse(settings_lua + "\n" + script["code"], media_type="text/plain; charset=utf-8")
