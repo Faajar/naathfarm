@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from backend.runtime import get_runtime
 import db
+from worker import load_choptree_tutorial_helper
 
 NO_SCRIPT_AFK_STUB = (
     "-- [NaathFarm] No Preset / Script (AFK Only) — all auto-farm loops paused cleanly\n"
@@ -54,4 +55,9 @@ def build_hot_pull_payload(
         script = db.get_script(eff_sid) if eff_sid is not None else None
         if not script:
             raise HTTPException(status_code=404, detail="Script not found")
-        return settings_lua + "\n" + script["code"]
+        code = script["code"]
+        if "NAATH_CHOPTREE_AUTO_TUTORIAL" in code and "NAATH_CHOPTREE_AUTO_TUTORIAL =" not in code:
+            helper = load_choptree_tutorial_helper()
+            if helper:
+                code = helper + "\n" + code
+        return settings_lua + "\n" + code

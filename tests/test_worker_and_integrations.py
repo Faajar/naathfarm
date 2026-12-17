@@ -66,6 +66,13 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
         )
         self.assertTrue(worker.is_fatal_account_error(parsed_err or "HTTP 401 unauthorized"))
 
+        # Verify Chop a Tree auto-physics detection reads real vault/user game settings without error
+        self.assertFalse(worker._choptree_needs_physics(user_id=None, vault_id=None))
+        cur = db.get_game_settings(user_id=None, vault_id=None)
+        cur["features"]["ctAutoTutorial"] = True
+        db.save_game_settings(cur, user_id=None, vault_id=None)
+        self.assertTrue(worker._choptree_needs_physics(user_id=None, vault_id=None))
+
     def test_vps_worker_runtime_guards_wiring(self) -> None:
         self.assertTrue(vps_worker._is_fatal_error("HTTP 401 unauthorized"))
         self.assertTrue(vps_worker._is_fatal_error("account_challenge_required"))
@@ -159,8 +166,10 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
         self.assertTrue(trade_hub.CHOPTREE_DEFAULT_TRADE_FILTERS["timepoints"])
         self.assertFalse(trade_hub.CHOPTREE_DEFAULT_TRADE_FILTERS["all_fruits"])
 
-        # Verify TradeHubManager._build_trade_script NEVER injects teleport auto-tutorial (anti-ban safety)
+        # Verify TradeHubManager._build_trade_script injects walk-only anti-ban tutorial for Chop a Tree (ZERO teleports)
         ct_built = th._build_trade_script(86473586185495, {"allowed_usernames": []}, rec_code)
+        self.assertIn("NAATH_CHOPTREE_AUTO_TUTORIAL", ct_built)
+        self.assertIn("hum:MoveTo", ct_built)
         self.assertNotIn("PivotTo(", ct_built)
         self.assertNotIn(".CFrame =", ct_built)
         self.assertIn("NAATH_TRADE_CONFIG", ct_built)
@@ -224,9 +233,7 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
             "choptree_trade_sender.luau",
         ):
             fsrc = (scripts_dir / fname).read_text(encoding="utf-8")
-            cleaned = "\n".join(re.sub(r"--.*$", "", ln) for ln in fsrc.splitlines())
-            cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', cleaned)
-            cleaned = re.sub(r"'(?:\\.|[^'\\])*'", "''", cleaned)
+            cleaned = re.sub(r'--[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', " ", fsrc)
             # Anti-ban regression guard: ZERO CFrame/PivotTo teleports allowed in any Chop a Tree script!
             self.assertNotIn("PivotTo(", cleaned, f"Forbidden teleport PivotTo() found in {fname}")
             self.assertNotIn(".CFrame =", cleaned, f"Forbidden teleport .CFrame = found in {fname}")

@@ -427,7 +427,10 @@ local autoState = {
     lastShopAttemptAt = 0,
     redeemedCodes = {},
     chopsCount = 0,
-    tutWarned = false,
+    tutRunning = false,
+    tutFailed = false,
+    tutStatus = "",
+    freeGiftAttempted = false,
 }
 
 local function hasAnyAutoEnabled(cfg)
@@ -452,8 +455,9 @@ local function runMaintenanceSweep(cfg, pCoins, coins)
     end
     autoState.lastSweepAt = now
 
-    -- 1) Free Gift (zero-spend, one-time)
-    if cfg.autoFreeGift and lp:GetAttribute("FreeGiftClaimed") ~= true then
+    -- 1) Free Gift (zero-spend, one-time attempt per session to avoid community-join notify spam)
+    if cfg.autoFreeGift and not autoState.freeGiftAttempted and lp:GetAttribute("FreeGiftClaimed") ~= true then
+        autoState.freeGiftAttempted = true
         local rem = getEggRemote("FreeGift")
         if rem and rem:IsA("RemoteEvent") then
             local ok = pcall(function() rem:FireServer("claim") end)
@@ -689,14 +693,43 @@ local function ensureAxeEquipped(char)
     return false
 end
 
--- Dedicated lightweight Walk-Only Auto-Chop worker (ZERO PivotTo / CFrame teleports — anti-ban safe!)
+-- Dedicated lightweight Walk-Only Auto-Tutorial & Auto-Chop worker (ZERO teleports — anti-ban safe!)
 task.spawn(function()
     task.wait(5)
     while running do
         local cfg = readSettings()
-        if cfg.autoTutorial and not autoState.tutWarned then
-            autoState.tutWarned = true
-            print("[LOG] [CT_AUTO] Auto-Tutorial dinonaktifkan demi keamanan anti-ban teleport Chop a Tree — selesaikan tutorial manual 1x.")
+        if not cfg.autoTutorial then
+            autoState.tutFailed = false
+            autoState.tutStatus = ""
+        elseif not autoState.tutFailed then
+            if not lp then lp = Players.LocalPlayer end
+            local tutStep = tostring(lp and lp:GetAttribute("TutorialStep") or "")
+            if tutStep ~= "" then
+                if type(NAATH_CHOPTREE_AUTO_TUTORIAL) == "function" then
+                    autoState.tutRunning = true
+                    autoState.tutStatus = "Tutorial: " .. tutStep
+                    local okCall, tutOk, tutReason = pcall(
+                        NAATH_CHOPTREE_AUTO_TUTORIAL,
+                        function(msg) print("[LOG] [CT_TUT] " .. tostring(msg)) end,
+                        150,
+                        function() return running and readSettings().autoTutorial end,
+                        function(st) autoState.tutStatus = tostring(st or "") end
+                    )
+                    autoState.tutRunning = false
+                    if not okCall or not tutOk then
+                        autoState.tutFailed = true
+                        autoState.tutStatus = ""
+                        print("[LOG] [CT_TUT] Auto-Tutorial berhenti: " .. tostring(okCall and tutReason or tutOk))
+                    else
+                        autoState.tutStatus = ""
+                    end
+                else
+                    autoState.tutFailed = true
+                    print("[LOG] [CT_TUT] Helper NAATH_CHOPTREE_AUTO_TUTORIAL tidak tersedia di sesi ini — restart tab.")
+                end
+            else
+                autoState.tutStatus = ""
+            end
         end
         if not cfg.autoChop then
             task.wait(2)
@@ -1059,7 +1092,9 @@ while running do
         local secondary = #secParts > 0 and table.concat(secParts, " · ") or (tostring(#Players:GetPlayers()) .. " in server")
 
         local activity = "Chop a Tree AFK"
-        if cfg.trackTimePoints and cfg.targetTimePoints > 0 and pCoins >= cfg.targetTimePoints then
+        if autoState.tutRunning and #autoState.tutStatus > 0 then
+            activity = autoState.tutStatus
+        elseif cfg.trackTimePoints and cfg.targetTimePoints > 0 and pCoins >= cfg.targetTimePoints then
             activity = "Target " .. tostring(cfg.targetTimePoints) .. " P Reached!"
         elseif cfg.trackTimePoints and cfg.stallAlert and lastTpChangedAt ~= nil
             and (os.clock() - lastTpChangedAt) >= (cfg.stallAlertMin * 60) then

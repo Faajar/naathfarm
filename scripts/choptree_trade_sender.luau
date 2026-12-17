@@ -22,6 +22,10 @@ local lp = Players.LocalPlayer
 local CFG = NAATH_TRADE_CONFIG or {}
 local RECEIVER_UID = tonumber(CFG.receiver_user_id) or 0
 local RECEIVER_NAME = tostring(CFG.receiver_username or "")
+local RECEIVER_POS = nil
+if type(CFG.receiver_pos) == "table" and tonumber(CFG.receiver_pos[1]) and tonumber(CFG.receiver_pos[2]) and tonumber(CFG.receiver_pos[3]) then
+    RECEIVER_POS = Vector3.new(tonumber(CFG.receiver_pos[1]), tonumber(CFG.receiver_pos[2]), tonumber(CFG.receiver_pos[3]))
+end
 local FILTERS = type(CFG.filters) == "table" and CFG.filters or {}
 local PROTECT_TEAM = (FILTERS.protect_team ~= false)
 
@@ -104,29 +108,141 @@ local function findReceiverPlayer()
     return nil
 end
 
+local function resolveReceiverGoal(targetPlayer)
+    local recChar = targetPlayer and targetPlayer.Character
+    local recHrp = recChar and recChar:FindFirstChild("HumanoidRootPart")
+    if recHrp then
+        return recHrp.Position, true
+    end
+    if RECEIVER_POS then
+        return RECEIVER_POS, false
+    end
+    local plots = workspace:FindFirstChild("Plots")
+    if plots and targetPlayer then
+        local tUid = targetPlayer.UserId
+        local tPid = targetPlayer:GetAttribute("PlotId")
+        for _, pl in ipairs(plots:GetChildren()) do
+            if pl:GetAttribute("OwnerUserId") == tUid or (tPid ~= nil and (pl.Name == ("Plot" .. tostring(tPid)) or tostring(pl:GetAttribute("PlotId") or "") == tostring(tPid))) then
+                local sp = pl:FindFirstChild("Spawn")
+                if sp and sp:IsA("BasePart") then
+                    return sp.Position, false
+                end
+                local okP, piv = pcall(function() return pl:GetPivot() end)
+                if okP and piv then
+                    return piv.Position, false
+                end
+            end
+        end
+    end
+    local lobby = workspace:FindFirstChild("Lobby")
+    if lobby then
+        local okL, piv = pcall(function() return lobby:GetPivot() end)
+        if okL and piv then
+            return piv.Position, false
+        end
+    end
+    return Vector3.new(0, 3, 0), false
+end
+
 -- 100% legit walking ONLY (NEVER PivotTo / CFrame teleport — Chop a Tree server anti-cheat bans teleports!)
+-- Uses fence-free center corridor routing (Plot -> |Z|=92 road -> Banker X -> Banker Plot) + streaming handoff.
 local function walkNearReceiver(targetPlayer, maxWaitSec)
     if not lp or not targetPlayer then return -1 end
-    local deadline = os.clock() + (tonumber(maxWaitSec) or 14)
+    local deadline = os.clock() + (tonumber(maxWaitSec) or 40)
+    local lastCheckAt = os.clock()
+    local lastCheckPos = nil
+    local sideSign = 1
+    local detourUntil = 0
+    local detourGoal = nil
+    local lastLogAt = 0
+    local exitedOwnPlot = false
+    local alignedCorridorX = false
+
     while running and os.clock() < deadline do
         local myChar = lp.Character
-        local recChar = targetPlayer.Character
         local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
-        local recHrp = recChar and recChar:FindFirstChild("HumanoidRootPart")
         local hum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-        if not myHrp or not recHrp then
-            return -1
+        if not myHrp or not hum then
+            task.wait(0.35)
+        else
+            local targetPos, streamed = resolveReceiverGoal(targetPlayer)
+            local myPos = myHrp.Position
+            local dx = targetPos.X - myPos.X
+            local dz = targetPos.Z - myPos.Z
+            local dist = math.sqrt(dx * dx + dz * dz)
+            if streamed and dist <= 8.5 then
+                return math.floor(dist * 10 + 0.5) / 10
+            end
+            if not streamed and dist <= 6.0 then
+                task.wait(0.4)
+            else
+                -- Fence-free 3-phase road routing when crossing between plots (avoids plot side fences!)
+                local navTarget = targetPos
+                if dist <= 45 then
+                    exitedOwnPlot = true
+                    alignedCorridorX = true
+                else
+                    local mySignZ = myPos.Z >= 0 and 1 or -1
+                    local tgtSignZ = targetPos.Z >= 0 and 1 or -1
+                    local needCorridor = (math.abs(dx) > 22) and (math.abs(myPos.Z) > 106 or math.abs(targetPos.Z) > 106)
+                    if needCorridor then
+                        if not exitedOwnPlot and math.abs(myPos.Z) > 102 then
+                            navTarget = Vector3.new(myPos.X, myPos.Y, mySignZ * 92)
+                        else
+                            exitedOwnPlot = true
+                            if not alignedCorridorX and math.abs(targetPos.X - myPos.X) > 16 then
+                                navTarget = Vector3.new(targetPos.X, targetPos.Y, tgtSignZ * 92)
+                            else
+                                alignedCorridorX = true
+                            end
+                        end
+                    end
+                end
+
+                local ndx = navTarget.X - myPos.X
+                local ndz = navTarget.Z - myPos.Z
+                local ndist = math.sqrt(ndx * ndx + ndz * ndz)
+                local now = os.clock()
+                local flat = Vector3.new(ndx, 0, ndz)
+                local unit = flat.Magnitude > 0.05 and flat.Unit or Vector3.new(1, 0, 0)
+
+                if lastCheckPos == nil then
+                    lastCheckPos = myPos
+                    lastCheckAt = now
+                elseif (now - lastCheckAt) >= 1.8 then
+                    local mdx = myPos.X - lastCheckPos.X
+                    local mdz = myPos.Z - lastCheckPos.Z
+                    local moved = math.sqrt(mdx * mdx + mdz * mdz)
+                    lastCheckPos = myPos
+                    lastCheckAt = now
+                    if moved < 1.3 then
+                        pcall(function() hum.Jump = true end)
+                        local perp = Vector3.new(-unit.Z, 0, unit.X) * sideSign
+                        sideSign = -sideSign
+                        detourGoal = Vector3.new(myPos.X + perp.X * 10 + unit.X * 5, myPos.Y, myPos.Z + perp.Z * 10 + unit.Z * 5)
+                        detourUntil = now + 1.0
+                    end
+                end
+
+                local goal
+                if now < detourUntil and detourGoal then
+                    goal = detourGoal
+                elseif ndist > 26 then
+                    goal = Vector3.new(myPos.X + unit.X * 24, navTarget.Y, myPos.Z + unit.Z * 24)
+                elseif streamed and navTarget == targetPos and ndist > 4.5 then
+                    goal = Vector3.new(targetPos.X - unit.X * 4, targetPos.Y, targetPos.Z - unit.Z * 4)
+                else
+                    goal = navTarget
+                end
+
+                pcall(function() hum:MoveTo(goal) end)
+                if (now - lastLogAt) >= 5.0 and dist > 12 then
+                    lastLogAt = now
+                    logEv(string.format("Walking to Banker @%s (dist=%.1f studs, streamed=%s)...", targetPlayer.Name, dist, tostring(streamed)))
+                end
+                task.wait(0.35)
+            end
         end
-        local dist = (myHrp.Position - recHrp.Position).Magnitude
-        if dist <= 9.5 then
-            return math.floor(dist * 10 + 0.5) / 10
-        end
-        if hum then
-            local dir = recHrp.Position - myHrp.Position
-            local goal = dir.Magnitude > 4 and (recHrp.Position - dir.Unit * 4) or recHrp.Position
-            pcall(function() hum:MoveTo(goal) end)
-        end
-        task.wait(0.4)
     end
     local myChar = lp.Character
     local recChar = targetPlayer.Character
@@ -242,11 +358,27 @@ while running and os.clock() - bootWait < 18 do
 end
 task.wait(1.0)
 
--- 1b) Safety check: NEVER teleport-complete tutorial (Chop a Tree server anti-cheat bans teleports!)
+-- 1b) Walk-Only Auto-Tutorial (ZERO teleports — anti-ban safe) if Sender has not finished tutorial yet
 local myTutNow = tostring(lp and lp:GetAttribute("TutorialStep") or "")
 if myTutNow ~= "" then
-    finishTrade(false, 0, "Selesaikan tutorial manual 1x dulu (step=" .. myTutNow .. ") — auto-teleport dinonaktifkan demi anti-ban")
-    return
+    if type(NAATH_CHOPTREE_AUTO_TUTORIAL) == "function" then
+        logEv("Sender tutorial belum selesai (step=" .. myTutNow .. ") — menjalankan Walk-Only Auto-Tutorial (zero teleport)...")
+        print(string.format('[TRACKSTATS] {"primary":"Walk Auto-Tutorial","secondary":"Step: %s","activity":"Finishing Tutorial..."}', esc(myTutNow)))
+        local okTut, tutDone, tutReason = pcall(
+            NAATH_CHOPTREE_AUTO_TUTORIAL,
+            logEv,
+            135,
+            function() return running end
+        )
+        myTutNow = tostring(lp and lp:GetAttribute("TutorialStep") or "")
+        if not okTut or not tutDone or myTutNow ~= "" then
+            finishTrade(false, 0, "Auto-Tutorial belum tuntas (" .. tostring(okTut and tutReason or tutDone) .. ", step=" .. myTutNow .. ")")
+            return
+        end
+    else
+        finishTrade(false, 0, "Tutorial belum selesai (step=" .. myTutNow .. ") dan helper walk-only tidak tersedia")
+        return
+    end
 end
 
 -- 2) Wait for target Banker in server (up to 24s)
@@ -300,7 +432,7 @@ local tradesCompleted = 0
 local lastErr = ""
 
 local batchNum = 0
-while running and batchNum < 6 and (os.clock() - scriptStart) < 68 do
+while running and batchNum < 6 and (os.clock() - scriptStart) < 95 do
     local curPts, curChoco, curItems = collectEligibleAssets()
     if curPts <= 0 and curChoco <= 0 and #curItems == 0 then
         break
@@ -328,9 +460,9 @@ while running and batchNum < 6 and (os.clock() - scriptStart) < 68 do
         lastErr = "Banker left server mid-sweep"
         break
     end
-    walkNearReceiver(targetPlayer, 14)
+    walkNearReceiver(targetPlayer, 40)
 
-    -- Open trade session (retry request every REQ_COOLDOWN up to 24s)
+    -- Open trade session (retry request every REQ_COOLDOWN up to 28s)
     tradeOpen = false
     tradeClosed = false
     closeReason = ""
@@ -341,19 +473,23 @@ while running and batchNum < 6 and (os.clock() - scriptStart) < 68 do
     lastNotifyErr = ""
     local myTut = tostring(lp and lp:GetAttribute("TutorialStep") or "")
     local recTut = tostring(targetPlayer and targetPlayer:GetAttribute("TutorialStep") or "")
-    while running and not tradeOpen and (os.clock() - reqStart) < 24 do
+    while running and not tradeOpen and (os.clock() - reqStart) < 28 do
         if os.clock() >= nextReqAt then
             nextReqAt = os.clock() + REQ_COOLDOWN
-            local distNow = walkNearReceiver(targetPlayer, 3)
-            pcall(function() tradeRem:FireServer("request", targetPlayer.UserId) end)
-            logEv(string.format(
-                "Requested trade with @%s (batch #%d | dist=%s | tut=%s/%s)",
-                targetPlayer.Name,
-                batchNum,
-                tostring(distNow),
-                myTut ~= "" and myTut or "done",
-                recTut ~= "" and recTut or "done"
-            ))
+            local distNow = walkNearReceiver(targetPlayer, 8)
+            if distNow >= 0 and distNow <= 12.5 then
+                pcall(function() tradeRem:FireServer("request", targetPlayer.UserId) end)
+                logEv(string.format(
+                    "Requested trade with @%s (batch #%d | dist=%s | tut=%s/%s)",
+                    targetPlayer.Name,
+                    batchNum,
+                    tostring(distNow),
+                    myTut ~= "" and myTut or "done",
+                    recTut ~= "" and recTut or "done"
+                ))
+            else
+                logEv(string.format("Still approaching @%s (dist=%s studs)...", targetPlayer.Name, tostring(distNow)))
+            end
         end
         if lastNotifyErr ~= "" and string.find(string.lower(lastNotifyErr), "tutorial", 1, true) then
             break

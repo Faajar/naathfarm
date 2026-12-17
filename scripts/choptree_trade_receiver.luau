@@ -41,11 +41,19 @@ local function emitReady()
     local uid = lp and lp.UserId or 0
     local uname = lp and lp.Name or ""
     local jid = tostring(game.JobId or "")
+    local char = lp and lp.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local posJson = ""
+    if hrp then
+        local p = hrp.Position
+        posJson = string.format(',"pos":[%.1f,%.1f,%.1f]', p.X, p.Y, p.Z)
+    end
     local payload = string.format(
-        '{"role":"receiver","user_id":%d,"username":"%s","job_id":"%s"}',
+        '{"role":"receiver","user_id":%d,"username":"%s","job_id":"%s"%s}',
         uid,
         esc(uname),
-        esc(jid)
+        esc(jid),
+        posJson
     )
     print("[TRADE_READY] " .. payload)
     print(string.format(
@@ -204,10 +212,22 @@ while running and os.clock() - settleStart < 18 do
 end
 task.wait(1.0)
 
--- Safety check: NEVER run teleport-based auto-tutorial (Chop a Tree server anti-cheat bans teleports!)
+-- Walk-Only Auto-Tutorial (ZERO teleports — anti-ban safe) if Banker has not finished tutorial yet
 local tut = tostring(lp and lp:GetAttribute("TutorialStep") or "")
-if tut ~= "" then
-    logEv("WARNING: Banker tutorial belum selesai (step=" .. tut .. ") — selesaikan manual 1x di Roblox agar aman dari anti-cheat & Trade kebuka.")
+if tut ~= "" and type(NAATH_CHOPTREE_AUTO_TUTORIAL) == "function" then
+    logEv("Banker tutorial belum selesai (step=" .. tut .. ") — menjalankan Walk-Only Auto-Tutorial (zero teleport)...")
+    local okTut, tutRes, tutReason = pcall(
+        NAATH_CHOPTREE_AUTO_TUTORIAL,
+        logEv,
+        135,
+        function() return running end
+    )
+    tut = tostring(lp and lp:GetAttribute("TutorialStep") or "")
+    if not okTut or not tutRes or tut ~= "" then
+        logEv("WARNING: Banker tutorial belum tuntas (" .. tostring(okTut and tutReason or tutRes) .. ", step=" .. tut .. ").")
+    end
+elseif tut ~= "" then
+    logEv("WARNING: Banker tutorial belum selesai (step=" .. tut .. ") — helper walk-only tidak tersedia.")
 end
 
 emitReady()

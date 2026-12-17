@@ -44,6 +44,24 @@ from vault import CookieVault
 
 LOGS_DIR = SCRIPTS_DIR.parent / "logs"
 ASSET_CACHE_DIR = SCRIPTS_DIR.parent / "asset_cache"
+CHOPTREE_PLACE_ID = 86473586185495
+CHOPTREE_TUTORIAL_HELPER_PATH = Path(__file__).resolve().parent / "scripts" / "choptree_tutorial.luau"
+
+
+def load_choptree_tutorial_helper() -> str:
+    """Load the walk-only (zero-teleport) Chop a Tree tutorial helper if present."""
+    if CHOPTREE_TUTORIAL_HELPER_PATH.is_file():
+        return CHOPTREE_TUTORIAL_HELPER_PATH.read_text(encoding="utf-8")
+    return ""
+
+
+def _choptree_needs_physics(user_id: int | None, vault_id: int | None) -> bool:
+    """Return True if effective Game Settings enables walk-only Chop a Tree Auto-Tutorial or Auto-Chop."""
+    eff = db.get_game_settings(user_id=user_id, vault_id=vault_id)
+    feats = eff.get("features") if isinstance(eff, dict) else None
+    if isinstance(feats, dict):
+        return bool(feats.get("ctAutoTutorial") or feats.get("ctAutoChop"))
+    return False
 
 
 @dataclass
@@ -643,16 +661,28 @@ class FleetManager:
             raise ValueError("Tidak ada akun valid di Vault untuk dikirim ke Remote Node.")
 
         stagger = max(0.0, float(profile.get("stagger_seconds", 2.5)))
+        place_id_int = int(profile["place_id"])
+        ct_helper = load_choptree_tutorial_helper() if place_id_int == CHOPTREE_PLACE_ID else ""
+        any_ct_physics = False
+        if place_id_int == CHOPTREE_PLACE_ID:
+            for jobs_list in per_node_jobs.values():
+                for j_item in jobs_list:
+                    if ct_helper and j_item.get("script_code") and "NAATH_CHOPTREE_AUTO_TUTORIAL" in j_item["script_code"] and "NAATH_CHOPTREE_AUTO_TUTORIAL =" not in j_item["script_code"]:
+                        j_item["script_code"] = ct_helper + "\n" + j_item["script_code"]
+                    if _choptree_needs_physics(j_item.get("user_id"), j_item.get("vault_id")):
+                        any_ct_physics = True
+        eff_remote_no_physics = False if any_ct_physics else bool(profile.get("no_physics", True))
+        eff_remote_afk_fps = max(4, int(profile.get("afk_fps", 2))) if any_ct_physics else int(profile.get("afk_fps", 2))
         prof_payload = {
             "id": profile["id"],
             "name": profile["name"],
-            "place_id": int(profile["place_id"]),
+            "place_id": place_id_int,
             "job_id": profile.get("job_id", ""),
             "private_link": profile.get("private_link", ""),
             "session_seconds": int(profile.get("session_seconds", 3600)),
             "afk": bool(profile.get("afk", True)),
-            "afk_fps": int(profile.get("afk_fps", 2)),
-            "no_physics": bool(profile.get("no_physics", True)),
+            "afk_fps": eff_remote_afk_fps,
+            "no_physics": eff_remote_no_physics,
             "no_game_scripts": bool(profile.get("no_game_scripts", False)),
             "lua_memory_mib": int(profile.get("lua_memory_mib", 16)),
             "stagger_seconds": stagger,
@@ -1247,7 +1277,19 @@ class FleetManager:
                     cmd.append("--afk")
                 else:
                     cmd.append("--lightweight")
-                if profile.get("no_physics"):
+                eff_no_physics = bool(profile.get("no_physics", True))
+                eff_afk_fps = int(profile.get("afk_fps", 2))
+                if (
+                    int(profile.get("place_id") or 0) == CHOPTREE_PLACE_ID
+                    and eff_no_physics
+                    and _choptree_needs_physics(acc.get("user_id"), acc.get("vault_id"))
+                ):
+                    eff_no_physics = False
+                    eff_afk_fps = max(4, eff_afk_fps)
+                    worker.append_log(
+                        "Chop a Tree Walk-Only Auto-Tutorial/Auto-Chop aktif -> mengaktifkan --physics otomatis agar karakter bisa berjalan."
+                    )
+                if eff_no_physics:
                     cmd.append("--no-physics")
                 else:
                     cmd.append("--physics")
@@ -1265,6 +1307,16 @@ class FleetManager:
                             raw_script_code = script["code"]
                             script_tag = str(script_id)
                             resolved_script_id = int(script_id)
+
+                if (
+                    raw_script_code
+                    and int(profile.get("place_id") or 0) == CHOPTREE_PLACE_ID
+                    and "NAATH_CHOPTREE_AUTO_TUTORIAL" in raw_script_code
+                    and "NAATH_CHOPTREE_AUTO_TUTORIAL =" not in raw_script_code
+                ):
+                    ct_helper_lua = load_choptree_tutorial_helper()
+                    if ct_helper_lua:
+                        raw_script_code = ct_helper_lua + "\n" + raw_script_code
 
                 if raw_script_code:
                     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -1301,7 +1353,7 @@ class FleetManager:
                     env["ROVE_PROXY"] = proxy_url
                 if profile.get("afk"):
                     env["ROVE_AFK"] = "1"
-                    env["ROVE_AFK_FPS"] = str(max(2, min(30, int(profile.get("afk_fps", 2)))))
+                    env["ROVE_AFK_FPS"] = str(max(2, min(30, eff_afk_fps)))
                     env.setdefault("ROVE_CPU_SAVER", "1")
                     env.setdefault("ROVE_LUAU_IDLE_GC", "1")
                 if IS_LINUX and profile.get("use_tmpfs") and Path("/dev/shm").exists():

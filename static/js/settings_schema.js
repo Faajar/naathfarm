@@ -779,8 +779,8 @@ export const GS_SCHEMA_CHOPTREE = {
     },
     { kind: "header", title: "Active Gameplay" },
     {
-      sec: "features", key: "ctAutoTutorial", type: "toggle", title: "Auto-Finish Tutorial (Disabled for Anti-Ban)",
-      desc: "Safely disabled — Chop a Tree bans automated teleports. Complete the 60s tutorial manually once per account to unlock Trade safely.",
+      sec: "features", key: "ctAutoTutorial", type: "toggle", title: "Auto-Finish Tutorial (Walk Only, Anti-Ban Safe)",
+      desc: "Completes the one-time Chop a Tree tutorial via legit Humanoid:MoveTo walking (zero teleports) to unlock Trade. Automatically enables --physics while active.",
     },
     {
       sec: "features", key: "ctAutoChop", type: "toggle", title: "Auto-Chop Nearby Trees (Walk Only, Anti-Ban Safe)",

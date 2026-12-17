@@ -267,6 +267,7 @@ class ReceiverLane:
     is_external: bool = False
     status: str = "starting"  # starting | ready | error | stopped
     ready_at: float = 0.0
+    receiver_pos: list[float] | None = None
     error: str = ""
     active_senders: dict[int, float] = field(default_factory=dict)  # sender_id -> started_ts
     completed_count: int = 0
@@ -375,6 +376,7 @@ class TradeHubManager:
         self.fleet = fleet
         self._jobs: dict[int, TradeJob] = {}  # user_id -> TradeJob
         self._account_to_user: dict[int, int] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def get_status(self, user_id: int) -> dict[str, Any]:
         job = self._jobs.get(user_id)
@@ -412,8 +414,12 @@ class TradeHubManager:
         return f"-- [NaathFarm Trade Config]\nNAATH_TRADE_CONFIG = {self.fleet._to_luau_literal(cfg)}\n"
 
     def _build_trade_script(self, place_id: int, cfg: dict[str, Any], template_code: str) -> str:
-        # Never inject teleport-based tutorial automation for Chop a Tree (game anti-cheat bans teleports).
-        return self._build_config_lua(cfg) + "\n" + template_code
+        parts = [self._build_config_lua(cfg)]
+        # Inject walk-only (zero-teleport, anti-ban safe) tutorial helper for Chop a Tree trade tabs
+        if int(place_id) == 86473586185495 and CHOPTREE_TUTORIAL_HELPER_PATH.is_file():
+            parts.append(CHOPTREE_TUTORIAL_HELPER_PATH.read_text(encoding="utf-8"))
+        parts.append(template_code)
+        return "\n".join(parts)
 
     async def start_sweep(
         self,
@@ -639,6 +645,12 @@ class TradeHubManager:
                 ruid = int(payload.get("user_id") or 0)
                 jid = str(payload.get("job_id") or "").strip()
                 rname = str(payload.get("username") or "").strip()
+                rpos = payload.get("pos")
+                if isinstance(rpos, list) and len(rpos) == 3:
+                    try:
+                        lane.receiver_pos = [float(rpos[0]), float(rpos[1]), float(rpos[2])]
+                    except Exception:
+                        pass
                 if ruid > 0:
                     lane.user_id = ruid
                 if rname:
@@ -710,7 +722,14 @@ class TradeHubManager:
                     }
                 )
                 job.push_log(f"✕ {lbl} → {rec_lbl}: {summary or 'Trade failed'}", "error")
-            asyncio.create_task(self._finish_sender(job, account_id))
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                loop.create_task(self._finish_sender(job, account_id))
+            elif self._loop is not None and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(self._finish_sender(job, account_id), self._loop)
             return True
 
         return False
@@ -798,7 +817,7 @@ class TradeHubManager:
                 job.push_log(f"Banker '{lane.label}' launch error: {lane.error}", "error")
                 break
 
-            boot_timeout = 55 if int(job.place_id) == 86473586185495 else 45
+            boot_timeout = 165 if int(job.place_id) == 86473586185495 else 45
             t0 = time.time()
             early_err = ""
             while (
@@ -836,7 +855,7 @@ class TradeHubManager:
         if lane.status == "starting":
             lane.status = "error"
             if not lane.error:
-                boot_timeout = 55 if int(job.place_id) == 86473586185495 else 45
+                boot_timeout = 165 if int(job.place_id) == 86473586185495 else 45
                 lane.error = f"Timed out waiting for [TRADE_READY] ({boot_timeout}s)"
             job.push_log(f"✕ Banker '{lane.label}' failed to join: {lane.error}", "error")
             try:
@@ -858,6 +877,7 @@ class TradeHubManager:
         return candidates[0]
 
     async def _run_job(self, job: TradeJob) -> None:
+        self._loop = asyncio.get_running_loop()
         boot_tasks: list[asyncio.Task] = []
         try:
             rec_tpl = job.receiver_script_code
@@ -911,8 +931,8 @@ class TradeHubManager:
                                 pass
                             job.queue.appendleft(orphaned_sid)
 
-                # Monitor active senders across all lanes (90s APL / 105s Chop a Tree legit walking & early crash detection)
-                sender_timeout = 105 if int(job.place_id) == 86473586185495 else 90
+                # Monitor active senders across all lanes (90s APL / 210s Chop a Tree walk-only tutorial + trade)
+                sender_timeout = 210 if int(job.place_id) == 86473586185495 else 90
                 for ln in list(job.lanes.values()):
                     for sid, started_ts in list(ln.active_senders.items()):
                         elapsed = now - started_ts
@@ -970,6 +990,7 @@ class TradeHubManager:
                     snd_cfg = {
                         "receiver_user_id": target_lane.user_id,
                         "receiver_username": target_lane.username,
+                        "receiver_pos": target_lane.receiver_pos,
                         "filters": job.filters,
                     }
                     snd_code = self._build_trade_script(job.place_id, snd_cfg, snd_tpl)
@@ -1030,6 +1051,12 @@ class TradeHubManager:
                         except Exception:
                             pass
                         self._account_to_user.pop(ln.account_id, None)
+                        if job.resume_farming and job.farm_profile_id:
+                            try:
+                                await self.fleet.start_single(ln.account_id, job.farm_profile_id)
+                                job.push_log(f"Resumed farming on Banker '{ln.label}'.", "info")
+                            except Exception:
+                                pass
                     if ln.status in ("starting", "ready"):
                         ln.status = "stopped"
         except asyncio.CancelledError:
