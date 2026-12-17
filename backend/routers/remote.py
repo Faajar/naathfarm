@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Header, Request
@@ -49,7 +50,7 @@ async def push_remote_trackstats(
     x_ingest_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     verify_ingest_token(x_ingest_token)
-    updated_ids = apply_remote_tabs(payload)
+    updated_ids = await asyncio.to_thread(apply_remote_tabs, payload)
     return {"ok": True, "updated": len(updated_ids)}
 
 
@@ -60,8 +61,9 @@ async def poll_remote_node(
 ) -> dict[str, Any]:
     rt = get_runtime()
     verify_ingest_token(x_ingest_token)
-    updated_ids = apply_remote_tabs(payload)
-    commands = rt.fleet.register_remote_heartbeat(
+    updated_ids = await asyncio.to_thread(apply_remote_tabs, payload)
+    commands = await asyncio.to_thread(
+        rt.fleet.register_remote_heartbeat,
         node_name=payload.node_name,
         cpus=payload.cpus,
         ram_used_gb=payload.ram_used_gb,
@@ -80,7 +82,7 @@ async def internal_hot_check(
     x_ingest_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     verify_internal_hot_auth(request, x_ingest_token)
-    return compute_hot_check(script_id=script_id, user_id=user_id, vault_id=vault_id)
+    return await asyncio.to_thread(compute_hot_check, script_id=script_id, user_id=user_id, vault_id=vault_id)
 
 
 @router.get("/api/internal/hot/pull")
@@ -93,7 +95,9 @@ async def internal_hot_pull(
     x_ingest_token: str | None = Header(default=None),
 ) -> PlainTextResponse:
     verify_internal_hot_auth(request, x_ingest_token)
-    body = build_hot_pull_payload(script_id=script_id, user_id=user_id, vault_id=vault_id, want=want)
+    body = await asyncio.to_thread(
+        build_hot_pull_payload, script_id=script_id, user_id=user_id, vault_id=vault_id, want=want
+    )
     return PlainTextResponse(body, media_type="text/plain; charset=utf-8")
 
 
@@ -105,7 +109,7 @@ async def remote_hot_check(
     x_ingest_token: str | None = Header(default=None),
 ) -> dict[str, Any]:
     verify_ingest_token(x_ingest_token)
-    return compute_hot_check(script_id=script_id, user_id=user_id, vault_id=vault_id)
+    return await asyncio.to_thread(compute_hot_check, script_id=script_id, user_id=user_id, vault_id=vault_id)
 
 
 @router.get("/api/remote/hot/pull")
@@ -117,5 +121,7 @@ async def remote_hot_pull(
     x_ingest_token: str | None = Header(default=None),
 ) -> PlainTextResponse:
     verify_ingest_token(x_ingest_token)
-    body = build_hot_pull_payload(script_id=script_id, user_id=user_id, vault_id=vault_id, want=want)
+    body = await asyncio.to_thread(
+        build_hot_pull_payload, script_id=script_id, user_id=user_id, vault_id=vault_id, want=want
+    )
     return PlainTextResponse(body, media_type="text/plain; charset=utf-8")

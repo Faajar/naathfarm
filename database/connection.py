@@ -40,7 +40,12 @@ def _open_connection(db_path: Path) -> sqlite3.Connection:
     resolved = db_path.resolve()
     if resolved not in _wal_initialized:
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA wal_autocheckpoint=4000;")
         _wal_initialized.add(resolved)
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA cache_size=-16000;")
+    conn.execute("PRAGMA busy_timeout=15000;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 

@@ -24,15 +24,16 @@ def compute_hot_check(
 ) -> dict[str, Any]:
     """Return lightweight script (`sv`) and Game Settings (`gv`) version hashes."""
     rt = get_runtime()
-    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
-    gv = rt.fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
-    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
-        return {"ok": True, "sv": "noscript_0", "gv": gv}
-    script = db.get_script(eff_sid) if eff_sid is not None else None
-    if not script:
-        raise HTTPException(status_code=404, detail="Script not found")
-    sv = rt.fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
-    return {"ok": True, "sv": sv, "gv": gv}
+    with db.connection_scope():
+        eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+        gv = rt.fleet.compute_settings_hash(user_id=user_id, vault_id=vault_id)
+        if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+            return {"ok": True, "sv": "noscript_0", "gv": gv}
+        script = db.get_script(eff_sid) if eff_sid is not None else None
+        if not script:
+            raise HTTPException(status_code=404, detail="Script not found")
+        sv = rt.fleet.compute_script_hash(f"{eff_sid}:{script['code']}")
+        return {"ok": True, "sv": sv, "gv": gv}
 
 
 def build_hot_pull_payload(
@@ -43,13 +44,14 @@ def build_hot_pull_payload(
 ) -> str:
     """Build live `NAATH_SETTINGS` and/or updated Luau script code for active tabs."""
     rt = get_runtime()
-    settings_lua = rt.fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
-    if want == "settings":
-        return settings_lua
-    eff_sid = db.resolve_effective_script_id(vault_id, script_id)
-    if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
-        return settings_lua + "\n" + NO_SCRIPT_AFK_STUB
-    script = db.get_script(eff_sid) if eff_sid is not None else None
-    if not script:
-        raise HTTPException(status_code=404, detail="Script not found")
-    return settings_lua + "\n" + script["code"]
+    with db.connection_scope():
+        settings_lua = rt.fleet._settings_luau_header(user_id=user_id, vault_id=vault_id)
+        if want == "settings":
+            return settings_lua
+        eff_sid = db.resolve_effective_script_id(vault_id, script_id)
+        if eff_sid == 0 or db.is_no_script_settings(user_id=user_id, vault_id=vault_id):
+            return settings_lua + "\n" + NO_SCRIPT_AFK_STUB
+        script = db.get_script(eff_sid) if eff_sid is not None else None
+        if not script:
+            raise HTTPException(status_code=404, detail="Script not found")
+        return settings_lua + "\n" + script["code"]

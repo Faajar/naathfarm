@@ -203,12 +203,26 @@ def set_account_status(
 ) -> None:
     now = time.time()
     with get_conn() as conn:
+        cur_row = conn.execute(
+            "SELECT status, last_error, profile_id FROM accounts WHERE id = ?",
+            (account_id,),
+        ).fetchone()
+        if not cur_row:
+            return
         if profile_id is not None:
+            if (
+                cur_row["status"] == status
+                and (cur_row["last_error"] or "") == last_error
+                and cur_row["profile_id"] == profile_id
+            ):
+                return
             conn.execute(
                 "UPDATE accounts SET status = ?, last_error = ?, profile_id = ?, updated_at = ? WHERE id = ?",
                 (status, last_error, profile_id, now, account_id),
             )
         else:
+            if cur_row["status"] == status and (cur_row["last_error"] or "") == last_error:
+                return
             conn.execute(
                 "UPDATE accounts SET status = ?, last_error = ?, updated_at = ? WHERE id = ?",
                 (status, last_error, now, account_id),
@@ -242,33 +256,80 @@ def update_telemetry(
                 "SELECT * FROM telemetry WHERE account_id = ?", (account_id,)
             ).fetchone()
 
-        conn.execute(
-            """
-            UPDATE telemetry
-            SET primary_metric = ?,
-                secondary_metric = ?,
-                activity = ?,
-                extra_json = ?,
-                ram_mb = ?,
-                cpu_pct = ?,
-                uptime_sec = ?,
-                restarts = ?,
-                updated_at = ?
-            WHERE account_id = ?
-            """,
-            (
-                primary_metric if primary_metric is not None else existing["primary_metric"],
-                secondary_metric if secondary_metric is not None else existing["secondary_metric"],
-                activity if activity is not None else existing["activity"],
-                json.dumps(extra) if extra is not None else existing["extra_json"],
-                ram_mb if ram_mb is not None else existing["ram_mb"],
-                cpu_pct if cpu_pct is not None else existing["cpu_pct"],
-                uptime_sec if uptime_sec is not None else existing["uptime_sec"],
-                restarts if restarts is not None else existing["restarts"],
-                now,
-                account_id,
-            ),
-        )
+        new_primary = primary_metric if primary_metric is not None else existing["primary_metric"]
+        new_secondary = secondary_metric if secondary_metric is not None else existing["secondary_metric"]
+        new_activity = activity if activity is not None else existing["activity"]
+        new_ram = ram_mb if ram_mb is not None else existing["ram_mb"]
+        new_cpu = cpu_pct if cpu_pct is not None else existing["cpu_pct"]
+        new_uptime = uptime_sec if uptime_sec is not None else existing["uptime_sec"]
+        new_restarts = restarts if restarts is not None else existing["restarts"]
+        new_extra_json = json.dumps(extra) if extra is not None else None
+        extra_changed = new_extra_json is not None and new_extra_json != existing["extra_json"]
+
+        if extra_changed:
+            conn.execute(
+                """
+                UPDATE telemetry
+                SET primary_metric = ?,
+                    secondary_metric = ?,
+                    activity = ?,
+                    extra_json = ?,
+                    ram_mb = ?,
+                    cpu_pct = ?,
+                    uptime_sec = ?,
+                    restarts = ?,
+                    updated_at = ?
+                WHERE account_id = ?
+                """,
+                (
+                    new_primary,
+                    new_secondary,
+                    new_activity,
+                    new_extra_json,
+                    new_ram,
+                    new_cpu,
+                    new_uptime,
+                    new_restarts,
+                    now,
+                    account_id,
+                ),
+            )
+        else:
+            if (
+                new_primary == existing["primary_metric"]
+                and new_secondary == existing["secondary_metric"]
+                and new_activity == existing["activity"]
+                and new_ram == existing["ram_mb"]
+                and new_cpu == existing["cpu_pct"]
+                and new_uptime == existing["uptime_sec"]
+                and new_restarts == existing["restarts"]
+            ):
+                return
+            conn.execute(
+                """
+                UPDATE telemetry
+                SET primary_metric = ?,
+                    secondary_metric = ?,
+                    activity = ?,
+                    ram_mb = ?,
+                    cpu_pct = ?,
+                    uptime_sec = ?,
+                    restarts = ?,
+                    updated_at = ?
+                WHERE account_id = ?
+                """,
+                (
+                    new_primary,
+                    new_secondary,
+                    new_activity,
+                    new_ram,
+                    new_cpu,
+                    new_uptime,
+                    new_restarts,
+                    now,
+                    account_id,
+                ),
+            )
 
 
 def set_account_proxy(account_id: int, proxy_id: int | None) -> None:

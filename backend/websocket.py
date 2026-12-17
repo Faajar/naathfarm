@@ -16,6 +16,14 @@ logger = get_logger("websocket")
 router = APIRouter()
 
 
+def _build_ws_snapshot(user_id: int) -> tuple[bool, dict | None]:
+    with db.connection_scope():
+        fresh_user = db.get_user_by_id(user_id)
+        if not fresh_user or fresh_user.get("is_banned"):
+            return False, None
+        return True, build_state_snapshot(fresh_user)
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     """Stream role-scoped live dashboard snapshots every second to authenticated clients."""
@@ -27,12 +35,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     try:
         while True:
-            with db.connection_scope():
-                fresh_user = db.get_user_by_id(user["id"])
-                if not fresh_user or fresh_user.get("is_banned"):
-                    await ws.close(code=4403)
-                    return
-                snapshot = build_state_snapshot(fresh_user)
+            ok, snapshot = await asyncio.to_thread(_build_ws_snapshot, int(user["id"]))
+            if not ok or snapshot is None:
+                await ws.close(code=4403)
+                return
             await ws.send_json(snapshot)
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
