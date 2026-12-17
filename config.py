@@ -1,6 +1,7 @@
 import os
 import platform
 import shutil
+import time
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ def ensure_dirs() -> None:
     SECRETS_DIR.mkdir(parents=True, exist_ok=True)
     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
     lock_directory_permissions(SECRETS_DIR)
+    lock_directory_permissions(SCRIPTS_DIR)
 
 
 def lock_directory_permissions(path: Path) -> None:
@@ -113,48 +115,77 @@ def _apply_windows_private_acl(path: Path, is_dir: bool) -> None:
         pass
 
 
-def detect_rove_binary() -> Path | None:
-    """Find the rove CLI binary from env, local folder, or PATH."""
-    env_bin = os.environ.get("ROVE_BIN")
+_BIN_CACHE_TTL_SEC = 5.0
+_BIN_CACHE: dict[str, tuple[float, tuple[str, str, str], Path | None]] = {}
+
+
+def clear_binary_cache() -> None:
+    """Clear cached worker binary discovery results (called after downloading binaries)."""
+    _BIN_CACHE.clear()
+
+
+def _detect_binary_cached(
+    cache_key: str,
+    env_var: str,
+    exe_name: str,
+    candidates: list[Path],
+) -> Path | None:
+    env_bin = os.environ.get(env_var, "")
+    sig = (env_bin, str(BASE_DIR), str(DATA_DIR))
+    now = time.monotonic()
+    cached = _BIN_CACHE.get(cache_key)
+    if cached is not None and cached[1] == sig and (now - cached[0]) < _BIN_CACHE_TTL_SEC:
+        val = cached[2]
+        if val is None or val.is_file():
+            return val
+
+    result: Path | None = None
     if env_bin:
         p = Path(env_bin)
         if p.is_file():
-            return p
+            result = p
+    if result is None:
+        for c in candidates:
+            if c.is_file():
+                result = c
+                break
+    if result is None:
+        found = shutil.which(exe_name)
+        result = Path(found) if found else None
 
-    candidates = [
-        BASE_DIR / ("rove.exe" if IS_WINDOWS else "rove"),
-        BASE_DIR / "bin" / ("rove.exe" if IS_WINDOWS else "rove"),
-        DATA_DIR / "bin" / ("rove.exe" if IS_WINDOWS else "rove"),
-        Path("/content/rove"),
-    ]
-    for c in candidates:
-        if c.is_file():
-            return c
+    _BIN_CACHE[cache_key] = (now, sig, result)
+    return result
 
-    found = shutil.which("rove.exe" if IS_WINDOWS else "rove")
-    return Path(found) if found else None
+
+def detect_rove_binary() -> Path | None:
+    """Find the rove CLI binary from env, local folder, or PATH (short TTL cached)."""
+    exe_name = "rove.exe" if IS_WINDOWS else "rove"
+    return _detect_binary_cached(
+        "rove",
+        "ROVE_BIN",
+        exe_name,
+        [
+            BASE_DIR / exe_name,
+            BASE_DIR / "bin" / exe_name,
+            DATA_DIR / "bin" / exe_name,
+            Path("/content/rove"),
+        ],
+    )
 
 
 def detect_naath_engine_binary() -> Path | None:
     """Find the Pure-Rust naath-engine binary from env, sibling project, local folder, or PATH."""
     exe_name = "naath-engine.exe" if IS_WINDOWS else "naath-engine"
-    env_bin = os.environ.get("NAATH_ENGINE_BIN")
-    if env_bin:
-        p = Path(env_bin)
-        if p.is_file():
-            return p
-
-    candidates = [
-        BASE_DIR / "naath-engine" / "target" / "release" / exe_name,
-        BASE_DIR.parent / "naath-engine" / "target" / "release" / exe_name,
-        BASE_DIR / exe_name,
-        BASE_DIR / "bin" / exe_name,
-        DATA_DIR / "bin" / exe_name,
-        Path("/content/naath-engine"),
-    ]
-    for c in candidates:
-        if c.is_file():
-            return c
-
-    found = shutil.which(exe_name)
-    return Path(found) if found else None
+    return _detect_binary_cached(
+        "naath",
+        "NAATH_ENGINE_BIN",
+        exe_name,
+        [
+            BASE_DIR / "naath-engine" / "target" / "release" / exe_name,
+            BASE_DIR.parent / "naath-engine" / "target" / "release" / exe_name,
+            BASE_DIR / exe_name,
+            BASE_DIR / "bin" / exe_name,
+            DATA_DIR / "bin" / exe_name,
+            Path("/content/naath-engine"),
+        ],
+    )

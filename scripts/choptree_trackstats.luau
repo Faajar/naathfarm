@@ -1,5 +1,7 @@
--- Chop a Tree and Grow an Egg — Live TrackStats (Read-Only Telemetry)
--- Membaca Playtime Coins (P), Cash/Coins, Strength, Chocolate, Zone, dan Backpack/HUD untuk dashboard NaathFarm Results.
+-- Chop a Tree and Grow an Egg — Live TrackStats + Hot-Reload Auto-Actions
+-- Telemetry read-only (Playtime Coins P, Cash, Force, Chocolate, Income/s, PenEggs/PenPets/Mounts, Backpack Tools)
+-- + Auto-Action Engine (Auto-Daily, Auto-FreeGift, Auto-Offline, Auto-Quests, Auto-EquipBest, Auto-Chop, Auto-Shop, Custom Codes).
+-- Semua fitur Auto-Action default OFF dan dikendalikan live lewat Game Settings (_G.NAATH_SETTINGS) tanpa perlu restart tab.
 
 if type(_G.__NAATH_TEARDOWN) == "function" then
     pcall(_G.__NAATH_TEARDOWN)
@@ -11,18 +13,129 @@ _G.__NAATH_TEARDOWN = function()
 end
 
 local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
 local HttpService = game:GetService("HttpService")
 local lp = Players.LocalPlayer
 
+local function readSettings()
+    local root = (type(_G.NAATH_SETTINGS) == "table" and _G.NAATH_SETTINGS) or {}
+    local feats = (type(root.features) == "table" and root.features) or {}
+    local opts = (type(root.options) == "table" and root.options) or {}
+    local tune = (type(root.tuning) == "table" and root.tuning) or {}
+
+    local function boolOpt(tbl, key, defVal)
+        if tbl[key] == nil then
+            return defVal
+        end
+        return tbl[key] == true
+    end
+
+    local function numOpt(tbl, key, defVal, minV, maxV)
+        local n = tonumber(tbl[key])
+        if not n then
+            return defVal
+        end
+        if minV and n < minV then
+            n = minV
+        end
+        if maxV and n > maxV then
+            n = maxV
+        end
+        return math.floor(n)
+    end
+
+    return {
+        -- Telemetry
+        trackTimePoints = boolOpt(feats, "ctTrackTimePoints", true),
+        trackCashAndForce = boolOpt(feats, "ctTrackCashAndForce", true),
+        trackEggsAndPets = boolOpt(feats, "ctTrackEggsAndPets", true),
+        trackBackpackTools = boolOpt(feats, "ctTrackBackpackTools", true),
+        stallAlert = boolOpt(feats, "ctStallAlert", true),
+        primaryMetric = tostring(opts.ctPrimaryMetric or "Coins / Cash"),
+        targetTimePoints = numOpt(tune, "ctTargetTimePoints", 500, 0, 1000000),
+        reportIntervalSec = numOpt(tune, "ctReportIntervalSec", 10, 5, 60),
+        stallAlertMin = numOpt(tune, "ctStallAlertMin", 3, 2, 30),
+        -- Auto-Actions (ALL default false = pure read-only AFK unless explicitly enabled)
+        autoDaily = boolOpt(feats, "ctAutoDaily", false),
+        autoFreeGift = boolOpt(feats, "ctAutoFreeGift", false),
+        autoOfflineClaim = boolOpt(feats, "ctAutoOfflineClaim", false),
+        autoClaimQuests = boolOpt(feats, "ctAutoClaimQuests", false),
+        autoEquipBestPets = boolOpt(feats, "ctAutoEquipBestPets", false),
+        autoTutorial = boolOpt(feats, "ctAutoTutorial", false),
+        autoChop = boolOpt(feats, "ctAutoChop", false),
+        autoBuyAxe = boolOpt(feats, "ctAutoBuyAxe", false),
+        autoBuyMounts = boolOpt(feats, "ctAutoBuyMounts", false),
+        autoUpgradeGarden = boolOpt(feats, "ctAutoUpgradeGarden", false),
+        redeemCodes = tostring(opts.ctRedeemCodes or ""),
+        timePointsReserve = numOpt(tune, "ctTimePointsReserve", 0, 0, 1000000),
+        cashReserve = numOpt(tune, "ctCashReserve", 0, 0, 1000000000000),
+        actionIntervalSec = numOpt(tune, "ctActionIntervalSec", 30, 5, 300),
+    }
+end
+
+local function isTimeOrNoiseText(raw)
+    local s = tostring(raw or "")
+    local low = string.lower(s)
+    -- Tolak clock/timer (05:42), progress ratio (10/60), delta (+50), persen (50%), multiplier (2x)
+    if string.find(s, ":", 1, true) or string.find(s, "/", 1, true) or string.find(s, "%", 1, true) then
+        return true
+    end
+    if string.match(s, "^%s*[+%-]") then
+        return true
+    end
+    if string.match(low, "%d%s*[x×]%s*$") or string.match(low, "^%s*[x×]%s*%d") then
+        return true
+    end
+    -- Tolak format durasi waktu agar "5m 30s" atau "12m" TIDAK dianggap 5,000,000 / 12,000,000
+    if string.match(low, "%d%s*h%s*%d")
+        or string.match(low, "%d%s*m%s*%d+%s*s")
+        or string.match(low, "%d%s*d%s*%d")
+        or string.match(low, "%d%s*s%s*$")
+        or string.find(low, "min", 1, true)
+        or string.find(low, "sec", 1, true)
+        or string.find(low, "hour", 1, true)
+        or string.find(low, "hr", 1, true)
+        or string.find(low, "left", 1, true)
+        or string.find(low, "next", 1, true)
+        or string.find(low, "claim", 1, true)
+        or string.find(low, "reward", 1, true)
+        or string.find(low, "price", 1, true)
+        or string.find(low, "cost", 1, true)
+        or string.find(low, "buy", 1, true)
+        or string.find(low, "free", 1, true) then
+        return true
+    end
+    -- Tolak lowercase "1m", "5m" (menit); angka Juta di game selalu "1.5M" / "1M" (huruf besar M) atau angka biasa
+    if string.match(s, "%d%s*m%s*$") then
+        return true
+    end
+    return false
+end
+
 local function parseNum(val)
     if type(val) == "number" then
-        return val
+        if val ~= val or val == math.huge or val == -math.huge then
+            return nil
+        end
+        return math.floor(val)
     end
-    local s = tostring(val or ""):gsub(",", ""):gsub("%$", ""):gsub("%s+", "")
-    local numStr, suf = string.match(s, "(-?%d+%.?%d*)([kKmMbBtTqQ]?)")
+    local raw = tostring(val or "")
+    if #raw == 0 or isTimeOrNoiseText(raw) then
+        return nil
+    end
+    local cleaned = raw:gsub(",", ""):gsub("%$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local numStr, suf, tail = string.match(cleaned, "^[^%d%-]*(%d+%.?%d*)%s*([kKmMbBtTqQ]?)(.*)$")
     local n = tonumber(numStr)
     if not n then
         return nil
+    end
+    local tailTrim = (tail or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if #tailTrim > 0 then
+        local tl = string.lower(tailTrim)
+        if tl ~= "p" and tl ~= "pt" and tl ~= "pts" and tl ~= "coin" and tl ~= "coins" and tl ~= "cash" then
+            return nil
+        end
     end
     suf = string.lower(suf or "")
     if suf == "k" then
@@ -51,68 +164,644 @@ local function fmtCompact(n)
     return tostring(math.floor(n))
 end
 
-local function classifyKey(rawKey)
-    local k = string.lower(tostring(rawKey or ""))
-    if k == "p" or string.find(k, "playtime", 1, true) or string.find(k, "pcoin", 1, true)
-        or string.find(k, "p_coin", 1, true) or string.find(k, "point", 1, true) then
-        return "playtime_coins"
-    end
-    if string.find(k, "choco", 1, true) or string.find(k, "cocoa", 1, true) then
-        return "chocolate"
-    end
-    if string.find(k, "strength", 1, true) or string.find(k, "power", 1, true) or k == "str" then
-        return "strength"
-    end
-    if string.find(k, "cash", 1, true) or string.find(k, "coin", 1, true)
-        or string.find(k, "money", 1, true) or string.find(k, "gold", 1, true) then
-        return "coins"
-    end
-    if string.find(k, "zone", 1, true) or string.find(k, "area", 1, true) or string.find(k, "stage", 1, true) then
-        return "zone"
-    end
-    if string.find(k, "rebirth", 1, true) then
-        return "rebirths"
-    end
-    return nil
+local NOISE_KEY_TOKENS = {
+    "timer", "countdown", "cooldown", "elapsed", "duration", "uptime", "timestamp",
+    "second", "minute", "hour", "cost", "price", "shop", "store", "buy",
+    "reward", "claim", "gift", "goal", "target", "need", "req", "next",
+    "max", "cap", "limit", "rate", "permin", "persec", "perhour", "mult",
+    "bonus", "boost", "spawn", "check", "robux", "pass", "product", "spent",
+    "earned",
+}
+
+local function isPlaytimeSecondsKey(rawKey)
+    local k = string.lower(tostring(rawKey or "")):gsub("[%s_%-]", "")
+    return k == "playtime"
+        or k == "totalplaytime"
+        or k == "sessionplaytime"
+        or k == "timeplayed"
+        or k == "playedtime"
+        or k == "playtimeseconds"
+        or k == "playtimesec"
 end
 
-local function recordStat(stats, key, rawVal)
-    local bucket = classifyKey(key)
+local function isNoiseKey(rawKey)
+    local k = string.lower(tostring(rawKey or "")):gsub("[%s_%-]", "")
+    if #k == 0 or isPlaytimeSecondsKey(k) then
+        return true
+    end
+    for _, tok in ipairs(NOISE_KEY_TOKENS) do
+        if string.find(k, tok, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Mengembalikan (bucket, specificityBonus)
+local function classifyKey(rawKey, allowShortP)
+    if isNoiseKey(rawKey) then
+        return nil, 0
+    end
+    local k = string.lower(tostring(rawKey or "")):gsub("[%s_%-]", "")
+
+    -- Playtime Coins (P): dukung PlaytimeCoins, TimePoints, TimeCoins, PCoins, PlaytimePoints, PPoints, dll.
+    if k == "playtimecoins" or k == "playtimecoin" or k == "pcoins" or k == "pcoin"
+        or k == "playtimepoints" or k == "playtimepoint" or k == "ppoints" or k == "ppoint"
+        or k == "timepoints" or k == "timepoint" or k == "timecoins" or k == "timecoin"
+        or k == "playtimecurrency" or k == "playtimetokens" or k == "playtimetoken" then
+        return "playtime_coins", 25
+    end
+    if allowShortP and (k == "p" or k == "points" or k == "point") then
+        return "playtime_coins", 10
+    end
+    if string.find(k, "playtime", 1, true)
+        and (string.find(k, "coin", 1, true) or string.find(k, "point", 1, true)
+            or string.find(k, "token", 1, true) or string.find(k, "curr", 1, true)) then
+        return "playtime_coins", 15
+    end
+
+    if string.find(k, "choco", 1, true) or string.find(k, "cocoa", 1, true) then
+        return "chocolate", (k == "chocolate" or k == "choco") and 20 or 10
+    end
+    if k == "strength" or k == "power" or k == "str" or k == "force" then
+        return "strength", 20
+    elseif string.find(k, "strength", 1, true) or string.find(k, "power", 1, true) then
+        return "strength", 10
+    end
+    if k == "coins" or k == "coin" or k == "cash" or k == "money" or k == "gold" then
+        return "coins", 20
+    elseif string.find(k, "cash", 1, true) or string.find(k, "coin", 1, true)
+        or string.find(k, "money", 1, true) or string.find(k, "gold", 1, true) then
+        return "coins", 10
+    end
+    if k == "zone" or k == "area" or k == "stage" or k == "world" then
+        return "zone", 20
+    end
+    if k == "rebirths" or k == "rebirth" then
+        return "rebirths", 20
+    end
+    return nil, 0
+end
+
+local function isBucketAllowed(bucket, cfg)
     if not bucket then
+        return false
+    end
+    if bucket == "playtime_coins" then
+        return cfg.trackTimePoints
+    end
+    if bucket == "coins" or bucket == "strength" or bucket == "chocolate" or bucket == "zone" or bucket == "rebirths" then
+        return cfg.trackCashAndForce
+    end
+    return true
+end
+
+local function recordStat(stats, prios, sources, bucket, rawVal, prio, sourceName, cfg)
+    if not isBucketAllowed(bucket, cfg) then
         return
     end
     local n = parseNum(rawVal)
-    if n and n >= 0 then
-        if stats[bucket] == nil or n > stats[bucket] then
-            stats[bucket] = n
+    if not n or n < 0 then
+        return
+    end
+    local curPrio = prios[bucket] or -1
+    -- Prioritas lebih tinggi SELALU menang (authoritative ValueBase/Attribute tidak akan tertimpa HUD/Shop!)
+    if prio > curPrio then
+        stats[bucket] = n
+        prios[bucket] = prio
+        sources[bucket] = sourceName
+    elseif prio == curPrio then
+        -- Pada prioritas HUD fallback yang sama, JANGAN ambil MAX (harga shop > saldo)
+        if prio <= 50 then
+            if stats[bucket] == nil or (n > 0 and (stats[bucket] == 0 or n < stats[bucket])) then
+                stats[bucket] = n
+                sources[bucket] = sourceName
+            end
+        else
+            if stats[bucket] == nil or stats[bucket] == 0 then
+                stats[bucket] = n
+                sources[bucket] = sourceName
+            end
         end
     end
 end
 
-local function collectSnapshot()
+local function decodeCollectionAttr(rawVal, defaultRarity)
+    local out = {}
+    if type(rawVal) ~= "string" then
+        return out
+    end
+    local trimmed = rawVal:gsub("^%s+", ""):gsub("%s+$", "")
+    if #trimmed == 0 or trimmed == "[]" or trimmed == "{}" then
+        return out
+    end
+
+    local firstChar = string.sub(trimmed, 1, 1)
+    if firstChar == "[" or firstChar == "{" then
+        local ok, decoded = pcall(function()
+            return HttpService:JSONDecode(trimmed)
+        end)
+        if ok and type(decoded) == "table" then
+            local isArray = #decoded > 0
+            if isArray then
+                for _, entry in ipairs(decoded) do
+                    if type(entry) == "string" and #entry > 0 then
+                        table.insert(out, { name = entry, rarity = defaultRarity, count = 1 })
+                    elseif type(entry) == "table" then
+                        local nm = entry.Name or entry.name or entry.Egg or entry.egg or entry.Pet or entry.pet
+                            or entry.Mount or entry.mount or entry.Id or entry.id or entry.Type or entry.type
+                        if nm and tostring(nm) ~= "" then
+                            local cnt = tonumber(entry.Count or entry.count or entry.Qty or entry.qty or entry.Amount or entry.amount) or 1
+                            local rar = entry.Rarity or entry.rarity or entry.Tier or entry.tier or defaultRarity
+                            local mut = entry.Mutation or entry.mutation or entry.Variant or entry.variant
+                            local item = { name = tostring(nm), rarity = tostring(rar), count = math.max(1, math.floor(cnt)) }
+                            if mut and tostring(mut) ~= "" then
+                                item.mutation = tostring(mut)
+                            end
+                            table.insert(out, item)
+                        end
+                    end
+                end
+            else
+                for k, v in pairs(decoded) do
+                    local cnt = tonumber(v)
+                    if cnt and cnt > 0 then
+                        table.insert(out, { name = tostring(k), rarity = defaultRarity, count = math.floor(cnt) })
+                    elseif type(v) == "table" then
+                        local nm = v.Name or v.name or tostring(k)
+                        local rar = v.Rarity or v.rarity or defaultRarity
+                        local c2 = tonumber(v.Count or v.count) or 1
+                        table.insert(out, { name = tostring(nm), rarity = tostring(rar), count = math.max(1, math.floor(c2)) })
+                    end
+                end
+            end
+            return out
+        end
+    end
+
+    for part in string.gmatch(trimmed, "[^,;|]+") do
+        local name = part:gsub("^%s+", ""):gsub("%s+$", "")
+        if #name > 0 then
+            table.insert(out, { name = name, rarity = defaultRarity, count = 1 })
+        end
+    end
+    return out
+end
+
+local SHOP_OR_MODAL_ANCESTORS = {
+    "shop", "store", "reward", "claim", "gift", "quest", "index", "codex",
+    "catalog", "trade", "popup", "modal", "dialog", "tooltip", "notif",
+    "alert", "prompt", "buy", "upgrade", "offer", "pack", "pass", "crate",
+    "eggshop", "petshop", "leaderboard", "list", "setting", "code", "spin",
+    "wheel", "daily", "calendar", "event", "achievement", "badge",
+}
+
+local function isInsideNonHudContainer(inst)
+    local cur = inst
+    local depth = 0
+    while cur and cur ~= lp and depth < 12 do
+        if cur:IsA("TextButton") or cur:IsA("ImageButton") then
+            return true
+        end
+        local nm = string.lower(tostring(cur.Name or ""))
+        for _, bad in ipairs(SHOP_OR_MODAL_ANCESTORS) do
+            if string.find(nm, bad, 1, true) then
+                return true
+            end
+        end
+        if cur:IsA("GuiObject") and cur.Visible == false then
+            return true
+        end
+        cur = cur.Parent
+        depth = depth + 1
+    end
+    return false
+end
+
+local function isCurrencyHudContainer(inst)
+    local cur = inst
+    local depth = 0
+    while cur and cur ~= lp and depth < 8 do
+        local nm = string.lower(tostring(cur.Name or ""))
+        if string.find(nm, "hud", 1, true) or string.find(nm, "topbar", 1, true)
+            or string.find(nm, "currency", 1, true) or string.find(nm, "currencies", 1, true)
+            or string.find(nm, "stats", 1, true) or string.find(nm, "balance", 1, true) then
+            return true
+        end
+        cur = cur.Parent
+        depth = depth + 1
+    end
+    return false
+end
+
+-- ==================== VERIFIED AUTO-ACTION ENGINE (OPT-IN VIA _G.NAATH_SETTINGS) ====================
+local cachedModules = {}
+local function getEggModule(modName)
+    if cachedModules[modName] ~= nil then
+        return cachedModules[modName] or nil
+    end
+    local eg = RS:FindFirstChild("EggGame")
+    local mod = eg and eg:FindFirstChild(modName)
+    if mod and mod:IsA("ModuleScript") then
+        local ok, data = pcall(require, mod)
+        if ok and type(data) == "table" then
+            cachedModules[modName] = data
+            return data
+        end
+    end
+    cachedModules[modName] = false
+    return nil
+end
+
+local function getEggRemote(name)
+    local eg = RS:FindFirstChild("EggGame")
+    local rems = eg and eg:FindFirstChild("Remotes")
+    return rems and rems:FindFirstChild(name) or nil
+end
+
+local autoState = {
+    lastSweepAt = 0,
+    lastDailyAttemptAt = 0,
+    lastOfflineClaimAt = 0,
+    lastEquipBestAt = 0,
+    lastShopAttemptAt = 0,
+    redeemedCodes = {},
+    chopsCount = 0,
+    tutWarned = false,
+}
+
+local function hasAnyAutoEnabled(cfg)
+    return cfg.autoDaily
+        or cfg.autoFreeGift
+        or cfg.autoOfflineClaim
+        or cfg.autoClaimQuests
+        or cfg.autoEquipBestPets
+        or cfg.autoTutorial
+        or cfg.autoChop
+        or cfg.autoBuyAxe
+        or cfg.autoBuyMounts
+        or cfg.autoUpgradeGarden
+        or #(cfg.redeemCodes:gsub("%s+", "")) > 0
+end
+
+local function runMaintenanceSweep(cfg, pCoins, coins)
+    if not lp then return end
+    local now = os.clock()
+    if now - autoState.lastSweepAt < cfg.actionIntervalSec then
+        return
+    end
+    autoState.lastSweepAt = now
+
+    -- 1) Free Gift (zero-spend, one-time)
+    if cfg.autoFreeGift and lp:GetAttribute("FreeGiftClaimed") ~= true then
+        local rem = getEggRemote("FreeGift")
+        if rem and rem:IsA("RemoteEvent") then
+            local ok = pcall(function() rem:FireServer("claim") end)
+            if ok then print("[LOG] [CT_AUTO] Claimed FreeGift") end
+        end
+    end
+
+    -- 2) Offline Earnings (free claim only — never touches OfflineX2 Robux offer)
+    if cfg.autoOfflineClaim and (now - autoState.lastOfflineClaimAt >= 300) then
+        local rem = getEggRemote("OfflineEarnings")
+        if rem and rem:IsA("RemoteEvent") then
+            autoState.lastOfflineClaimAt = now
+            pcall(function() rem:FireServer("claim") end)
+        end
+    end
+
+    -- 3) Daily Gift (zero-spend when DailyNext is ready)
+    if cfg.autoDaily and (now - autoState.lastDailyAttemptAt >= 60) then
+        local nextAt = tonumber(lp:GetAttribute("DailyNext")) or 0
+        local okT, srvNow = pcall(function() return workspace:GetServerTimeNow() end)
+        local curSrv = (okT and tonumber(srvNow)) or os.time()
+        if nextAt <= 0 or curSrv >= nextAt then
+            local rf = getEggRemote("Daily")
+            if rf and rf:IsA("RemoteFunction") then
+                autoState.lastDailyAttemptAt = now
+                local ok, res = pcall(function() return rf:InvokeServer("claim") end)
+                if ok and res ~= nil and res ~= false then
+                    print("[LOG] [CT_AUTO] Claimed Daily Gift")
+                end
+            end
+        end
+    end
+
+    -- 4) Claim Completed Quests (zero-spend)
+    if cfg.autoClaimQuests then
+        local rem = getEggRemote("ClaimQuest")
+        if rem and rem:IsA("RemoteEvent") then
+            pcall(function() rem:FireServer("All") end)
+        end
+    end
+
+    -- 5) Equip Best Pets (zero-spend, throttled >= 60s)
+    if cfg.autoEquipBestPets and (now - autoState.lastEquipBestAt >= 60) then
+        local rem = getEggRemote("EquipBestPets")
+        if rem and rem:IsA("RemoteEvent") then
+            autoState.lastEquipBestAt = now
+            pcall(function() rem:FireServer() end)
+        end
+    end
+
+    -- 6) Custom Promo Codes (once per session per code)
+    if #cfg.redeemCodes > 0 then
+        local rf = getEggRemote("Code")
+        if rf and rf:IsA("RemoteFunction") then
+            for rawCode in string.gmatch(cfg.redeemCodes, "[^,;%s]+") do
+                local code = rawCode:gsub("^%s+", ""):gsub("%s+$", "")
+                if #code > 0 and not autoState.redeemedCodes[code] then
+                    autoState.redeemedCodes[code] = true
+                    local ok, res = pcall(function() return rf:InvokeServer(code) end)
+                    if ok then
+                        print("[LOG] [CT_AUTO] Redeemed code '" .. code .. "' -> " .. tostring(res))
+                    end
+                end
+            end
+        end
+    end
+
+    -- 7) Opt-In Auto-Shop Actions (throttled >= 30s, strictly respecting Currency Reserves!)
+    if (cfg.autoBuyAxe or cfg.autoBuyMounts or cfg.autoUpgradeGarden) and (now - autoState.lastShopAttemptAt >= 30) then
+        autoState.lastShopAttemptAt = now
+
+        -- 7a) Auto-Buy Next Axe (spends TimePoints P above ctTimePointsReserve)
+        if cfg.autoBuyAxe then
+            local C = getEggModule("Config")
+            local axesList = C and type(C.Axes) == "table" and C.Axes.List
+            local rf = getEggRemote("AxeShop")
+            if type(axesList) == "table" and rf and rf:IsA("RemoteFunction") then
+                local curLv = math.max(0, math.floor(tonumber(lp:GetAttribute("AxeLevel")) or 0))
+                local nextIdx = curLv + 1
+                local nextAxe = axesList[nextIdx]
+                if type(nextAxe) == "table" then
+                    local price = tonumber(nextAxe.Price) or 0
+                    if price > 0 and (pCoins - price) >= cfg.timePointsReserve then
+                        local ok, res = pcall(function() return rf:InvokeServer("Buy", nextIdx) end)
+                        if ok and res ~= false then
+                            print(string.format("[LOG] [CT_AUTO] Bought Axe #%d (%s) for %d P", nextIdx, tostring(nextAxe.Name or nextAxe.Key), price))
+                            pcall(function() rf:InvokeServer("Equip", nextIdx) end)
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 7b) Auto-Buy Rotating Mounts (spends Cash above ctCashReserve)
+        if cfg.autoBuyMounts then
+            local M = getEggModule("Mounts")
+            local rf = getEggRemote("MountShop")
+            if type(M) == "table" and rf and rf:IsA("RemoteFunction") then
+                local ownedSet = {}
+                local ownedEntries = decodeCollectionAttr(lp:GetAttribute("MountsOwned"), "Mythic")
+                for _, e in ipairs(ownedEntries) do
+                    ownedSet[e.name] = true
+                end
+                local lobby = workspace:FindFirstChild("Lobby")
+                local shopModel = lobby and lobby:FindFirstChild("MountShop")
+                local onSaleRaw = shopModel and shopModel:GetAttribute("OnSale")
+                local stockKeys = {}
+                if type(onSaleRaw) == "string" and #onSaleRaw > 0 then
+                    for k in string.gmatch(onSaleRaw, "[^,]+") do
+                        local trimmed = k:gsub("^%s+", ""):gsub("%s+$", "")
+                        if #trimmed > 0 then table.insert(stockKeys, trimmed) end
+                    end
+                elseif type(M.currentShopSet) == "function" then
+                    local okS, curSet = pcall(M.currentShopSet)
+                    if okS and type(curSet) == "table" then
+                        for _, k in ipairs(curSet) do table.insert(stockKeys, tostring(k)) end
+                    end
+                end
+                for _, key in ipairs(stockKeys) do
+                    if not ownedSet[key] then
+                        local info = type(M.byKey) == "table" and M.byKey[key]
+                        local price = nil
+                        if type(M.shopPrice) == "function" then
+                            local okP, pVal = pcall(M.shopPrice, key)
+                            if okP then price = tonumber(pVal) end
+                        end
+                        if not price and type(info) == "table" then
+                            price = tonumber(info.Price or info.Cost)
+                        end
+                        if price and price > 0 and (coins - price) >= cfg.cashReserve then
+                            local okB, res = pcall(function() return rf:InvokeServer("Buy", key) end)
+                            if okB and res ~= false then
+                                ownedSet[key] = true
+                                coins = coins - price
+                                print(string.format("[LOG] [CT_AUTO] Bought Mount %s for %s Cash", key, fmtCompact(price)))
+                                pcall(function() rf:InvokeServer("Equip", key) end)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 7c) Auto Unlock & Upgrade Mutation Garden (spends Cash above ctCashReserve)
+        if cfg.autoUpgradeGarden then
+            local C = getEggModule("Config")
+            local gCfg = C and type(C.Garden) == "table" and C.Garden
+            local rf = getEggRemote("Garden")
+            if gCfg and gCfg.Enabled ~= false and rf and rf:IsA("RemoteFunction") then
+                local isUnlocked = lp:GetAttribute("GardenOn") == true
+                if not isUnlocked then
+                    local unlockPrice = tonumber(gCfg.UnlockPrice) or 50
+                    if (coins - unlockPrice) >= cfg.cashReserve then
+                        local okU, res = pcall(function() return rf:InvokeServer("Unlock") end)
+                        if okU and res ~= false then
+                            coins = coins - unlockPrice
+                            print("[LOG] [CT_AUTO] Unlocked Mutation Garden (" .. tostring(unlockPrice) .. " Cash)")
+                        end
+                    end
+                else
+                    local luckLv = math.max(0, math.floor(tonumber(lp:GetAttribute("GardenLuck")) or 0))
+                    local speedLv = math.max(0, math.floor(tonumber(lp:GetAttribute("GardenSpeed")) or 0))
+                    local nextLuck = type(gCfg.Luck) == "table" and gCfg.Luck[luckLv + 1]
+                    local nextSpeed = type(gCfg.Speed) == "table" and gCfg.Speed[speedLv + 1]
+                    local candKind, candPrice = nil, nil
+                    if type(nextLuck) == "table" and tonumber(nextLuck.Price) then
+                        candKind, candPrice = "Luck", tonumber(nextLuck.Price)
+                    end
+                    if type(nextSpeed) == "table" and tonumber(nextSpeed.Price) then
+                        local sp = tonumber(nextSpeed.Price)
+                        if not candPrice or sp < candPrice then
+                            candKind, candPrice = "Speed", sp
+                        end
+                    end
+                    if candKind and candPrice and (coins - candPrice) >= cfg.cashReserve then
+                        local okG, res = pcall(function() return rf:InvokeServer("Upgrade", candKind) end)
+                        if okG and res ~= false then
+                            print(string.format("[LOG] [CT_AUTO] Upgraded Garden %s (%s Cash)", candKind, fmtCompact(candPrice)))
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function findStandingTree(hrpPos)
+    local ok, tagged = pcall(function() return CollectionService:GetTagged("FruitTree") end)
+    if not ok or type(tagged) ~= "table" then return nil end
+    local bestTree = nil
+    local bestDist = math.huge
+    for _, tree in ipairs(tagged) do
+        if tree and tree.Parent then
+            local st = tree:GetAttribute("State")
+            if st == nil or st == "Standing" then
+                local okP, piv = pcall(function() return tree:GetPivot() end)
+                if okP and piv then
+                    local d = (piv.Position - hrpPos).Magnitude
+                    if d < bestDist then
+                        bestDist = d
+                        bestTree = tree
+                    end
+                end
+            end
+        end
+    end
+    return bestTree, bestDist
+end
+
+local function ensureAxeEquipped(char)
+    if not char or not lp then return false end
+    for _, child in ipairs(char:GetChildren()) do
+        if child:IsA("Tool") then
+            local okT, hasTag = pcall(function() return CollectionService:HasTag(child, "EggGameAxe") end)
+            if (okT and hasTag) or string.find(string.lower(child.Name), "axe", 1, true) then
+                return true
+            end
+        end
+    end
+    local bp = lp:FindFirstChild("Backpack")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if bp and hum then
+        for _, child in ipairs(bp:GetChildren()) do
+            if child:IsA("Tool") then
+                local okT, hasTag = pcall(function() return CollectionService:HasTag(child, "EggGameAxe") end)
+                if (okT and hasTag) or string.find(string.lower(child.Name), "axe", 1, true) then
+                    pcall(function() hum:EquipTool(child) end)
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Dedicated lightweight Walk-Only Auto-Chop worker (ZERO PivotTo / CFrame teleports — anti-ban safe!)
+task.spawn(function()
+    task.wait(5)
+    while running do
+        local cfg = readSettings()
+        if cfg.autoTutorial and not autoState.tutWarned then
+            autoState.tutWarned = true
+            print("[LOG] [CT_AUTO] Auto-Tutorial dinonaktifkan demi keamanan anti-ban teleport Chop a Tree — selesaikan tutorial manual 1x.")
+        end
+        if not cfg.autoChop then
+            task.wait(2)
+        else
+            pcall(function()
+                if not lp then lp = Players.LocalPlayer end
+                local char = lp and lp.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local rem = getEggRemote("TreeChop")
+                if hrp and rem and rem:IsA("RemoteEvent") then
+                    ensureAxeEquipped(char)
+                    local tree, dist = findStandingTree(hrp.Position)
+                    if tree then
+                        if dist <= 11 then
+                            rem:FireServer(tree)
+                            autoState.chopsCount = autoState.chopsCount + 1
+                        elseif hum then
+                            local okP, piv = pcall(function() return tree:GetPivot() end)
+                            if okP and piv then
+                                local tPos = piv.Position
+                                local dir = Vector3.new(hrp.Position.X - tPos.X, 0, hrp.Position.Z - tPos.Z)
+                                local unit = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(1, 0, 0)
+                                local walkGoal = Vector3.new(tPos.X + unit.X * 5.5, tPos.Y, tPos.Z + unit.Z * 5.5)
+                                hum:MoveTo(walkGoal)
+                            end
+                        end
+                    end
+                end
+            end)
+            task.wait(0.6)
+        end
+    end
+end)
+
+local function collectSnapshot(cfg)
     local stats = {}
+    local prios = {}
+    local sources = {}
     local items = {}
+    local eggs = {}
+    local pets = {}
+    local mounts = {}
+    local equippedMount = nil
+    local meta = { incomePerSec = 0, hatched = 0 }
     local discoveredKeys = {}
+    local playtimeSeconds = nil
+    local playtimeSecondsSource = nil
 
     if not lp then
         lp = Players.LocalPlayer
     end
     if not lp then
-        return stats, items, discoveredKeys
+        return stats, items, discoveredKeys, sources, eggs, pets, mounts, meta
     end
 
-    -- 1. Standard Roblox ValueBase folders on LocalPlayer (read-only)
-    local folderNames = { "leaderstats", "Data", "Stats", "PlayerData", "Currencies", "Currency", "Inventory", "Eggs", "Pets", "Fruits", "Axes" }
-    for _, fname in ipairs(folderNames) do
-        local f = lp:FindFirstChild(fname)
-        if f then
-            for _, child in ipairs(f:GetDescendants()) do
-                if child:IsA("ValueBase") then
-                    local ok, val = pcall(function() return child.Value end)
-                    if ok and val ~= nil then
-                        table.insert(discoveredKeys, fname .. "." .. child.Name .. "=" .. tostring(val))
-                        recordStat(stats, child.Name, val)
-                        if fname == "Inventory" or fname == "Eggs" or fname == "Pets" or fname == "Fruits" or fname == "Axes" then
+    -- 1. Authoritative Roblox ValueBase folders on LocalPlayer (prioritas 100..130)
+    if cfg.trackTimePoints or cfg.trackCashAndForce then
+        local statFolders = {
+            { name = "leaderstats", basePrio = 110, allowShortP = true },
+            { name = "Currencies", basePrio = 110, allowShortP = true },
+            { name = "Currency", basePrio = 110, allowShortP = true },
+            { name = "PlayerData", basePrio = 100, allowShortP = true },
+            { name = "Data", basePrio = 100, allowShortP = true },
+            { name = "Stats", basePrio = 100, allowShortP = false },
+        }
+        for _, spec in ipairs(statFolders) do
+            local f = lp:FindFirstChild(spec.name)
+            if f then
+                for _, child in ipairs(f:GetDescendants()) do
+                    if child:IsA("ValueBase") then
+                        local ok, val = pcall(function() return child.Value end)
+                        if ok and val ~= nil then
+                            local sval = tostring(val)
+                            if #sval <= 32 then
+                                table.insert(discoveredKeys, spec.name .. "." .. child.Name .. "=" .. sval)
+                            end
+                            if isPlaytimeSecondsKey(child.Name) then
+                                local sec = parseNum(val)
+                                if sec and sec >= 0 and playtimeSeconds == nil then
+                                    playtimeSeconds = sec
+                                    playtimeSecondsSource = spec.name .. "." .. child.Name
+                                end
+                            else
+                                local bucket, bonus = classifyKey(child.Name, spec.allowShortP)
+                                if bucket then
+                                    recordStat(stats, prios, sources, bucket, val, spec.basePrio + bonus, spec.name .. "." .. child.Name, cfg)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if cfg.trackBackpackTools then
+        local invFolders = { "Inventory", "Eggs", "Pets", "Fruits", "Axes" }
+        for _, fname in ipairs(invFolders) do
+            local f = lp:FindFirstChild(fname)
+            if f then
+                for _, child in ipairs(f:GetDescendants()) do
+                    if child:IsA("ValueBase") then
+                        local ok, val = pcall(function() return child.Value end)
+                        if ok and val ~= nil then
                             local cnt = parseNum(val) or 1
                             if cnt > 0 then
                                 items[child.Name] = (items[child.Name] or 0) + cnt
@@ -124,48 +813,123 @@ local function collectSnapshot()
         end
     end
 
-    -- 2. Attributes on LocalPlayer (read-only)
+    -- 2. Attributes on LocalPlayer (prioritas 90..115) + PenEggs/PenPets/Mounts/Income
     local okAttr, attrs = pcall(function() return lp:GetAttributes() end)
     if okAttr and type(attrs) == "table" then
         for k, v in pairs(attrs) do
+            local kStr = tostring(k)
             if type(v) == "number" or type(v) == "string" then
-                table.insert(discoveredKeys, "attr." .. tostring(k) .. "=" .. tostring(v))
-                recordStat(stats, k, v)
-            end
-        end
-    end
+                local sval = type(v) == "number" and tostring(math.floor(v)) or tostring(v)
+                if #sval <= 28 then
+                    table.insert(discoveredKeys, "attr." .. kStr .. "=" .. sval)
+                end
 
-    -- 3. Backpack & Equipped Tools (Eggs, Fruits, Axes, Pets)
-    local function scanTools(container)
-        if not container then return end
-        for _, child in ipairs(container:GetChildren()) do
-            if child:IsA("Tool") then
-                local tname = tostring(child.Name or "")
-                if #tname > 0 then
-                    items[tname] = (items[tname] or 0) + 1
+                if cfg.trackCashAndForce and kStr == "IncomePerSecond" then
+                    local inc = parseNum(v)
+                    if inc and inc > 0 then
+                        meta.incomePerSec = inc
+                    end
+                elseif cfg.trackEggsAndPets and kStr == "Hatched" then
+                    local h = parseNum(v)
+                    if h and h > 0 then
+                        meta.hatched = h
+                    end
+                elseif cfg.trackEggsAndPets and kStr == "PenEggs" then
+                    eggs = decodeCollectionAttr(v, "Legendary")
+                elseif cfg.trackEggsAndPets and kStr == "PenPets" then
+                    pets = decodeCollectionAttr(v, "Epic")
+                elseif cfg.trackEggsAndPets and kStr == "MountsOwned" then
+                    mounts = decodeCollectionAttr(v, "Mythic")
+                elseif cfg.trackEggsAndPets and kStr == "EquippedMount" and type(v) == "string" and #v > 0 then
+                    equippedMount = v
+                elseif isPlaytimeSecondsKey(kStr) then
+                    local sec = parseNum(v)
+                    if sec and sec >= 0 and playtimeSeconds == nil then
+                        playtimeSeconds = sec
+                        playtimeSecondsSource = "attr." .. kStr
+                    end
+                else
+                    local bucket, bonus = classifyKey(kStr, true)
+                    if bucket then
+                        recordStat(stats, prios, sources, bucket, v, 90 + bonus, "attr." .. kStr, cfg)
+                    end
                 end
             end
         end
+        if cfg.trackEggsAndPets and equippedMount and #equippedMount > 0 then
+            local exists = false
+            for _, m in ipairs(mounts) do
+                if m.name == equippedMount then
+                    exists = true
+                    break
+                end
+            end
+            if not exists then
+                table.insert(mounts, { name = equippedMount, rarity = "Mythic", count = 1 })
+            end
+        end
     end
-    scanTools(lp:FindFirstChild("Backpack"))
-    scanTools(lp.Character)
 
-    -- 4. Visible PlayerGui HUD TextLabels (fallback when values live only in HUD)
-    local pg = lp:FindFirstChild("PlayerGui")
-    if pg then
-        for _, gui in ipairs(pg:GetChildren()) do
-            if gui:IsA("ScreenGui") and gui.Enabled ~= false then
-                for _, d in ipairs(gui:GetDescendants()) do
-                    if d:IsA("TextLabel") and d.Visible then
-                        local txt = tostring(d.Text or "")
-                        if #txt > 0 and #txt <= 32 and string.match(txt, "%d") then
-                            local nm = tostring(d.Name or "")
-                            local pnm = d.Parent and tostring(d.Parent.Name or "") or ""
-                            local bucket = classifyKey(nm) or classifyKey(pnm)
-                            if bucket then
-                                recordStat(stats, bucket, txt)
-                            elseif string.match(txt, "^%s*%d[%d,%.]*[kKmMbB]?%s*[Pp]%s*$") then
-                                recordStat(stats, "playtime_coins", txt)
+    -- 3. Backpack & Equipped Tools (Eggs, Fruits, Axes, Traps)
+    if cfg.trackBackpackTools then
+        local function scanTools(container)
+            if not container then return end
+            for _, child in ipairs(container:GetChildren()) do
+                if child:IsA("Tool") then
+                    local tname = tostring(child.Name or "")
+                    if #tname > 0 then
+                        items[tname] = (items[tname] or 0) + 1
+                    end
+                end
+            end
+        end
+        scanTools(lp:FindFirstChild("Backpack"))
+        scanTools(lp.Character)
+    end
+
+    -- 4. Visible PlayerGui HUD TextLabels (HANYA fallback prioritas 30..65, menolak Shop/Modal/Button/Timer!)
+    if (cfg.trackTimePoints and stats.playtime_coins == nil) or (cfg.trackCashAndForce and stats.coins == nil) then
+        local pg = lp:FindFirstChild("PlayerGui")
+        if pg then
+            for _, gui in ipairs(pg:GetChildren()) do
+                if gui:IsA("ScreenGui") and gui.Enabled ~= false and not isInsideNonHudContainer(gui) then
+                    for _, d in ipairs(gui:GetDescendants()) do
+                        if d:IsA("TextLabel") and d.Visible then
+                            local txt = tostring(d.Text or "")
+                            if #txt > 0 and #txt <= 24 and string.match(txt, "%d") and not isTimeOrNoiseText(txt) then
+                                if not isInsideNonHudContainer(d) then
+                                    local nm = tostring(d.Name or "")
+                                    local pnm = d.Parent and tostring(d.Parent.Name or "") or ""
+                                    local inHud = isCurrencyHudContainer(d)
+                                    local hudBonus = inHud and 15 or 0
+                                    local b1, s1 = classifyKey(nm, false)
+                                    local b2, s2 = classifyKey(pnm, false)
+                                    local bucket = b1 or b2
+                                    local specBonus = b1 and s1 or s2
+                                    if bucket then
+                                        recordStat(
+                                            stats,
+                                            prios,
+                                            sources,
+                                            bucket,
+                                            txt,
+                                            40 + hudBonus + math.floor(specBonus / 2),
+                                            "gui." .. gui.Name .. "." .. pnm .. "." .. nm,
+                                            cfg
+                                        )
+                                    elseif cfg.trackTimePoints and string.match(txt, "^%s*%d[%d,%.]*[KMB]?%s*[Pp]%s*$") then
+                                        recordStat(
+                                            stats,
+                                            prios,
+                                            sources,
+                                            "playtime_coins",
+                                            txt,
+                                            30 + hudBonus,
+                                            "gui." .. gui.Name .. "." .. pnm .. "." .. nm,
+                                            cfg
+                                        )
+                                    end
+                                end
                             end
                         end
                     end
@@ -174,7 +938,21 @@ local function collectSnapshot()
         end
     end
 
-    return stats, items, discoveredKeys
+    -- 5. Fallback terakhir (prio 20): jika game hanya expose attr.PlayTime (detik) dan belum ada saldo P tersendiri, konversi 1 P / 60 detik
+    if cfg.trackTimePoints and stats.playtime_coins == nil and playtimeSeconds ~= nil then
+        recordStat(
+            stats,
+            prios,
+            sources,
+            "playtime_coins",
+            math.floor(playtimeSeconds / 60),
+            20,
+            tostring(playtimeSecondsSource or "PlayTime") .. "/60",
+            cfg
+        )
+    end
+
+    return stats, items, discoveredKeys, sources, eggs, pets, mounts, meta
 end
 
 local function emit(primary, secondary, activity, extra)
@@ -193,55 +971,131 @@ local function emit(primary, secondary, activity, extra)
 end
 
 local bootLogged = false
+local lastTpVal = nil
+local lastTpChangedAt = nil
+
 emit("Joined", "Loading stats...", "Chop a Tree AFK", {})
 task.wait(4)
 
 while running do
-    local ok, stats, items, keys = pcall(collectSnapshot)
+    local cfg = readSettings()
+    local ok, stats, items, keys, sources, eggs, pets, mounts, meta = pcall(collectSnapshot, cfg)
     if ok then
+        local pCoins = cfg.trackTimePoints and math.floor(tonumber(stats.playtime_coins) or 0) or 0
+        local coins = cfg.trackCashAndForce and math.floor(tonumber(stats.coins) or 0) or 0
+        local choco = cfg.trackCashAndForce and math.floor(tonumber(stats.chocolate) or 0) or 0
+        local strVal = cfg.trackCashAndForce and math.floor(tonumber(stats.strength) or 0) or 0
+        local zoneVal = cfg.trackCashAndForce and math.floor(tonumber(stats.zone) or 0) or 0
+        local incSec = cfg.trackCashAndForce and math.floor(tonumber(meta and meta.incomePerSec) or 0) or 0
+        local hatchedVal = cfg.trackEggsAndPets and math.floor(tonumber(meta and meta.hatched) or 0) or 0
+
+        if cfg.trackTimePoints then
+            local nowClock = os.clock()
+            if lastTpVal == nil or pCoins ~= lastTpVal then
+                lastTpVal = pCoins
+                lastTpChangedAt = nowClock
+            end
+        else
+            lastTpVal = nil
+            lastTpChangedAt = nil
+        end
+
+        if hasAnyAutoEnabled(cfg) then
+            pcall(runMaintenanceSweep, cfg, pCoins, coins)
+        end
+
         if not bootLogged then
             bootLogged = true
-            local preview = {}
-            for i = 1, math.min(12, #keys) do
-                table.insert(preview, keys[i])
+            local srcInfo = string.format(
+                "pCoins=%d (%s) | coins=%d (%s) | str=%d (%s) | interval=%ds | primary=%s | auto=%s",
+                pCoins,
+                tostring(sources.playtime_coins or "none"),
+                coins,
+                tostring(sources.coins or "none"),
+                strVal,
+                tostring(sources.strength or "none"),
+                cfg.reportIntervalSec,
+                cfg.primaryMetric,
+                hasAnyAutoEnabled(cfg) and "ON" or "OFF"
+            )
+            print("[LOG] Chop a Tree TrackStats: " .. srcInfo)
+            -- Cetak semua key dalam potongan <= 220 char agar tidak terpotong batas log
+            local chunk = {}
+            local chunkLen = 0
+            for _, kv in ipairs(keys) do
+                if chunkLen + #kv + 3 > 220 and #chunk > 0 then
+                    print("[LOG] Chop a Tree keys: " .. table.concat(chunk, " | "))
+                    chunk = {}
+                    chunkLen = 0
+                end
+                table.insert(chunk, kv)
+                chunkLen = chunkLen + #kv + 3
             end
-            if #preview > 0 then
-                print("[LOG] Chop a Tree TrackStats detected: " .. table.concat(preview, " | "))
-            else
-                print("[LOG] Chop a Tree TrackStats active (monitoring HUD & Backpack)")
+            if #chunk > 0 then
+                print("[LOG] Chop a Tree keys: " .. table.concat(chunk, " | "))
             end
         end
 
-        local pCoins = stats.playtime_coins or 0
-        local coins = stats.coins or 0
-        local choco = stats.chocolate or 0
-        local strVal = stats.strength or 0
-        local zoneVal = stats.zone or 0
-
-        local primary = coins > 0 and ("Coins: " .. fmtCompact(coins))
-            or (pCoins > 0 and ("Playtime: " .. tostring(pCoins) .. " P"))
-            or ("Online (" .. tostring(#Players:GetPlayers()) .. "p)")
-
+        local primary
         local secParts = {}
+        if cfg.primaryMetric == "Playtime Coins (P)" and cfg.trackTimePoints then
+            primary = "Playtime: " .. tostring(pCoins) .. " P"
+            if cfg.trackCashAndForce and coins > 0 then
+                table.insert(secParts, "Coins: " .. fmtCompact(coins))
+            end
+        else
+            primary = (cfg.trackCashAndForce and coins > 0 and ("Coins: " .. fmtCompact(coins)))
+                or (cfg.trackTimePoints and pCoins > 0 and ("Playtime: " .. tostring(pCoins) .. " P"))
+                or ("Online (" .. tostring(#Players:GetPlayers()) .. "p)")
+        end
+
         if choco > 0 then table.insert(secParts, "Choco: " .. fmtCompact(choco)) end
         if strVal > 0 then table.insert(secParts, "STR: " .. fmtCompact(strVal)) end
+        if incSec > 0 then table.insert(secParts, fmtCompact(incSec) .. "/s") end
         if zoneVal > 0 then table.insert(secParts, "Zone " .. tostring(zoneVal)) end
-        if #secParts == 0 and pCoins > 0 then
+        if cfg.trackTimePoints and pCoins > 0 and cfg.primaryMetric ~= "Playtime Coins (P)" then
             table.insert(secParts, "Playtime: " .. tostring(pCoins) .. " P")
         end
         local secondary = #secParts > 0 and table.concat(secParts, " · ") or (tostring(#Players:GetPlayers()) .. " in server")
 
+        local activity = "Chop a Tree AFK"
+        if cfg.trackTimePoints and cfg.targetTimePoints > 0 and pCoins >= cfg.targetTimePoints then
+            activity = "Target " .. tostring(cfg.targetTimePoints) .. " P Reached!"
+        elseif cfg.trackTimePoints and cfg.stallAlert and lastTpChangedAt ~= nil
+            and (os.clock() - lastTpChangedAt) >= (cfg.stallAlertMin * 60) then
+            activity = "TimePoints Stalled!"
+        elseif cfg.autoChop then
+            activity = "Auto-Chopping Trees"
+        elseif hasAnyAutoEnabled(cfg) then
+            activity = "Auto-Claims + AFK"
+        end
+
         local extra = {
             playtime_coins = pCoins,
-            coins = coins,
-            chocolate = choco,
-            strength = strVal,
-            zone = zoneVal,
-            items = items,
         }
-        emit(primary, secondary, "Chop a Tree AFK", extra)
+        if cfg.trackCashAndForce then
+            extra.coins = coins
+            extra.chocolate = choco
+            extra.strength = strVal
+            extra.zone = zoneVal
+            if incSec > 0 then
+                extra.income_per_sec = incSec
+            end
+        end
+        if cfg.trackEggsAndPets then
+            if eggs and #eggs > 0 then extra.eggs = eggs end
+            if pets and #pets > 0 then extra.pets = pets end
+            if mounts and #mounts > 0 then extra.mounts = mounts end
+            if hatchedVal > 0 then extra.hatched = hatchedVal end
+        end
+        if cfg.trackBackpackTools then
+            extra.items = items
+        end
+
+        emit(primary, secondary, activity, extra)
     end
-    for _ = 1, 10 do
+    local waitSec = cfg.reportIntervalSec or 10
+    for _ = 1, waitSec do
         if not running then break end
         task.wait(1)
     end

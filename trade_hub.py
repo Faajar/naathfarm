@@ -16,6 +16,7 @@ import db
 SCRIPTS_REPO_DIR = Path(__file__).resolve().parent / "scripts"
 RECEIVER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_receiver.luau"
 SENDER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_sender.luau"
+CHOPTREE_TUTORIAL_HELPER_PATH = SCRIPTS_REPO_DIR / "choptree_tutorial.luau"
 
 GAME_TRADE_SCRIPTS: dict[int, tuple[Path, Path]] = {
     127888232241302: (
@@ -43,12 +44,12 @@ DEFAULT_TRADE_FILTERS: dict[str, bool] = {
 }
 
 CHOPTREE_DEFAULT_TRADE_FILTERS: dict[str, bool] = {
+    "timepoints": True,
+    "chocolate": True,
     "eggs": True,
-    "pets_mounts": True,
+    "pets": True,
     "mutated_fruits": True,
-    "mythic_fruits": True,
-    "event_items": True,
-    "cash": False,
+    "all_fruits": False,
     "protect_team": True,
 }
 
@@ -410,6 +411,10 @@ class TradeHubManager:
     def _build_config_lua(self, cfg: dict[str, Any]) -> str:
         return f"-- [NaathFarm Trade Config]\nNAATH_TRADE_CONFIG = {self.fleet._to_luau_literal(cfg)}\n"
 
+    def _build_trade_script(self, place_id: int, cfg: dict[str, Any], template_code: str) -> str:
+        # Never inject teleport-based tutorial automation for Chop a Tree (game anti-cheat bans teleports).
+        return self._build_config_lua(cfg) + "\n" + template_code
+
     async def start_sweep(
         self,
         user_id: int,
@@ -731,6 +736,7 @@ class TradeHubManager:
         label_activity: str,
         private_link: str = "",
     ) -> None:
+        is_choptree = int(place_id) == 86473586185495
         base_profile = {
             "id": None,
             "name": label_activity,
@@ -739,8 +745,8 @@ class TradeHubManager:
             "private_link": private_link,
             "session_seconds": 3600,
             "afk": True,
-            "afk_fps": 2,
-            "no_physics": True,
+            "afk_fps": 4 if is_choptree else 2,
+            "no_physics": False if is_choptree else True,
             "no_game_scripts": True,
             "lua_memory_mib": 32,
             "stagger_seconds": 1.0,
@@ -792,12 +798,13 @@ class TradeHubManager:
                 job.push_log(f"Banker '{lane.label}' launch error: {lane.error}", "error")
                 break
 
+            boot_timeout = 55 if int(job.place_id) == 86473586185495 else 45
             t0 = time.time()
             early_err = ""
             while (
                 job.status in ("starting_receiver", "running")
                 and lane.status == "starting"
-                and (time.time() - t0) < 45
+                and (time.time() - t0) < boot_timeout
             ):
                 await asyncio.sleep(0.5)
                 w = self.fleet.workers.get(lane.account_id)
@@ -829,7 +836,8 @@ class TradeHubManager:
         if lane.status == "starting":
             lane.status = "error"
             if not lane.error:
-                lane.error = "Timed out waiting for [TRADE_READY] (45s)"
+                boot_timeout = 55 if int(job.place_id) == 86473586185495 else 45
+                lane.error = f"Timed out waiting for [TRADE_READY] ({boot_timeout}s)"
             job.push_log(f"✕ Banker '{lane.label}' failed to join: {lane.error}", "error")
             try:
                 await self.fleet.stop_single(lane.account_id)
@@ -856,7 +864,7 @@ class TradeHubManager:
             snd_tpl = job.sender_script_code or SENDER_SCRIPT_PATH.read_text(encoding="utf-8")
 
             rec_cfg = {"allowed_usernames": job.allowed_usernames}
-            rec_code = (self._build_config_lua(rec_cfg) + "\n" + rec_tpl) if rec_tpl else ""
+            rec_code = self._build_trade_script(job.place_id, rec_cfg, rec_tpl) if rec_tpl else ""
 
             # Boot all panel Bankers concurrently; external Bankers are already ready!
             boot_idx = 0
@@ -903,7 +911,8 @@ class TradeHubManager:
                                 pass
                             job.queue.appendleft(orphaned_sid)
 
-                # Monitor active senders across all lanes (90s timeout & early crash detection)
+                # Monitor active senders across all lanes (90s APL / 105s Chop a Tree legit walking & early crash detection)
+                sender_timeout = 105 if int(job.place_id) == 86473586185495 else 90
                 for ln in list(job.lanes.values()):
                     for sid, started_ts in list(ln.active_senders.items()):
                         elapsed = now - started_ts
@@ -914,14 +923,14 @@ class TradeHubManager:
                             or (w_s.task and w_s.task.done())
                             or (acc_s and acc_s.get("status") == "issue")
                         )
-                        if elapsed > 90 or crashed:
+                        if elapsed > sender_timeout or crashed:
                             ln.active_senders.pop(sid, None)
                             job.sender_to_receiver.pop(sid, None)
                             lbl = acc_s["label"] if acc_s else f"#{sid}"
                             reason = (
                                 (acc_s.get("last_error") or "Sender exited early")
                                 if crashed
-                                else "Timed out (90s)"
+                                else f"Timed out ({sender_timeout}s)"
                             )
                             low_r = reason.lower()
                             is_net_err = any(
@@ -963,7 +972,7 @@ class TradeHubManager:
                         "receiver_username": target_lane.username,
                         "filters": job.filters,
                     }
-                    snd_code = self._build_config_lua(snd_cfg) + "\n" + snd_tpl
+                    snd_code = self._build_trade_script(job.place_id, snd_cfg, snd_tpl)
                     acc = db.get_account_with_secret(sid)
                     lbl = acc["label"] if acc else f"#{sid}"
                     srv_lbl = "Private Server" if target_lane.private_link else f"Job {target_lane.target_job_id[:8]}…"

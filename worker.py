@@ -13,6 +13,7 @@ import time
 from typing import Any
 import psutil
 
+from backend.logging_config import redact_secrets
 from config import (
     IS_LINUX,
     SCRIPTS_DIR,
@@ -23,73 +24,26 @@ from config import (
 )
 import db
 from proxy_bridge import SmartProxyBridge, expand_gateway_template, test_proxy_health
+from runtime_guards import (
+    CPU_GUARD_HIGH_PCT,
+    CPU_GUARD_RESUME_PCT,
+    FATAL_ERROR_MARKERS,
+    MAX_PREJOIN_VERIFY_RETRIES,
+    MAX_TRANSIENT_RETRIES,
+    OOM_EXIT_CODES,
+    RAM_GUARD_HIGH_PCT,
+    RAM_GUARD_RESUME_PCT,
+    RAM_SHED_CRITICAL_PCT,
+    TAB_MAX_RAM_MB,
+    TRACKSTATS_PREFIX,
+    classify_issue_reason,
+    compute_reconnect_backoff,
+    is_fatal_account_error,
+)
 from vault import CookieVault
 
-TRACKSTATS_PREFIX = "[TRACKSTATS]"
 LOGS_DIR = SCRIPTS_DIR.parent / "logs"
-FATAL_ERROR_MARKERS = (
-    "http 401",
-    "unauthorized",
-    "invalid cookie",
-    "could not verify the account session",
-    "account_authenticated\": false",
-    "account_challenge_required",
-    "challenge_required",
-    "captcha",
-    "two_step",
-    "two-step",
-    "facelock",
-    "face_lock",
-    "security_question",
-    "security_lock",
-    "account_locked",
-    "account locked",
-    "moderated",
-    "banned",
-    "terminated",
-    "account_deleted",
-    "error 280",
-    "out of date",
-)
-
-# Auto-Reconnect & Resource Protection Watchdog defaults (overridable via env vars)
-RAM_GUARD_HIGH_PCT = float(os.environ.get("NAATH_RAM_GUARD_PCT", "90.0"))
-RAM_GUARD_RESUME_PCT = float(os.environ.get("NAATH_RAM_RESUME_PCT", "85.0"))
-CPU_GUARD_HIGH_PCT = float(os.environ.get("NAATH_CPU_GUARD_PCT", "93.0"))
-CPU_GUARD_RESUME_PCT = float(os.environ.get("NAATH_CPU_RESUME_PCT", "88.0"))
-RAM_SHED_CRITICAL_PCT = float(os.environ.get("NAATH_RAM_SHED_PCT", "95.0"))
-TAB_MAX_RAM_MB = float(os.environ.get("NAATH_TAB_MAX_RAM_MB", "380.0"))
-MAX_TRANSIENT_RETRIES = int(os.environ.get("NAATH_MAX_RECONNECT_RETRIES", "20"))
-OOM_EXIT_CODES = {-9, 137, -1073741819, 3221225477, -1073741571, 3221225725}
-_RECONNECT_BACKOFF_STEPS = (5.0, 10.0, 20.0, 35.0, 60.0)
-
-
-def is_fatal_account_error(err_msg: str) -> bool:
-    """True only for non-recoverable account/auth errors (banned, expired cookie, captcha, 2FA, facelock)."""
-    if not err_msg:
-        return False
-    code, _ = classify_issue_reason(err_msg)
-    if code in ("facelock", "2fa", "captcha", "banned", "expired"):
-        return True
-    low = err_msg.lower()
-    return any(
-        m in low
-        for m in (
-            "account_authenticated\": false",
-            "error 280",
-            "out of date",
-            "security_question",
-        )
-    )
-
-
-def compute_reconnect_backoff(attempt: int, exit_code: int | None = None) -> float:
-    """Exponential backoff (5s -> 10s -> 20s -> 35s -> 60s) + jitter; extra cooldown on OOM kills."""
-    idx = max(0, min(attempt - 1, len(_RECONNECT_BACKOFF_STEPS) - 1))
-    wait_s = _RECONNECT_BACKOFF_STEPS[idx] + random.uniform(0.5, 3.5)
-    if exit_code in OOM_EXIT_CODES:
-        wait_s += 15.0
-    return round(wait_s, 1)
+ASSET_CACHE_DIR = SCRIPTS_DIR.parent / "asset_cache"
 
 
 @dataclass
@@ -112,7 +66,8 @@ class ManagedWorker:
 
     def append_log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
-        entry = f"[{ts}] {line[:600]}"
+        safe_line = redact_secrets(str(line))
+        entry = f"[{ts}] {safe_line[:600]}"
         self.logs.append(entry)
         try:
             LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -124,28 +79,6 @@ class ManagedWorker:
 
 
 _PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
-
-
-def classify_issue_reason(last_error: str, activity: str = "") -> tuple[str, str]:
-    """Classify a Roblox/Rove failure into a clear (code, label) indicator."""
-    raw = f"{last_error or ''} {activity or ''}".lower()
-    if any(k in raw for k in ("facelock", "face_lock", "persona", "biometric", "age_verification", "id_verification", "identity_verification", "security_lock", "account_locked", "account locked")):
-        return "facelock", "Facelock"
-    if any(k in raw for k in ("twostep", "two-step", "two_step", "2fa", "authenticator")):
-        return "2fa", "2FA Required"
-    if any(k in raw for k in ("account_challenge_required", "challenge", "captcha", "arkose", "funcaptcha", "verify your account")):
-        return "captcha", "Captcha"
-    if any(k in raw for k in ("moderated", "banned", "terminated", "account_deleted", "account deleted", "warned")):
-        return "banned", "Banned"
-    if any(k in raw for k in ("expired", "http 401", "401", "unauthorized", "could not verify the account session", "invalid cookie", "invalid_credentials", "authentication_failed", "cookie tidak valid")):
-        return "expired", "Cookie Expired"
-    if any(k in raw for k in ("https request failed", "proxy", "timed out", "timeout", "connection", "socket", "dns", "eof", "reset", "network")):
-        return "proxy", "Proxy Error"
-    if any(k in raw for k in ("private instance", "server is full", "restricted", "cannot join")):
-        return "server", "Server Closed"
-    if any(k in raw for k in ("kicked", "disconnect", "same account launched", "code 273", "code 267", "server closed")):
-        return "kicked", "Disconnected"
-    return "error", "Issue"
 
 
 def resolve_roblox_username_from_cookie(cookie: str, proxy_url: str | None = None) -> tuple[str | None, int | None]:
@@ -772,7 +705,7 @@ class FleetManager:
                 "ts": time.time(),
                 "time_str": time.strftime("%H:%M:%S"),
                 "level": level,
-                "message": message,
+                "message": redact_secrets(str(message)),
                 "account_id": account_id,
             }
         )
@@ -802,7 +735,7 @@ class FleetManager:
         buf = self._remote_logs.setdefault(account_id, deque(maxlen=500))
         worker = self.workers.get(account_id)
         for line in lines[-100:]:
-            text = str(line)
+            text = redact_secrets(str(line))
             if self.on_trade_line and ("[TRADE_READY]" in text or "[TRADE_EVENT]" in text or "[TRADE_DONE]" in text):
                 try:
                     self.on_trade_line(account_id, text)
@@ -963,7 +896,8 @@ class FleetManager:
             self._naath_process = None
             try:
                 if manifest_path.is_file():
-                    manifest_path.write_bytes(b"\x00" * 64)
+                    size = manifest_path.stat().st_size
+                    manifest_path.write_bytes(b"\x00" * max(size, 64))
                     manifest_path.unlink(missing_ok=True)
             except OSError:
                 pass
@@ -1272,13 +1206,13 @@ class FleetManager:
 
             cookie_path = None
             script_path = None
+            ps_link_path = None
             try:
                 db.set_account_status(aid, "joining", "", worker.profile_id)
                 db.update_telemetry(aid, activity=worker.activity_label or "Connecting...", restarts=worker.restarts)
                 worker.append_log(f"Menyiapkan sesi NaathFarm (Place ID: {profile['place_id']})...")
 
                 cookie_path = self.vault.materialize_cookie_file(aid, acc["encrypted_cookie"])
-                ps_link_path = None
                 priv_link = str(profile.get("private_link") or "").strip()
 
                 if priv_link:
@@ -1347,6 +1281,7 @@ class FleetManager:
                         script_id=resolved_script_id,
                     )
                     script_path.write_text(wrapped, encoding="utf-8")
+                    lock_file_permissions(script_path)
                     cmd.extend(["--script", str(script_path)])
                     cmd.extend(["--lua-memory-mib", str(max(8, min(1536, int(profile["lua_memory_mib"]))))])
 
@@ -1354,6 +1289,11 @@ class FleetManager:
                 data_root = rove_bin.parent / "data"
                 if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
                     env["ROVE_DATA_ROOT"] = str(data_root)
+                try:
+                    ASSET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    env.setdefault("ROVE_ASSET_CACHE", str(ASSET_CACHE_DIR))
+                except Exception:
+                    pass
                 if profile.get("no_game_scripts"):
                     env["ROVE_NO_GAME_SCRIPTS"] = "1"
                 proxy_url = self.get_worker_proxy_url(aid)
@@ -1362,6 +1302,8 @@ class FleetManager:
                 if profile.get("afk"):
                     env["ROVE_AFK"] = "1"
                     env["ROVE_AFK_FPS"] = str(max(2, min(30, int(profile.get("afk_fps", 2)))))
+                    env.setdefault("ROVE_CPU_SAVER", "1")
+                    env.setdefault("ROVE_LUAU_IDLE_GC", "1")
                 if IS_LINUX and profile.get("use_tmpfs") and Path("/dev/shm").exists():
                     env["TMPDIR"] = "/dev/shm"
 
@@ -1485,39 +1427,50 @@ class FleetManager:
                         await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                     break
 
-                # 4) Transient DC / Kick / Network Blip / OOM -> resilient exponential-backoff reconnect!
+                # 4) Transient DC / Kick / Network Blip / OOM -> bounded exponential-backoff reconnect!
                 if profile.get("auto_restart", True):
                     # Reset failure streak if the tab had been stably online >= 45s before disconnecting
                     if elapsed >= 45.0:
                         worker.consecutive_failures = 0
                     worker.restarts += 1
                     worker.consecutive_failures += 1
-                    if worker.consecutive_failures > MAX_TRANSIENT_RETRIES:
-                        err_msg = last_err_line or f"DC berulang {MAX_TRANSIENT_RETRIES}x (exit {exit_code})"
-                        _, iss_lbl = classify_issue_reason(err_msg)
+                    iss_code, iss_lbl = classify_issue_reason(last_err_line)
+                    # Cap pre-join proxy/verify failures tighter (default 3x) than in-game DC (default 5x) to protect proxy quota
+                    retry_limit = MAX_PREJOIN_VERIFY_RETRIES if not marked_running else MAX_TRANSIENT_RETRIES
+                    if worker.consecutive_failures > retry_limit:
+                        err_msg = last_err_line or f"DC berulang {retry_limit}x (exit {exit_code})"
                         db.set_account_status(aid, "issue", err_msg, worker.profile_id)
                         db.update_telemetry(aid, activity=iss_lbl, ram_mb=0.0, cpu_pct=0.0)
-                        self.push_event("error", f"{label} berhenti setelah {MAX_TRANSIENT_RETRIES}x gagal reconnect: {err_msg}", aid)
+                        self.push_event("error", f"{label} berhenti setelah {retry_limit}x gagal reconnect: {err_msg}", aid)
                         if profile.get("auto_swap"):
                             await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                         break
+
+                    # If a pre-join proxy/verify failure occurred, rotate sticky session salt so next retry gets a fresh healthy exit IP
+                    if not marked_running and iss_code == "proxy":
+                        try:
+                            new_salt = f"r{int(time.time()) % 99999}{worker.consecutive_failures}"
+                            db.rotate_account_session_salt(aid, new_salt)
+                            worker.append_log(f"SmartProxy: rotasi IP sticky otomatis (salt={new_salt}) sebelum retry #{worker.consecutive_failures}.")
+                        except Exception:
+                            pass
 
                     backoff = compute_reconnect_backoff(worker.consecutive_failures, exit_code)
                     oom_tag = " [OOM]" if exit_code in OOM_EXIT_CODES else ""
                     reason_hint = f" ({last_err_line[:60]})" if last_err_line else f" (exit {exit_code})"
                     worker.append_log(
-                        f"DC/Terputus{oom_tag}{reason_hint} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s..."
+                        f"DC/Terputus{oom_tag}{reason_hint} — auto-reconnect #{worker.consecutive_failures}/{retry_limit} dalam {backoff:.0f}s..."
                     )
-                    if worker.consecutive_failures in (1, 5, 10):
+                    if worker.consecutive_failures in (1, 3, 5):
                         self.push_event(
                             "warn",
-                            f"{label} DC{oom_tag} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s.",
+                            f"{label} DC{oom_tag} — auto-reconnect #{worker.consecutive_failures}/{retry_limit} dalam {backoff:.0f}s.",
                             aid,
                         )
                     db.set_account_status(aid, "waiting", last_err_line, worker.profile_id)
                     db.update_telemetry(
                         aid,
-                        activity=f"Reconnecting #{worker.consecutive_failures} ({backoff:.0f}s){oom_tag}...",
+                        activity=f"Reconnecting #{worker.consecutive_failures}/{retry_limit} ({backoff:.0f}s){oom_tag}...",
                         ram_mb=0.0,
                         cpu_pct=0.0,
                         restarts=worker.restarts,
@@ -1545,6 +1498,14 @@ class FleetManager:
                 if ps_link_path is not None:
                     try:
                         ps_link_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                if script_path is not None:
+                    try:
+                        if script_path.is_file():
+                            size = script_path.stat().st_size
+                            script_path.write_bytes(b"\x00" * max(size, 64))
+                            script_path.unlink(missing_ok=True)
                     except OSError:
                         pass
 

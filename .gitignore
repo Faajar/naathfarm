@@ -3,14 +3,30 @@ data/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 *.key
 *.token
+*.secret
+*.pem
+*.p12
+*.pfx
+*.bak
+*.backup
 .env
 .env.*
+backups/
+logs/
 runtime_secrets/
 runtime_scripts/
+*cookies*.txt
+*accounts*.txt
+*proxies*.txt
 
 # === Python ===
 .venv/

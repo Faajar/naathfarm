@@ -28,10 +28,8 @@ from pathlib import Path
 import platform
 import random
 import secrets
-import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 from typing import Any
@@ -43,59 +41,22 @@ import psutil
 
 from config import detect_rove_binary, lock_directory_permissions, lock_file_permissions
 from proxy_bridge import SmartProxyBridge
+from runtime_guards import (
+    CPU_GUARD_HIGH_PCT,
+    CPU_GUARD_RESUME_PCT,
+    MAX_TRANSIENT_RETRIES,
+    OOM_EXIT_CODES,
+    RAM_GUARD_HIGH_PCT,
+    RAM_GUARD_RESUME_PCT,
+    RAM_SHED_CRITICAL_PCT,
+    TAB_MAX_RAM_MB,
+    TRACKSTATS_PREFIX,
+    compute_reconnect_backoff as _compute_backoff,
+    is_fatal_marker as _is_fatal_error,
+)
 
 IS_WINDOWS = platform.system().lower() == "windows"
 IS_LINUX = platform.system().lower() == "linux"
-TRACKSTATS_PREFIX = "[TRACKSTATS]"
-
-FATAL_ERROR_MARKERS = (
-    "http 401",
-    "unauthorized",
-    "invalid cookie",
-    "could not verify the account session",
-    "account_authenticated\": false",
-    "account_challenge_required",
-    "challenge_required",
-    "captcha",
-    "two_step",
-    "two-step",
-    "facelock",
-    "face_lock",
-    "security_question",
-    "security_lock",
-    "account_locked",
-    "account locked",
-    "moderated",
-    "banned",
-    "terminated",
-    "account_deleted",
-    "error 280",
-    "out of date",
-)
-RAM_GUARD_HIGH_PCT = float(os.environ.get("NAATH_RAM_GUARD_PCT", "90.0"))
-RAM_GUARD_RESUME_PCT = float(os.environ.get("NAATH_RAM_RESUME_PCT", "85.0"))
-CPU_GUARD_HIGH_PCT = float(os.environ.get("NAATH_CPU_GUARD_PCT", "93.0"))
-CPU_GUARD_RESUME_PCT = float(os.environ.get("NAATH_CPU_RESUME_PCT", "88.0"))
-RAM_SHED_CRITICAL_PCT = float(os.environ.get("NAATH_RAM_SHED_PCT", "95.0"))
-TAB_MAX_RAM_MB = float(os.environ.get("NAATH_TAB_MAX_RAM_MB", "380.0"))
-MAX_TRANSIENT_RETRIES = int(os.environ.get("NAATH_MAX_RECONNECT_RETRIES", "20"))
-OOM_EXIT_CODES = {-9, 137, -1073741819, 3221225477, -1073741571, 3221225725}
-_RECONNECT_BACKOFF_STEPS = (5.0, 10.0, 20.0, 35.0, 60.0)
-
-
-def _is_fatal_error(err_msg: str) -> bool:
-    if not err_msg:
-        return False
-    low = err_msg.lower()
-    return any(m in low for m in FATAL_ERROR_MARKERS)
-
-
-def _compute_backoff(attempt: int, exit_code: int | None = None) -> float:
-    idx = max(0, min(attempt - 1, len(_RECONNECT_BACKOFF_STEPS) - 1))
-    wait_s = _RECONNECT_BACKOFF_STEPS[idx] + random.uniform(0.5, 3.5)
-    if exit_code in OOM_EXIT_CODES:
-        wait_s += 15.0
-    return round(wait_s, 1)
 
 
 class VpsWorkerAgent:
@@ -642,11 +603,19 @@ end
                 data_root = self.rove_bin.parent / "data"
                 if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
                     env["ROVE_DATA_ROOT"] = str(data_root)
+                try:
+                    cache_dir = self.work_dir / "asset_cache"
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    env.setdefault("ROVE_ASSET_CACHE", str(cache_dir))
+                except Exception:
+                    pass
                 if profile.get("no_game_scripts"):
                     env["ROVE_NO_GAME_SCRIPTS"] = "1"
                 if profile.get("afk", True):
                     env["ROVE_AFK"] = "1"
                     env["ROVE_AFK_FPS"] = str(int(profile.get("afk_fps", 2)))
+                    env.setdefault("ROVE_CPU_SAVER", "1")
+                    env.setdefault("ROVE_LUAU_IDLE_GC", "1")
                 if IS_LINUX and profile.get("use_tmpfs", True) and Path("/dev/shm").exists():
                     env["TMPDIR"] = "/dev/shm"
                 if upstream_proxy and self._bridge.port:
