@@ -11,6 +11,7 @@ class FleetStartRequest(BaseModel):
     group_name: str | None = None
     vault_id: int | None = None
     dry_run: bool = False
+    include_flagged: bool = False
     target: str = Field(default="local")  # "local" | "remote" | "naath-engine" | "auto"
 
 

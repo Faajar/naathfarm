@@ -28,6 +28,8 @@ from urllib.parse import unquote, urlparse
 CDN_DIRECT_EXACT_HOSTS: frozenset[str] = frozenset(
     {
         "rbxcdn.com",
+        "contentdelivery.roblox.com",
+        "clientsettings.roblox.com",
         "clientsettingscdn.roblox.com",
         "thumbnails.roblox.com",
         "ecsv2.roblox.com",

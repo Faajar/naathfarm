@@ -150,6 +150,51 @@ def validate_vault_scope(
     return int(vault_id), vault_row.get("name") or f"Folder #{vault_id}"
 
 
+CHOPTREE_PLACE_ID = 86473586185495
+
+
+def is_owner_only_place(place_id: int | None) -> bool:
+    """Return True if `place_id` is currently gated to Owner-only access (e.g., Chop a Tree)."""
+    return int(place_id or 0) == CHOPTREE_PLACE_ID
+
+
+def is_owner_only_game(game: dict[str, Any] | None) -> bool:
+    """Return True if a game catalog row is currently gated to Owner-only access."""
+    if not game:
+        return False
+    if is_owner_only_place(game.get("place_id")):
+        return True
+    text = f"{game.get('name') or ''} {game.get('slug') or ''}".lower()
+    return "chop" in text and "tree" in text
+
+
+def check_place_access(user: dict[str, Any], place_id: int | None) -> None:
+    """Block non-Owner users from launching or trading on Owner-only places."""
+    if not user.get("is_owner") and is_owner_only_place(place_id):
+        raise HTTPException(status_code=403, detail="Fitur Chop a Tree saat ini khusus Owner.")
+
+
+def check_game_access(user: dict[str, Any], game: dict[str, Any] | None) -> None:
+    """Block non-Owner users from binding folders or actions to Owner-only games."""
+    if not user.get("is_owner") and is_owner_only_game(game):
+        raise HTTPException(status_code=403, detail="Fitur Chop a Tree saat ini khusus Owner.")
+
+
+def redact_owner_only_settings(cfg: dict[str, Any] | None, is_owner: bool) -> dict[str, Any]:
+    """Strip Owner-only Chop a Tree (`ct*`) setting keys for non-Owner members."""
+    if not isinstance(cfg, dict):
+        return {}
+    if is_owner:
+        return cfg
+    out: dict[str, Any] = {}
+    for sec, val in cfg.items():
+        if isinstance(val, dict):
+            out[sec] = {k: v for k, v in val.items() if not str(k).startswith("ct")}
+        else:
+            out[sec] = val
+    return out
+
+
 def verify_ingest_token(x_ingest_token: str | None) -> None:
     """Verify `X-Ingest-Token` header for remote worker & hot-reload calls."""
     rt = get_runtime()

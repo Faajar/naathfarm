@@ -102,6 +102,8 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
             "tr.rbxcdn.com",
             "c4.rbxcdn.com",
             "setup.rbxcdn.com",
+            "contentdelivery.roblox.com",
+            "clientsettings.roblox.com",
             "clientsettingscdn.roblox.com",
             "thumbnails.roblox.com",
             "ecsv2.roblox.com",

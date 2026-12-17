@@ -5,7 +5,7 @@
 import { store, hooks } from "./state.js";
 import { api, copyTextToClipboard, showToast } from "./api.js";
 import { escHtml } from "./format.js";
-import { setTxt } from "./components.js";
+import { patchHtmlKeepScroll, setTxt } from "./components.js";
 import { isChopTreeGame } from "./games/choptree.js";
 
 import {
@@ -28,6 +28,7 @@ export {
 };
 
 export function getGsGameMode() {
+  if (!store.isOwner) return "apl";
   const vaults = store.state?.vaults || [];
   const v = store.gsSelectedVaultId
     ? vaults.find((x) => String(x.id) === String(store.gsSelectedVaultId))
@@ -143,32 +144,35 @@ export function syncGsVaultDropdown() {
     })
   );
   const html = opts.join("");
-  if (sel.innerHTML !== html) {
+  if (store._htmlCache["gsVaultSelect"] !== html) {
+    store._htmlCache["gsVaultSelect"] = html;
     sel.innerHTML = html;
   }
   if (store.gsSelectedVaultId && !vaults.some((v) => String(v.id) === String(store.gsSelectedVaultId))) {
     store.gsSelectedVaultId = "";
     store.gsDraft = JSON.parse(JSON.stringify(getGsSourceForVault("")));
   }
-  sel.value = store.gsSelectedVaultId;
+  if (sel.value !== store.gsSelectedVaultId) {
+    sel.value = store.gsSelectedVaultId;
+  }
   updateGsScopeSubtitle();
 }
 
 export function updateGsScopeSubtitle() {
   const el = document.getElementById("gsScopeSub");
   if (!el || !store.state) return;
+  let html;
   if (!store.gsSelectedVaultId) {
-    el.innerHTML = `Default configuration for folders without overrides. <span class="gs-scope-pill">Global</span>`;
-    return;
-  }
-  const v = (store.state.vaults || []).find((x) => String(x.id) === String(store.gsSelectedVaultId));
-  const vname = v ? v.name : `Folder #${store.gsSelectedVaultId}`;
-  const hasCustom = Boolean((store.state.vault_game_settings || {})[String(store.gsSelectedVaultId)]);
-  if (hasCustom) {
-    el.innerHTML = `Custom override for <b>${escHtml(vname)}</b>. <span class="gs-scope-pill">Custom</span><button type="button" class="gs-scope-link" onclick="inheritGlobalGameSettings()">Revert to Global</button>`;
+    html = `Default configuration for folders without overrides. <span class="gs-scope-pill">Global</span>`;
   } else {
-    el.innerHTML = `Editing <b>${escHtml(vname)}</b> (inheriting Global). Save to create a custom override. <span class="gs-scope-pill inherit">Inherited</span>`;
+    const v = (store.state.vaults || []).find((x) => String(x.id) === String(store.gsSelectedVaultId));
+    const vname = v ? v.name : `Folder #${store.gsSelectedVaultId}`;
+    const hasCustom = Boolean((store.state.vault_game_settings || {})[String(store.gsSelectedVaultId)]);
+    html = hasCustom
+      ? `Custom override for <b>${escHtml(vname)}</b>. <span class="gs-scope-pill">Custom</span><button type="button" class="gs-scope-link" onclick="inheritGlobalGameSettings()">Revert to Global</button>`
+      : `Editing <b>${escHtml(vname)}</b> (inheriting Global). Save to create a custom override. <span class="gs-scope-pill inherit">Inherited</span>`;
   }
+  patchHtmlKeepScroll(el, html, "gsScopeSub");
 }
 
 export function selectGsVault(vaultId) {
@@ -857,6 +861,7 @@ export function renderGameSettings() {
 
   updateGsChangedIndicators();
 
+  let nextHtml = "";
   if (store.gsSection === "scripts") {
     if (!store.isOwner) {
       store.gsSection = defaultSec;
@@ -864,7 +869,8 @@ export function renderGameSettings() {
         b.classList.toggle("active", b.dataset.sec === defaultSec);
       });
     } else {
-      body.innerHTML = renderGsOwnerScriptsSection();
+      nextHtml = renderGsOwnerScriptsSection();
+      patchHtmlKeepScroll(body, nextHtml, "gsBody");
       return;
     }
   }
@@ -876,9 +882,10 @@ export function renderGameSettings() {
     const hits = q
       ? allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q))
       : allItems;
-    body.innerHTML = hits.length
+    nextHtml = hits.length
       ? renderGsGrouped(hits, `Modified from default (${hits.length})`)
       : `<div class="empty-state">All settings match defaults.</div>`;
+    patchHtmlKeepScroll(body, nextHtml, "gsBody");
     return;
   }
 
@@ -887,14 +894,16 @@ export function renderGameSettings() {
       .flat()
       .filter((it) => it.kind !== "header" && it.kind !== "note");
     const hits = allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q));
-    body.innerHTML = hits.length
+    nextHtml = hits.length
       ? renderGsGrouped(hits, `Search results (${hits.length})`)
       : `<div class="empty-state">No matching settings.</div>`;
+    patchHtmlKeepScroll(body, nextHtml, "gsBody");
     return;
   }
 
   const list = activeSchema[store.gsSection] || activeSchema[defaultSec];
-  body.innerHTML = renderGsGrouped(list);
+  nextHtml = renderGsGrouped(list);
+  patchHtmlKeepScroll(body, nextHtml, "gsBody");
 }
 
 export function setGsField(section, key, value, rerender = false) {

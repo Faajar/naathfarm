@@ -46,12 +46,17 @@ for (const mode of Object.keys(TRADE_FILTER_DEFS_BY_MODE)) {
 }
 
 export function getTradeGamesList() {
-  const all = (store.state?.games || []).filter((g) => Number(g.place_id || 0) > 0);
+  const all = (store.state?.games || []).filter(
+    (g) => Number(g.place_id || 0) > 0 && (store.isOwner || !isChopTreeGame(g))
+  );
   if (all.length > 0) return all;
-  return [
+  const fallback = [
     { id: 1, name: "Anime Pixel Legends", place_id: 127888232241302, mode: "animepixel" },
-    { id: 3, name: "Chop a Tree and Grow an Egg", place_id: 86473586185495, mode: "universal" },
   ];
+  if (store.isOwner) {
+    fallback.push({ id: 3, name: "Chop a Tree and Grow an Egg", place_id: 86473586185495, mode: "universal" });
+  }
+  return fallback;
 }
 
 export function getSelectedTradeGame() {

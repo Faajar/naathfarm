@@ -248,15 +248,46 @@ class APIContractBaselineTests(unittest.TestCase):
             self.assertNotIn(sensitive_key, snap["smartproxy"].get("gateway", {}))
             self.assertNotIn(sensitive_key, snap["smartproxy"].get("premium", {}))
 
-        # Owner endpoints strictly return 403 for member
+        # Chop a Tree (86473586185495) must be strictly Owner-only: hidden from member state & blocked on APIs
+        self.assertTrue(all(int(g.get("place_id") or 0) != 86473586185495 for g in snap["games"]))
+        self.assertTrue(all(int(p.get("place_id") or 0) != 86473586185495 for p in snap["profiles"]))
+        self.assertNotIn(86473586185495, (snap.get("trade") or {}).get("installed_places") or [])
+        for sec in ("features", "options", "tuning"):
+            self.assertTrue(
+                all(not k.startswith("ct") for k in (snap["game_settings_defaults"].get(sec) or {})),
+                f"Member game_settings_defaults.{sec} must not expose ct* keys",
+            )
+            self.assertTrue(
+                all(not k.startswith("ct") for k in (snap["game_settings"].get(sec) or {})),
+                f"Member game_settings.{sec} must not expose ct* keys",
+            )
+
+        # Owner endpoints & Chop a Tree endpoints strictly return 403 for member
         self.assertEqual(self.client.get("/api/admin/users").status_code, 403)
         self.assertEqual(self.client.get("/api/admin/games").status_code, 403)
         self.assertEqual(self.client.post("/api/scripts", {"name": "x", "code": "print(1)"}).status_code, 403)
         self.assertEqual(self.client.put("/api/admin/folder-script", {"vault_id": 1, "script_id": 1}).status_code, 403)
         self.assertEqual(self.client.get("/api/remote/info").status_code, 403)
+        self.assertEqual(self.client.get("/api/trade/quiet-server?place_id=86473586185495").status_code, 403)
+        self.assertEqual(
+            self.client.post("/api/trade/start", {"place_id": 86473586185495, "external_bankers": ["test"]}).status_code,
+            403,
+        )
+        import db as db_mod
+        ct_game = next((g for g in db_mod.list_games(include_disabled=True) if int(g.get("place_id") or 0) == 86473586185495), None)
+        if ct_game:
+            self.assertEqual(
+                self.client.post("/api/vaults", {"name": "BlockedCT", "game_id": ct_game["id"]}).status_code,
+                403,
+            )
+        ct_prof = next((p for p in db_mod.list_profiles() if int(p.get("place_id") or 0) == 86473586185495), None)
+        if ct_prof:
+            self.assertEqual(
+                self.client.post("/api/fleet/start", {"profile_id": ct_prof["id"]}).status_code,
+                403,
+            )
 
         # Member can manage own folder, accounts, and game settings
-        import db as db_mod
 
         me_uid = snap["user"]["id"]
         m_vid = db_mod.save_vault("My Member Folder", proxy_mode="smart", user_id=me_uid)
@@ -281,6 +312,66 @@ class APIContractBaselineTests(unittest.TestCase):
         saved_gs = self.client.put(f"/api/game-settings?vault_id={m_vid}", gs_body)
         self.assertEqual(saved_gs.status_code, 200)
         self.assertEqual(saved_gs.json()["options"]["summonTier"], "gold")
+
+    def test_05_folder_and_fleet_start_skips_flagged_accounts(self) -> None:
+        """Starting a folder or fleet must skip flagged (status='issue') accounts while allowing explicit per-account retry."""
+        import db as db_mod
+
+        self.client.clear_cookies()
+        lg = self.client.post("/api/auth/login", {"username": "boss_owner", "password": "Password123!"})
+        self.assertEqual(lg.status_code, 200, lg.text)
+        snap = self.client.get("/api/state").json()
+        prof_id = snap["profiles"][0]["id"]
+        owner_uid = snap["user"]["id"]
+
+        vid = db_mod.save_vault("FlagSkipVault", proxy_mode="smart", user_id=owner_uid)
+        r_ok = self.client.post(
+            "/api/accounts",
+            {"label": "healthy_bot", "cookie": "_|WARNING:-SYNTHETIC-HEALTHY-11111", "vault_id": vid},
+        )
+        r_bad = self.client.post(
+            "/api/accounts",
+            {"label": "flagged_bot", "cookie": "_|WARNING:-SYNTHETIC-FLAGGED-22222", "vault_id": vid},
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_bad.status_code, 200)
+        ok_id = r_ok.json()["id"]
+        bad_id = r_bad.json()["id"]
+
+        db_mod.set_account_status(bad_id, "issue", "Roblox did not authenticate this account session")
+
+        # 1) Folder Start skips flagged account automatically
+        st = self.client.post(
+            "/api/fleet/start",
+            {"profile_id": prof_id, "vault_id": vid, "dry_run": True, "target": "local"},
+        )
+        self.assertEqual(st.status_code, 200, st.text)
+        body = st.json()
+        self.assertEqual(body["queued"], 1)
+        self.assertEqual(body["skipped_flagged"], 1)
+        self.assertEqual(db_mod.get_account_with_secret(bad_id)["status"], "issue")
+
+        # Stop running demo worker cleanly
+        self.client.post("/api/fleet/stop", {})
+
+        # 2) Folder Start when ALL accounts are flagged returns 400 with clear skip notice
+        db_mod.set_account_status(ok_id, "issue", "You have been banned from this experience")
+        st_all_bad = self.client.post(
+            "/api/fleet/start",
+            {"profile_id": prof_id, "vault_id": vid, "dry_run": True, "target": "local"},
+        )
+        self.assertEqual(st_all_bad.status_code, 400)
+        self.assertIn("Flagged", st_all_bad.text)
+
+        # 3) Explicit per-account Start (account_ids) still allows manual retry of a specific account
+        st_single = self.client.post(
+            "/api/fleet/start",
+            {"profile_id": prof_id, "account_ids": [bad_id], "dry_run": True, "target": "local"},
+        )
+        self.assertEqual(st_single.status_code, 200, st_single.text)
+        self.assertEqual(st_single.json()["queued"], 1)
+        self.assertEqual(st_single.json()["skipped_flagged"], 0)
+        self.client.post("/api/fleet/stop", {})
 
 
 if __name__ == "__main__":

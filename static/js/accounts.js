@@ -404,7 +404,8 @@ export async function startVaultFleet(vaultId) {
       method: "POST",
       body: JSON.stringify({ profile_id: profId, vault_id: vaultId, target: "local" }),
     });
-    showToast(`Started ${res.queued} accounts in '${v?.name || vaultId}'.`);
+    const skipNote = res.skipped_flagged > 0 ? ` (${res.skipped_flagged} flagged dilewati)` : "";
+    showToast(`Started ${res.queued} accounts in '${v?.name || vaultId}'${skipNote}.`);
   } catch (err) {
     showToast(err.message, true);
   }

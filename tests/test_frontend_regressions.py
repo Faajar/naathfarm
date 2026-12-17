@@ -480,6 +480,24 @@ settings.selectGsVault("1");
 assert.equal(store.gsSection, "general");
 assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("kaitun_v2"));
 assert.ok(elMap.get("gsBody").innerHTML.includes("Wave Reset Cap"));
+
+// 7. Live WebSocket ticks must NOT clobber #gsBody DOM (keeps open <select> dropdowns stable!)
+const gsBodyEl = elMap.get("gsBody");
+const prevHtml = gsBodyEl.innerHTML;
+gsBodyEl._innerHtmlWrites = 0;
+const origDesc = Object.getOwnPropertyDescriptor(gsBodyEl, "innerHTML");
+let rawHtmlVal = prevHtml;
+Object.defineProperty(gsBodyEl, "innerHTML", {
+  configurable: true,
+  get() { return rawHtmlVal; },
+  set(v) { gsBodyEl._innerHtmlWrites += 1; rawHtmlVal = String(v); },
+});
+settings.renderGameSettings();
+settings.renderGameSettings();
+assert.equal(gsBodyEl._innerHtmlWrites, 0, "Repeated WS ticks with unchanged settings must not rewrite #gsBody.innerHTML");
+settings.setGsField("options", "mode", "Endgame Farm", true);
+assert.equal(gsBodyEl._innerHtmlWrites, 1, "Explicit field change must update #gsBody.innerHTML once");
+if (origDesc) Object.defineProperty(gsBodyEl, "innerHTML", origDesc);
 """
         proc = _run_node_esm(script)
         self.assertEqual(proc.returncode, 0, f"ChopTree Game Settings test failed:\n{proc.stderr}")

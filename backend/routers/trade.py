@@ -7,7 +7,13 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import check_account_access, check_vault_access, require_user
+from backend.dependencies import (
+    check_account_access,
+    check_place_access,
+    check_vault_access,
+    is_owner_only_place,
+    require_user,
+)
 from backend.runtime import get_runtime
 from backend.schemas.trade import TradeSweepStartPayload
 import db
@@ -20,7 +26,15 @@ router = APIRouter(prefix="/api/trade", tags=["trade"])
 async def get_trade_status(request: Request) -> dict[str, Any]:
     rt = get_runtime()
     user = require_user(request)
-    return rt.trade_hub.get_status(user["id"])
+    st = rt.trade_hub.get_status(user["id"])
+    if not user.get("is_owner"):
+        st = {
+            **st,
+            "installed_places": [
+                pid for pid in (st.get("installed_places") or []) if not is_owner_only_place(pid)
+            ],
+        }
+    return st
 
 
 @router.get("/quiet-server")
@@ -29,7 +43,8 @@ async def get_trade_quiet_server(
     place_id: int = 127888232241302,
     count: int = 1,
 ) -> dict[str, Any]:
-    require_user(request)
+    user = require_user(request)
+    check_place_access(user, place_id)
     want = max(1, min(50, int(count or 1)))
     srvs = await asyncio.to_thread(find_quiet_public_servers, int(place_id), want)
     if not srvs:
@@ -58,6 +73,7 @@ async def resolve_trade_banker_api(request: Request, q: str = "") -> dict[str, A
 async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -> dict[str, Any]:
     rt = get_runtime()
     user = require_user(request)
+    check_place_access(user, payload.place_id)
     if user.get("is_expired") and not user.get("is_owner"):
         raise HTTPException(status_code=403, detail="Subscription expired. Please renew to run Auto-Trade.")
 

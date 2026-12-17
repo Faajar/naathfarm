@@ -345,7 +345,8 @@ export async function startFleet(dryRun = false) {
         : res.target === "remote"
         ? "ke Remote Cloud Node"
         : "di Local Farm";
-    showToast(`Menjalankan ${res.queued} tab ${dest} (stagger ${res.stagger_seconds}s).`);
+    const skipNote = res.skipped_flagged > 0 ? ` · ${res.skipped_flagged} flagged dilewati` : "";
+    showToast(`Menjalankan ${res.queued} tab ${dest} (stagger ${res.stagger_seconds}s${skipNote}).`);
   } catch (err) {
     showToast(err.message, true);
   }

@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from backend.dependencies import check_vault_access, require_user
+from backend.dependencies import check_game_access, check_vault_access, require_user
 from backend.runtime import get_runtime
 from backend.schemas.vaults import VaultPayload
 import db
@@ -18,6 +18,8 @@ router = APIRouter(prefix="/api/vaults", tags=["vaults"])
 async def create_vault_api(payload: VaultPayload, request: Request) -> dict[str, Any]:
     rt = get_runtime()
     user = require_user(request)
+    if payload.game_id is not None:
+        check_game_access(user, db.get_game(payload.game_id))
     try:
         vid = db.save_vault(
             name=payload.name,
@@ -39,6 +41,8 @@ async def create_vault_api(payload: VaultPayload, request: Request) -> dict[str,
 async def update_vault_api(vault_id: int, payload: VaultPayload, request: Request) -> dict[str, Any]:
     user = require_user(request)
     check_vault_access(user, db.get_vault(vault_id))
+    if payload.game_id is not None:
+        check_game_access(user, db.get_game(payload.game_id))
     try:
         db.save_vault(
             name=payload.name,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.dependencies import is_owner_only_game, is_owner_only_place, redact_owner_only_settings
 from backend.runtime import get_runtime
 from backend.services.auth_service import public_user
 from backend.services.trackstats_service import aggregate_trackstats
@@ -218,9 +219,16 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         proxies_list = db.list_proxies(include_secret=False, user_id=uid)
         visible_proxies, smartproxy_summary = build_smartproxy_summary(accounts, proxies_list, is_owner)
         vaults_list = db.list_vaults(user_id=uid)
-        games_list = db.list_games()
+        all_games = db.list_games()
+        owner_only_game_ids = {int(g["id"]) for g in all_games if is_owner_only_game(g)}
+        games_list = all_games if is_owner else [g for g in all_games if int(g["id"]) not in owner_only_game_ids]
+        if not is_owner and owner_only_game_ids:
+            vaults_list = [v for v in vaults_list if int(v.get("game_id") or 0) not in owner_only_game_ids]
+            accounts = [a for a in accounts if int(a.get("game_id") or 0) not in owner_only_game_ids]
         scripts_list = db.list_scripts() if is_owner else []
         profiles_raw = db.list_profiles()
+        if not is_owner:
+            profiles_raw = [p for p in profiles_raw if not is_owner_only_place(p.get("place_id"))]
         game_settings = db.get_game_settings(user_id=uid)
         vault_game_settings = db.list_vault_game_settings(user_id=uid)
 
@@ -259,6 +267,15 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         summary_payload["total_tab_ram_mb"] = total_tab_ram
         summary_payload["avg_tab_ram_mb"] = avg_tab_ram
 
+    trade_status = rt.trade_hub.get_status(user["id"]) if user else None
+    if trade_status and not is_owner:
+        trade_status = {
+            **trade_status,
+            "installed_places": [
+                pid for pid in (trade_status.get("installed_places") or []) if not is_owner_only_place(pid)
+            ],
+        }
+
     return {
         "user": public_user(user),
         "host": rt.fleet.host_metrics() if is_owner else None,
@@ -283,9 +300,13 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
         ),
         "proxies": visible_proxies,
         "smartproxy": smartproxy_summary,
-        "game_settings": game_settings,
-        "vault_game_settings": vault_game_settings,
-        "game_settings_defaults": db.DEFAULT_GAME_SETTINGS,
-        "trade": rt.trade_hub.get_status(user["id"]) if user else None,
+        "game_settings": redact_owner_only_settings(game_settings, is_owner),
+        "vault_game_settings": (
+            vault_game_settings
+            if is_owner
+            else {k: redact_owner_only_settings(v, False) for k, v in vault_game_settings.items()}
+        ),
+        "game_settings_defaults": redact_owner_only_settings(db.DEFAULT_GAME_SETTINGS, is_owner),
+        "trade": trade_status,
         "events": visible_events,
     }
