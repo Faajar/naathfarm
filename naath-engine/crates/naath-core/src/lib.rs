@@ -12,6 +12,7 @@ pub mod filter;
 pub mod fleet;
 pub mod proxy;
 pub mod session;
+pub mod solver;
 pub mod transport;
 pub mod vault;
 

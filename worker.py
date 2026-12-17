@@ -863,6 +863,10 @@ class FleetManager:
         self, naath_bin: Path, manifest_path: Path, count: int
     ) -> None:
         try:
+            env = dict(os.environ)
+            solver_key = (env.get("FUNSOLVER_KEY") or "").strip()
+            if solver_key:
+                env["FUNSOLVER_KEY"] = solver_key
             proc = await asyncio.create_subprocess_exec(
                 str(naath_bin),
                 "fleet",
@@ -871,12 +875,23 @@ class FleetManager:
                 "--delete-manifest",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                env=env,
             )
             self._naath_process = proc
             self.push_event(
                 "info",
                 f"NaathEngine PID {proc.pid} aktif ({count} sesi dalam 1 proses Rust).",
             )
+            if solver_key:
+                self.push_event(
+                    "info",
+                    "Auto-solver captchav2: AKTIF (FUNSOLVER_KEY terpasang — join challenge auto-solve via FunSolver PXPressHoldTask).",
+                )
+            else:
+                self.push_event(
+                    "warn",
+                    "Auto-solver captchav2: NONAKTIF (set env FUNSOLVER_KEY di worker buat aktifin auto-solve join challenge).",
+                )
             assert proc.stdout is not None
             while True:
                 raw = await proc.stdout.readline()
