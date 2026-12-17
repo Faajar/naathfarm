@@ -22,6 +22,32 @@ import time
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
 
+# Cookieless public static CDN & telemetry hosts that NEVER require account IP stickiness.
+# Routing these directly (while keeping auth/users/gamejoin/apis/assetdelivery/www 100% on
+# the sticky residential proxy) cuts residential proxy bandwidth by ~80-95% per join/rejoin.
+CDN_DIRECT_EXACT_HOSTS: frozenset[str] = frozenset(
+    {
+        "rbxcdn.com",
+        "clientsettingscdn.roblox.com",
+        "thumbnails.roblox.com",
+        "ecsv2.roblox.com",
+        "ephemeralcounters.api.roblox.com",
+        "metrics.roblox.com",
+        "tracing.roblox.com",
+    }
+)
+CDN_DIRECT_HOST_SUFFIXES: tuple[str, ...] = (".rbxcdn.com",)
+
+
+def is_cdn_direct_host(host: str) -> bool:
+    """Return True iff `host` is a cookieless static CDN / telemetry domain safe to fetch directly."""
+    h = (host or "").strip().lower().rstrip(".")
+    if not h:
+        return False
+    if h in CDN_DIRECT_EXACT_HOSTS:
+        return True
+    return h.endswith(CDN_DIRECT_HOST_SUFFIXES)
+
 
 def parse_proxy_url(raw_url: str) -> dict[str, Any]:
     """Parse http://, https://, socks5://, socks5h://, or ip:port[:user:pass]."""
@@ -291,10 +317,14 @@ class SmartProxyBridge:
         resolve_upstream: Callable[[int], tuple[int | None, str | None]],
         on_traffic: Callable[[int, int], None] | None = None,
         on_failure: Callable[[int, int, str], None] | None = None,
+        cdn_bypass: bool = True,
     ) -> None:
         self._resolve_upstream = resolve_upstream
         self._on_traffic = on_traffic
         self._on_failure = on_failure
+        self.cdn_bypass = bool(cdn_bypass)
+        self.direct_cdn_bytes: int = 0
+        self.proxied_bytes: int = 0
         self.secret = secrets.token_urlsafe(12)
         self.port: int = 0
         self._server: asyncio.AbstractServer | None = None
@@ -342,8 +372,9 @@ class SmartProxyBridge:
         src: asyncio.StreamReader,
         dst: asyncio.StreamWriter,
         proxy_id: int | None,
+        is_direct_cdn: bool = False,
     ) -> None:
-        total = 0
+        pending = 0
         try:
             while True:
                 chunk = await src.read(16384)
@@ -351,13 +382,24 @@ class SmartProxyBridge:
                     break
                 dst.write(chunk)
                 await dst.drain()
-                total += len(chunk)
+                n = len(chunk)
+                pending += n
+                if is_direct_cdn:
+                    self.direct_cdn_bytes += n
+                elif proxy_id:
+                    self.proxied_bytes += n
+                    if pending >= 65536 and self._on_traffic:
+                        try:
+                            self._on_traffic(proxy_id, pending)
+                        except Exception:
+                            pass
+                        pending = 0
         except Exception:
             pass
         finally:
-            if proxy_id and total > 0 and self._on_traffic:
+            if not is_direct_cdn and proxy_id and pending > 0 and self._on_traffic:
                 try:
-                    self._on_traffic(proxy_id, total)
+                    self._on_traffic(proxy_id, pending)
                 except Exception:
                     pass
             try:
@@ -403,12 +445,17 @@ class SmartProxyBridge:
                 else:
                     t_host, t_port = target, 443
 
+                bypass_cdn = self.cdn_bypass and is_cdn_direct_host(t_host)
                 try:
-                    if upstream_url:
+                    if upstream_url and not bypass_cdn:
                         up_reader, up_writer = await open_upstream_tunnel(upstream_url, t_host, t_port, timeout=14.0)
                     else:
                         up_reader, up_writer = await asyncio.wait_for(asyncio.open_connection(t_host, t_port), timeout=14.0)
                 except Exception as exc:
+                    if bypass_cdn:
+                        writer.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+                        await writer.drain()
+                        return
                     if proxy_id and self._on_failure:
                         try:
                             self._on_failure(aid, proxy_id, str(exc))
@@ -432,8 +479,9 @@ class SmartProxyBridge:
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
 
-                t1 = asyncio.create_task(self._pipe(reader, up_writer, proxy_id))
-                t2 = asyncio.create_task(self._pipe(up_reader, writer, proxy_id))
+                eff_pid = None if bypass_cdn else proxy_id
+                t1 = asyncio.create_task(self._pipe(reader, up_writer, eff_pid, is_direct_cdn=bypass_cdn))
+                t2 = asyncio.create_task(self._pipe(up_reader, writer, eff_pid, is_direct_cdn=bypass_cdn))
                 await asyncio.gather(t1, t2, return_exceptions=True)
             else:
                 # Plain HTTP proxy request
@@ -443,7 +491,8 @@ class SmartProxyBridge:
                 path = parsed.path or "/"
                 if parsed.query:
                     path += "?" + parsed.query
-                if upstream_url:
+                bypass_cdn = self.cdn_bypass and is_cdn_direct_host(t_host)
+                if upstream_url and not bypass_cdn:
                     up_reader, up_writer = await open_upstream_tunnel(upstream_url, t_host, t_port, timeout=14.0)
                 else:
                     up_reader, up_writer = await asyncio.wait_for(asyncio.open_connection(t_host, t_port), timeout=14.0)
@@ -457,8 +506,9 @@ class SmartProxyBridge:
                 up_writer.write(b"\r\n")
                 await up_writer.drain()
 
-                t1 = asyncio.create_task(self._pipe(reader, up_writer, proxy_id))
-                t2 = asyncio.create_task(self._pipe(up_reader, writer, proxy_id))
+                eff_pid = None if bypass_cdn else proxy_id
+                t1 = asyncio.create_task(self._pipe(reader, up_writer, eff_pid, is_direct_cdn=bypass_cdn))
+                t2 = asyncio.create_task(self._pipe(up_reader, writer, eff_pid, is_direct_cdn=bypass_cdn))
                 await asyncio.gather(t1, t2, return_exceptions=True)
         except Exception:
             pass

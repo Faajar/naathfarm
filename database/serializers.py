@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Any
 
-from database.defaults import DEFAULT_GAME_SETTINGS
+from database.defaults import DEFAULT_GAME_SETTINGS, SAFE_KEEP_FEATURES
 
 PROFILE_BOOL_KEYS = ("afk", "no_physics", "auto_restart", "auto_swap", "use_tmpfs", "no_game_scripts")
 
@@ -84,6 +84,11 @@ def merge_game_settings_json(raw_json: str) -> dict[str, Any]:
     except (json.JSONDecodeError, TypeError):
         return merged
     if isinstance(stored, dict):
+        is_no_script_stored = str((stored.get("options") or {}).get("mode") or "") == "No Script (AFK Only)"
+        if is_no_script_stored:
+            for k in list(merged["features"].keys()):
+                if k not in SAFE_KEEP_FEATURES:
+                    merged["features"][k] = False
         for section in ("features", "options", "tuning"):
             if isinstance(stored.get(section), dict):
                 merged[section].update(stored[section])

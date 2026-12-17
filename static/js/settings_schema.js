@@ -17,6 +17,9 @@ export const GS_PRESETS = {
       auto2xSpeed: false, keepAutoUltsOn: false, autoWaveStallReset: false, autoRedeemBuiltinCodes: false,
       fightSecretBoss: false, useSecretDivine: false, keepSummonedSecretInBag: true, autoAuctionList: false,
       autoAuctionClaimMail: false, auctionSpamWhenFull: false, auctionSkipUpgradedGear: true, auctionSkipShinyPets: true,
+      ctTrackTimePoints: false, ctTrackCashAndForce: false, ctTrackEggsAndPets: false, ctTrackBackpackTools: false, ctStallAlert: false,
+      ctAutoDaily: false, ctAutoFreeGift: false, ctAutoOfflineClaim: false, ctAutoClaimQuests: false, ctAutoEquipBestPets: false,
+      ctAutoTutorial: false, ctAutoChop: false, ctAutoBuyAxe: false, ctAutoBuyMounts: false, ctAutoUpgradeGarden: false,
     },
     options: {
       mode: "No Script (AFK Only)",
@@ -547,6 +550,306 @@ export const GS_SCHEMA = {
 };
 
 
+export const GS_PRESETS_CHOPTREE = {
+  none: {
+    label: "No Preset / Script (AFK Only)",
+    features: { ...GS_PRESETS.none.features },
+    options: {
+      mode: "No Script (AFK Only)",
+    },
+    tuning: {},
+  },
+  ct_afk_light: {
+    label: "TimePoints AFK (Light)",
+    features: {
+      ctTrackTimePoints: true,
+      ctTrackCashAndForce: true,
+      ctTrackEggsAndPets: false,
+      ctTrackBackpackTools: false,
+      ctStallAlert: true,
+      ctAutoDaily: false,
+      ctAutoFreeGift: false,
+      ctAutoOfflineClaim: false,
+      ctAutoClaimQuests: false,
+      ctAutoEquipBestPets: false,
+      ctAutoTutorial: false,
+      ctAutoChop: false,
+      ctAutoBuyAxe: false,
+      ctAutoBuyMounts: false,
+      ctAutoUpgradeGarden: false,
+    },
+    options: {
+      mode: "ChopTree AFK Light",
+      ctPrimaryMetric: "Playtime Coins (P)",
+    },
+    tuning: {
+      ctReportIntervalSec: 15,
+      ctStallAlertMin: 3,
+      ctTargetTimePoints: 500,
+    },
+  },
+  ct_full_track: {
+    label: "Full TrackStats + Eggs",
+    features: {
+      ctTrackTimePoints: true,
+      ctTrackCashAndForce: true,
+      ctTrackEggsAndPets: true,
+      ctTrackBackpackTools: true,
+      ctStallAlert: true,
+      ctAutoDaily: false,
+      ctAutoFreeGift: false,
+      ctAutoOfflineClaim: false,
+      ctAutoClaimQuests: false,
+      ctAutoEquipBestPets: false,
+      ctAutoTutorial: false,
+      ctAutoChop: false,
+      ctAutoBuyAxe: false,
+      ctAutoBuyMounts: false,
+      ctAutoUpgradeGarden: false,
+    },
+    options: {
+      mode: "ChopTree Full TrackStats",
+      ctPrimaryMetric: "Coins / Cash",
+    },
+    tuning: {
+      ctReportIntervalSec: 10,
+      ctStallAlertMin: 3,
+      ctTargetTimePoints: 500,
+    },
+  },
+  ct_afk_claims: {
+    label: "AFK + Auto-Claims (Safe)",
+    features: {
+      ctTrackTimePoints: true,
+      ctTrackCashAndForce: true,
+      ctTrackEggsAndPets: true,
+      ctTrackBackpackTools: true,
+      ctStallAlert: true,
+      ctAutoDaily: true,
+      ctAutoFreeGift: true,
+      ctAutoOfflineClaim: true,
+      ctAutoClaimQuests: true,
+      ctAutoEquipBestPets: true,
+      ctAutoTutorial: false,
+      ctAutoChop: false,
+      ctAutoBuyAxe: false,
+      ctAutoBuyMounts: false,
+      ctAutoUpgradeGarden: false,
+    },
+    options: {
+      mode: "ChopTree AFK + Claims",
+      ctPrimaryMetric: "Playtime Coins (P)",
+    },
+    tuning: {
+      ctReportIntervalSec: 10,
+      ctActionIntervalSec: 30,
+      ctStallAlertMin: 3,
+      ctTargetTimePoints: 500,
+    },
+  },
+  ct_autofarm: {
+    label: "Active Auto-Farm (Chop + Claims)",
+    features: {
+      ctTrackTimePoints: true,
+      ctTrackCashAndForce: true,
+      ctTrackEggsAndPets: true,
+      ctTrackBackpackTools: true,
+      ctStallAlert: true,
+      ctAutoDaily: true,
+      ctAutoFreeGift: true,
+      ctAutoOfflineClaim: true,
+      ctAutoClaimQuests: true,
+      ctAutoEquipBestPets: true,
+      ctAutoTutorial: false,
+      ctAutoChop: false,
+      ctAutoBuyAxe: false,
+      ctAutoBuyMounts: true,
+      ctAutoUpgradeGarden: true,
+    },
+    options: {
+      mode: "ChopTree Auto-Farm",
+      ctPrimaryMetric: "Coins / Cash",
+    },
+    tuning: {
+      ctReportIntervalSec: 10,
+      ctActionIntervalSec: 25,
+      ctStallAlertMin: 3,
+      ctTargetTimePoints: 500,
+    },
+  },
+};
+
+export const GS_PRESET_BAR_ITEMS = {
+  apl: [
+    { key: "none", label: "No Preset / Script", title: "Turn off all auto-farm presets & run AFK only (no script)" },
+    { key: "kaitun", label: "Kaitun v1", title: "4-Mythic Combo Banner Sniper" },
+    { key: "kaitun_v2", label: "Kaitun v2", title: "Fast Power + Raid progression" },
+    { key: "endgame_farm", label: "Endgame", title: "Equip Secret & Divine team" },
+    { key: "fast_gems", label: "Fast Gems", title: "Raid + World Boss gems focus" },
+    { key: "fast_level", label: "Fast Level", title: "Infinity wave leveling" },
+    { key: "trade_farmer", label: "Trade Farmer", title: "Cap gear at Legend to keep Mythic+ free" },
+    { key: "balanced", label: "Balanced", title: "All modes enabled" },
+  ],
+  choptree: [
+    { key: "none", label: "No Preset / Script", title: "Disable script & run pure AFK only (no telemetry)" },
+    { key: "ct_afk_light", label: "TimePoints AFK (Light)", title: "Read-only Playtime Coins (P) + Cash monitor (15s cadence)" },
+    { key: "ct_full_track", label: "Full TrackStats + Eggs", title: "Read-only full telemetry: TimePoints, Cash/Force, Eggs/Pets/Mounts & Tools" },
+    { key: "ct_afk_claims", label: "AFK + Auto-Claims", title: "Safe zero-spend auto-claims (Daily, Free Gift, Offline, Quests, Equip Best Pets)" },
+    { key: "ct_autofarm", label: "Active Auto-Farm", title: "Auto-Chop Trees + Auto-Claims + Cash Mounts/Garden (keeps TimePoints untouched)" },
+  ],
+};
+
+export const GS_NAV_SECTIONS = {
+  apl: [
+    { sec: "general", label: "General", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>` },
+    { sec: "story", label: "Story & Wave", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>` },
+    { sec: "raid", label: "Raid", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg>` },
+    { sec: "events", label: "Rush & Arena", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>` },
+    { sec: "summon", label: "Summon & Team", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2l2.6 6.2L21 9.5l-4.8 4.2 1.4 6.3L12 16.8 6.4 20l1.4-6.3L3 9.5l6.4-1.3L12 2Z"/></svg>` },
+    { sec: "gear", label: "Gear & Crests", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3 4.5 6.2v5.3c0 4.6 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.2 7.5-9.8V6.2L12 3Z"/></svg>` },
+    { sec: "pets", label: "Pets", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="14" r="5"/><circle cx="7.5" cy="8.5" r="1.5"/><circle cx="16.5" cy="8.5" r="1.5"/><circle cx="12" cy="6.5" r="1.5"/></svg>` },
+    { sec: "social", label: "Guild & Daily", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>` },
+    { sec: "auction", label: "Auction House", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m14 13-7.5 7.5c-.83.83-2.17.83-3 0 0 0 0 0 0 0a2.12 2.12 0 0 1 0-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></svg>` },
+  ],
+  choptree: [
+    { sec: "ct_general", label: "General & Mode", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>` },
+    { sec: "ct_automation", label: "Auto-Farm & Claims", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>` },
+    { sec: "ct_playtime", label: "Playtime & Alerts", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>` },
+    { sec: "ct_inventory", label: "Eggs, Pets & Tools", icon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3C8.5 3 6 8.5 6 13.5a6 6 0 0 0 12 0C18 8.5 15.5 3 12 3Z"/></svg>` },
+  ],
+};
+
+export const GS_SCHEMA_CHOPTREE = {
+  ct_general: [
+    { kind: "header", title: "Chop a Tree Mode & Display" },
+    {
+      sec: "options", key: "mode", type: "select", title: "Run Mode",
+      desc: "Run live TrackStats, Safe Auto-Claims, Active Auto-Farm, or pure AFK without any script.",
+      choices: [
+        { value: "Auto Balanced", label: "Default (Full TrackStats)" },
+        { value: "ChopTree Full TrackStats", label: "Full TrackStats + Eggs" },
+        { value: "ChopTree AFK Light", label: "TimePoints AFK (Light)" },
+        { value: "ChopTree AFK + Claims", label: "AFK + Auto-Claims (Safe)" },
+        { value: "ChopTree Auto-Farm", label: "Active Auto-Farm (Chop + Claims)" },
+        { value: "No Script (AFK Only)", label: "No Script (AFK Only)" },
+      ],
+    },
+    {
+      sec: "options", key: "ctPrimaryMetric", type: "select", title: "Primary Metric Display",
+      desc: "Stat highlighted first on Fleet & Results account rows (hot-reloads live).",
+      choices: ["Coins / Cash", "Playtime Coins (P)"],
+    },
+    {
+      sec: "tuning", key: "ctReportIntervalSec", type: "number", title: "Report Interval (s)",
+      desc: "Seconds between [TRACKSTATS] snapshots per tab (higher = lighter CPU).",
+      min: 5, max: 60, step: 1,
+    },
+    {
+      sec: "tuning", key: "ctActionIntervalSec", type: "number", title: "Action Sweep Interval (s)",
+      desc: "Cooldown between background Auto-Claim / Auto-Shop cycles when enabled.",
+      min: 5, max: 300, step: 5,
+    },
+    { kind: "header", title: "Promo Codes" },
+    {
+      sec: "options", key: "ctRedeemCodes", type: "text", title: "Custom Redeem Codes",
+      desc: "Comma-separated codes redeemed once per session via EggGame.Remotes.Code.",
+    },
+  ],
+  ct_automation: [
+    { kind: "header", title: "Safe Free Claims (No Currency Spend)" },
+    {
+      sec: "features", key: "ctAutoDaily", type: "toggle", title: "Auto Claim Daily Gift",
+      desc: "Automatically claim Daily login rewards via EggGame.Remotes.Daily when DailyNext is ready.",
+    },
+    {
+      sec: "features", key: "ctAutoFreeGift", type: "toggle", title: "Auto Claim Free Gift",
+      desc: "Claim the one-time Free Gift via EggGame.Remotes.FreeGift if FreeGiftClaimed is not set.",
+    },
+    {
+      sec: "features", key: "ctAutoOfflineClaim", type: "toggle", title: "Auto Claim Offline Earnings",
+      desc: "Collect free Welcome Back offline earnings via EggGame.Remotes.OfflineEarnings (never touches Robux x2).",
+    },
+    {
+      sec: "features", key: "ctAutoClaimQuests", type: "toggle", title: "Auto Claim Completed Quests",
+      desc: "Collect finished Quest rewards automatically via EggGame.Remotes.ClaimQuest.",
+    },
+    {
+      sec: "features", key: "ctAutoEquipBestPets", type: "toggle", title: "Auto Equip Best Pets",
+      desc: "Periodically fire EggGame.Remotes.EquipBestPets so highest-income pets stay active.",
+    },
+    { kind: "header", title: "Active Gameplay" },
+    {
+      sec: "features", key: "ctAutoTutorial", type: "toggle", title: "Auto-Finish Tutorial (Disabled for Anti-Ban)",
+      desc: "Safely disabled — Chop a Tree bans automated teleports. Complete the 60s tutorial manually once per account to unlock Trade safely.",
+    },
+    {
+      sec: "features", key: "ctAutoChop", type: "toggle", title: "Auto-Chop Nearby Trees (Walk Only, Anti-Ban Safe)",
+      desc: "Equips your Axe and walks legitimately via Humanoid:MoveTo (zero teleports) to chop nearby FruitTrees.",
+    },
+    { kind: "header", title: "Auto-Shop & Currency Reserves (Opt-In)" },
+    {
+      sec: "features", key: "ctAutoBuyAxe", type: "toggle", title: "Auto-Buy Next Axe (Uses TimePoints)",
+      desc: "Purchases the next Axe tier from AxeShop when TimePoints exceed price + TimePoints Reserve.",
+    },
+    {
+      sec: "tuning", key: "ctTimePointsReserve", type: "number", title: "TimePoints Reserve (P)",
+      desc: "Minimum Playtime Coins (P) kept unspent by Auto-Buy Axe.",
+      min: 0, max: 1000000, step: 50,
+    },
+    {
+      sec: "features", key: "ctAutoBuyMounts", type: "toggle", title: "Auto-Buy Rotating Mounts (Uses Cash)",
+      desc: "Buys affordable unowned Mounts currently on sale in MountShop and equips the best owned mount.",
+    },
+    {
+      sec: "features", key: "ctAutoUpgradeGarden", type: "toggle", title: "Auto Unlock & Upgrade Garden (Uses Cash)",
+      desc: "Unlocks Mutation Garden (50 Cash) and upgrades Garden Luck / Speed above your Cash Reserve.",
+    },
+    {
+      sec: "tuning", key: "ctCashReserve", type: "number", title: "Cash Reserve",
+      desc: "Minimum Cash kept unspent by Auto-Buy Mounts & Garden upgrades.",
+      min: 0, max: 1000000000000, step: 1000,
+    },
+  ],
+  ct_playtime: [
+    { kind: "header", title: "Playtime Coins (P) Monitor" },
+    {
+      sec: "features", key: "ctTrackTimePoints", type: "toggle", title: "Track Playtime Coins (P)",
+      desc: "Read live attr.TimePoints (+1 P/min) accurately while rejecting raw PlayTime seconds.",
+    },
+    {
+      sec: "tuning", key: "ctTargetTimePoints", type: "number", title: "Target Milestone (P)",
+      desc: "Flag activity as 'Target Reached!' once an account reaches this Playtime Coins balance (0 = disabled).",
+      min: 0, max: 1000000, step: 50,
+    },
+    { kind: "header", title: "Stall Detection" },
+    {
+      sec: "features", key: "ctStallAlert", type: "toggle", title: "Stall Activity Alert",
+      desc: "Flag live activity as 'TimePoints Stalled!' if TimePoints stops rising while running.",
+    },
+    {
+      sec: "tuning", key: "ctStallAlertMin", type: "number", title: "Stall Threshold (min)",
+      desc: "Minutes without a TimePoints increase before triggering the stall alert.",
+      min: 2, max: 30, step: 1,
+    },
+  ],
+  ct_inventory: [
+    { kind: "header", title: "Live Telemetry Collectors" },
+    {
+      sec: "features", key: "ctTrackCashAndForce", type: "toggle", title: "Track Cash, Force & Income",
+      desc: "Collect leaderstats.Cash, leaderstats.Force, Chocolate, and IncomePerSecond.",
+    },
+    {
+      sec: "features", key: "ctTrackEggsAndPets", type: "toggle", title: "Track Pen Eggs, Pets & Mounts",
+      desc: "Decode live PenEggs, PenPets, MountsOwned, and Hatched counts into Results tabs.",
+    },
+    {
+      sec: "features", key: "ctTrackBackpackTools", type: "toggle", title: "Track Backpack & Equipped Tools",
+      desc: "Scan Backpack and Character Tools (Axes, Fruits, Eggs, Traps) into Results inventory.",
+    },
+  ],
+};
+
+
 export const GS_CLIENT_FALLBACK_DEFAULTS = {
   features: {
     keepSummonedSecretInBag: true,
@@ -555,6 +858,21 @@ export const GS_CLIENT_FALLBACK_DEFAULTS = {
     auctionSpamWhenFull: true,
     auctionSkipUpgradedGear: true,
     auctionSkipShinyPets: true,
+    ctTrackTimePoints: true,
+    ctTrackCashAndForce: true,
+    ctTrackEggsAndPets: true,
+    ctTrackBackpackTools: true,
+    ctStallAlert: true,
+    ctAutoDaily: false,
+    ctAutoFreeGift: false,
+    ctAutoOfflineClaim: false,
+    ctAutoClaimQuests: false,
+    ctAutoEquipBestPets: false,
+    ctAutoTutorial: false,
+    ctAutoChop: false,
+    ctAutoBuyAxe: false,
+    ctAutoBuyMounts: false,
+    ctAutoUpgradeGarden: false,
   },
   options: {
     summonTier: "normal",
@@ -565,12 +883,20 @@ export const GS_CLIENT_FALLBACK_DEFAULTS = {
     auctionItemFilter: "",
     auctionDuration: "1h",
     auctionPriceMode: "Custom Fixed Price",
+    ctPrimaryMetric: "Coins / Cash",
+    ctRedeemCodes: "",
   },
   tuning: {
     auctionStartPrice: 0,
     auctionBuyoutPrice: 0,
     auctionStackQty: 1,
     auctionMinGemsForFee: 0,
+    ctTargetTimePoints: 500,
+    ctReportIntervalSec: 10,
+    ctStallAlertMin: 3,
+    ctTimePointsReserve: 0,
+    ctCashReserve: 0,
+    ctActionIntervalSec: 30,
   },
 };
 

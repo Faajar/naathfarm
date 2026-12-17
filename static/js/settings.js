@@ -6,12 +6,111 @@ import { store, hooks } from "./state.js";
 import { api, copyTextToClipboard, showToast } from "./api.js";
 import { escHtml } from "./format.js";
 import { setTxt } from "./components.js";
+import { isChopTreeGame } from "./games/choptree.js";
 
-import { GS_CLIENT_FALLBACK_DEFAULTS, GS_PRESETS, GS_SCHEMA } from "./settings_schema.js";
-export { GS_CLIENT_FALLBACK_DEFAULTS, GS_PRESETS, GS_SCHEMA };
+import {
+  GS_CLIENT_FALLBACK_DEFAULTS,
+  GS_NAV_SECTIONS,
+  GS_PRESETS,
+  GS_PRESETS_CHOPTREE,
+  GS_PRESET_BAR_ITEMS,
+  GS_SCHEMA,
+  GS_SCHEMA_CHOPTREE,
+} from "./settings_schema.js";
+export {
+  GS_CLIENT_FALLBACK_DEFAULTS,
+  GS_NAV_SECTIONS,
+  GS_PRESETS,
+  GS_PRESETS_CHOPTREE,
+  GS_PRESET_BAR_ITEMS,
+  GS_SCHEMA,
+  GS_SCHEMA_CHOPTREE,
+};
+
+export function getGsGameMode() {
+  const vaults = store.state?.vaults || [];
+  const v = store.gsSelectedVaultId
+    ? vaults.find((x) => String(x.id) === String(store.gsSelectedVaultId))
+    : null;
+  if (v) {
+    const games = store.state?.games || [];
+    const game =
+      games.find((g) => Number(g.id) === Number(v.game_id)) ||
+      { place_id: v.place_id, name: v.game_name, slug: v.game_slug };
+    if (isChopTreeGame(game)) return "choptree";
+  }
+  return "apl";
+}
+
+export function getActiveGsSchema(gameMode = getGsGameMode()) {
+  return gameMode === "choptree" ? GS_SCHEMA_CHOPTREE : GS_SCHEMA;
+}
+
+export function getActiveGsPresets(gameMode = getGsGameMode()) {
+  return gameMode === "choptree" ? GS_PRESETS_CHOPTREE : GS_PRESETS;
+}
+
+export function getDefaultGsSection(gameMode = getGsGameMode()) {
+  return gameMode === "choptree" ? "ct_general" : "general";
+}
+
+export function syncGsGameChrome(gameMode = getGsGameMode()) {
+  const activeSchema = getActiveGsSchema(gameMode);
+  if (store.gsSection !== "scripts" && !(store.gsSection in activeSchema)) {
+    store.gsSection = getDefaultGsSection(gameMode);
+  }
+
+  const gameTag = document.getElementById("gsGameTag");
+  if (gameTag) {
+    gameTag.classList.toggle("choptree", gameMode === "choptree");
+  }
+
+  if (store._lastGsChromeMode !== gameMode) {
+    store._lastGsChromeMode = gameMode;
+
+    const presetsBar = document.getElementById("gsPresetsBar");
+    if (presetsBar) {
+      const items = GS_PRESET_BAR_ITEMS[gameMode] || GS_PRESET_BAR_ITEMS.apl;
+      presetsBar.innerHTML =
+        `<span class="gs-presets-lbl">Preset</span>` +
+        items
+          .map(
+            (p) =>
+              `<button type="button" class="gs-preset-pill" data-preset="${escHtml(p.key)}" onclick="applyGsPreset('${escHtml(p.key)}')" title="${escHtml(p.title)}">${escHtml(p.label)}</button>`
+          )
+          .join("");
+    }
+
+    const nav = document.getElementById("gsNav");
+    if (nav) {
+      const sections = GS_NAV_SECTIONS[gameMode] || GS_NAV_SECTIONS.apl;
+      const ownerHiddenCls = store.isOwner ? "" : " hidden";
+      const navBtns = sections
+        .map(
+          (s) =>
+            `<button class="gs-nav-btn${store.gsSection === s.sec ? " active" : ""}" data-sec="${escHtml(s.sec)}" onclick="switchGsSection('${escHtml(s.sec)}')">` +
+            `<span class="gs-nav-lbl">${s.icon}${escHtml(s.label)}</span>` +
+            `</button>`
+        )
+        .join("");
+      const ownerBlock =
+        `<div class="gs-nav-sep nf-owner-nav${ownerHiddenCls}" id="gsNavOwnerSep"></div>` +
+        `<button class="gs-nav-btn nf-owner-nav${ownerHiddenCls}${store.gsSection === "scripts" ? " active" : ""}" id="gsNavScripts" data-sec="scripts" onclick="switchGsSection('scripts')">` +
+        `<span class="gs-nav-lbl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>Scripts</span>` +
+        `<span class="nf-owner-tag">OWNER</span>` +
+        `</button>`;
+      nav.innerHTML = navBtns + ownerBlock;
+    }
+  }
+
+  document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sec === store.gsSection);
+  });
+}
 
 export function applyGsPreset(key) {
-  const p = GS_PRESETS[key];
+  const activePresets = getActiveGsPresets();
+  const p = activePresets[key] || GS_PRESETS[key] || GS_PRESETS_CHOPTREE[key];
   if (!p) return;
   if (!store.gsDraft) store.gsDraft = JSON.parse(JSON.stringify(store.state?.game_settings || { features: {}, options: {}, tuning: {} }));
   store.gsDraft.features = { ...(store.gsDraft.features || {}), ...(p.features || {}) };
@@ -76,6 +175,11 @@ export function selectGsVault(vaultId) {
   store.gsSelectedVaultId = String(vaultId || "");
   store.gsChangedOnly = false;
   store.gsDraft = JSON.parse(JSON.stringify(getGsSourceForVault(store.gsSelectedVaultId)));
+  const gameMode = getGsGameMode();
+  const activeSchema = getActiveGsSchema(gameMode);
+  if (store.gsSection !== "scripts" && !(store.gsSection in activeSchema)) {
+    store.gsSection = getDefaultGsSection(gameMode);
+  }
   updateGsScopeSubtitle();
   renderGameSettings();
 }
@@ -124,7 +228,7 @@ export function normGsVal(item, v) {
 }
 
 export function isGsItemChanged(item) {
-  if (!store.gsDraft || !item || item.kind === "header") return false;
+  if (!store.gsDraft || !item || item.kind === "header" || item.kind === "note") return false;
   const defs = getGsDefaults();
   const defVal = (defs[item.sec] || {})[item.key];
   const rawCur = (store.gsDraft[item.sec] || {})[item.key];
@@ -137,9 +241,10 @@ export function isGsDirty() {
   if (!store.gsDraft || !store.state) return false;
   const saved = getGsSourceForVault(store.gsSelectedVaultId);
   const defs = getGsDefaults();
-  for (const list of Object.values(GS_SCHEMA)) {
+  const schema = getActiveGsSchema();
+  for (const list of Object.values(schema)) {
     for (const item of list) {
-      if (item.kind === "header") continue;
+      if (item.kind === "header" || item.kind === "note") continue;
       const defVal = (defs[item.sec] || {})[item.key];
       const curRaw = (store.gsDraft[item.sec] || {})[item.key];
       const savRaw = (saved[item.sec] || {})[item.key];
@@ -159,7 +264,20 @@ export function discardGsChanges() {
 export function detectActiveGsPreset() {
   if (!store.gsDraft) return null;
   const mode = String(store.gsDraft.options?.mode || "");
+  const gameMode = getGsGameMode();
   if (mode === "No Script (AFK Only)") return "none";
+  if (gameMode === "choptree") {
+    if (mode === "ChopTree AFK Light") return "ct_afk_light";
+    if (mode === "ChopTree Full TrackStats") return "ct_full_track";
+    if (mode === "ChopTree AFK + Claims") return "ct_afk_claims";
+    if (mode === "ChopTree Auto-Farm") return "ct_autofarm";
+    const defs = getGsDefaults();
+    const feats = { ...(defs.features || {}), ...(store.gsDraft.features || {}) };
+    if (mode === "Auto Balanced" && feats.ctTrackTimePoints && feats.ctTrackCashAndForce && feats.ctTrackEggsAndPets && feats.ctTrackBackpackTools) {
+      return "ct_full_track";
+    }
+    return null;
+  }
   if (mode.includes("Kaitun v1")) return "kaitun";
   if (mode.includes("Kaitun v2")) return "kaitun_v2";
   if (mode === "Endgame Farm") return "endgame_farm";
@@ -175,7 +293,8 @@ export function detectActiveGsPreset() {
 export function updateGsChangedIndicators() {
   let totalChanged = 0;
   const bySec = {};
-  for (const [secName, list] of Object.entries(GS_SCHEMA)) {
+  const schema = getActiveGsSchema();
+  for (const [secName, list] of Object.entries(schema)) {
     let cnt = 0;
     for (const item of list) {
       if (isGsItemChanged(item)) cnt++;
@@ -600,6 +719,15 @@ export function toggleGsChip(sec, key, val) {
 
 export function renderGsItem(item) {
   if (item.kind === "header") return "";
+  if (item.kind === "note") {
+    return `
+      <div class="gs-row gs-row-note">
+        <div class="gs-row-meta">
+          <div class="gs-row-title">${escHtml(item.title)}</div>
+          <div class="gs-row-desc">${escHtml(item.desc)}</div>
+        </div>
+      </div>`;
+  }
   const defs = getGsDefaults();
   const bucket = (store.gsDraft && store.gsDraft[item.sec]) || {};
   const val = bucket[item.key] !== undefined ? bucket[item.key] : (defs[item.sec] || {})[item.key];
@@ -647,13 +775,19 @@ export function renderGsItem(item) {
       </div>`;
   }
   if (item.type === "select") {
-    const optsHtml = item.choices
-      .map((c) => {
-        const v = typeof c === "object" ? c.value : c;
-        const lbl = typeof c === "object" ? c.label : c;
-        return `<option value="${escHtml(v)}" ${String(val ?? "") === String(v) ? "selected" : ""}>${escHtml(lbl)}</option>`;
-      })
-      .join("");
+    const hasMatch = item.choices.some((c) => String(typeof c === "object" ? c.value : c) === String(val ?? ""));
+    const extraOpt = !hasMatch && val !== undefined && val !== ""
+      ? `<option value="${escHtml(String(val))}" selected>Inherited (${escHtml(String(val))})</option>`
+      : "";
+    const optsHtml =
+      extraOpt +
+      item.choices
+        .map((c) => {
+          const v = typeof c === "object" ? c.value : c;
+          const lbl = typeof c === "object" ? c.label : c;
+          return `<option value="${escHtml(v)}" ${String(val ?? "") === String(v) ? "selected" : ""}>${escHtml(lbl)}</option>`;
+        })
+        .join("");
     return `
       <div class="${rowCls}" ${rowAttr}>
         <div class="gs-row-meta">
@@ -711,6 +845,10 @@ export function renderGsGrouped(items, fallbackTitle = "") {
 }
 
 export function renderGameSettings() {
+  const gameMode = getGsGameMode();
+  const activeSchema = getActiveGsSchema(gameMode);
+  const defaultSec = getDefaultGsSection(gameMode);
+  syncGsGameChrome(gameMode);
   syncGsOwnerScriptBar();
   if (!store.gsDraft) return;
   const body = document.getElementById("gsBody");
@@ -721,9 +859,9 @@ export function renderGameSettings() {
 
   if (store.gsSection === "scripts") {
     if (!store.isOwner) {
-      store.gsSection = "general";
+      store.gsSection = defaultSec;
       document.querySelectorAll("#gsNav .gs-nav-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.sec === "general");
+        b.classList.toggle("active", b.dataset.sec === defaultSec);
       });
     } else {
       body.innerHTML = renderGsOwnerScriptsSection();
@@ -732,7 +870,9 @@ export function renderGameSettings() {
   }
 
   if (store.gsChangedOnly) {
-    const allItems = Object.values(GS_SCHEMA).flat().filter((it) => it.kind !== "header" && isGsItemChanged(it));
+    const allItems = Object.values(activeSchema)
+      .flat()
+      .filter((it) => it.kind !== "header" && it.kind !== "note" && isGsItemChanged(it));
     const hits = q
       ? allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q))
       : allItems;
@@ -743,7 +883,9 @@ export function renderGameSettings() {
   }
 
   if (q) {
-    const allItems = Object.values(GS_SCHEMA).flat().filter((it) => it.kind !== "header");
+    const allItems = Object.values(activeSchema)
+      .flat()
+      .filter((it) => it.kind !== "header" && it.kind !== "note");
     const hits = allItems.filter((it) => `${it.key} ${it.title} ${it.desc}`.toLowerCase().includes(q));
     body.innerHTML = hits.length
       ? renderGsGrouped(hits, `Search results (${hits.length})`)
@@ -751,7 +893,7 @@ export function renderGameSettings() {
     return;
   }
 
-  const list = GS_SCHEMA[store.gsSection] || GS_SCHEMA.general;
+  const list = activeSchema[store.gsSection] || activeSchema[defaultSec];
   body.innerHTML = renderGsGrouped(list);
 }
 
@@ -765,7 +907,7 @@ export function setGsField(section, key, value, rerender = false) {
     updateGsChangedIndicators();
     const row = document.querySelector(`#gsBody .gs-row[data-gs-sec="${section}"][data-gs-key="${key}"]`);
     if (row) {
-      const item = Object.values(GS_SCHEMA).flat().find((it) => it.sec === section && it.key === key);
+      const item = Object.values(getActiveGsSchema()).flat().find((it) => it.sec === section && it.key === key);
       if (item) row.classList.toggle("gs-row-changed", isGsItemChanged(item));
     }
   }

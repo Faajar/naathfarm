@@ -90,6 +90,7 @@ export const store = {
   gsSelectedVaultId: "",
   gsScriptEditorState: null,
   _lastGsQuickScriptKey: "",
+  _lastGsChromeMode: null,
 
   // Auto-Trade hub & multi-banker lanes
   tradeFiltersByMode: {},

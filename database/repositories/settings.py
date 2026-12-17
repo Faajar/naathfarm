@@ -54,6 +54,11 @@ def save_game_settings(
     vault_id: int | None = None,
 ) -> dict[str, Any]:
     merged = json.loads(json.dumps(DEFAULT_GAME_SETTINGS))
+    is_no_script_payload = str((settings.get("options") or {}).get("mode") or "") == "No Script (AFK Only)"
+    if is_no_script_payload:
+        for k in list(merged["features"].keys()):
+            if k not in SAFE_KEEP_FEATURES:
+                merged["features"][k] = False
     for section in ("features", "options", "tuning"):
         if isinstance(settings.get(section), dict):
             merged[section].update(settings[section])

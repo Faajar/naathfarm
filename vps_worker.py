@@ -603,11 +603,19 @@ end
                 data_root = self.rove_bin.parent / "data"
                 if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
                     env["ROVE_DATA_ROOT"] = str(data_root)
+                try:
+                    cache_dir = self.work_dir / "asset_cache"
+                    cache_dir.mkdir(parents=True, exist_ok=True)
+                    env.setdefault("ROVE_ASSET_CACHE", str(cache_dir))
+                except Exception:
+                    pass
                 if profile.get("no_game_scripts"):
                     env["ROVE_NO_GAME_SCRIPTS"] = "1"
                 if profile.get("afk", True):
                     env["ROVE_AFK"] = "1"
                     env["ROVE_AFK_FPS"] = str(int(profile.get("afk_fps", 2)))
+                    env.setdefault("ROVE_CPU_SAVER", "1")
+                    env.setdefault("ROVE_LUAU_IDLE_GC", "1")
                 if IS_LINUX and profile.get("use_tmpfs", True) and Path("/dev/shm").exists():
                     env["TMPDIR"] = "/dev/shm"
                 if upstream_proxy and self._bridge.port:

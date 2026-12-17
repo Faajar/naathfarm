@@ -22,12 +22,12 @@ export const TRADE_FILTER_DEFS_BY_MODE = {
     { key: "mythic_tokens", label: "Mythic Tokens", def: true },
   ],
   choptree: [
-    { key: "eggs", label: "Eggs", def: true },
-    { key: "pets_mounts", label: "Pets & Mounts", def: true },
-    { key: "mutated_fruits", label: "Mutated Fruits (Choco / Gold)", def: true },
-    { key: "mythic_fruits", label: "Mythic+ Fruits", def: true },
-    { key: "event_items", label: "Event / Christmas Items", def: true },
-    { key: "cash", label: "Cash / Coins", def: false },
+    { key: "timepoints", label: "Playtime Coins (P)", def: true },
+    { key: "chocolate", label: "Chocolate", def: true },
+    { key: "eggs", label: "Eggs (Backpack)", def: true },
+    { key: "pets", label: "Pets (Backpack)", def: true },
+    { key: "mutated_fruits", label: "Mutated / Giant Fruits", def: true },
+    { key: "all_fruits", label: "All Normal Fruits", def: false },
   ],
   universal: [
     { key: "pets", label: "Pets & Units", def: true },
@@ -350,7 +350,7 @@ export function renderTradeView() {
   setTxt(
     "tradeProtectTeamLabel",
     modeKey === "choptree"
-      ? "Protect equipped axe, active mount & favorite pets"
+      ? "Protect Secured / locked items & equipped tools"
       : modeKey === "animepixel"
       ? "Protect active team, equipped gear & equipped pet"
       : "Protect equipped / favorite items"
@@ -358,7 +358,7 @@ export function renderTradeView() {
   setTxt(
     "tradePageSub",
     modeKey === "choptree"
-      ? "Transfer Eggs, Pets, Mounts, Mutated Fruits, and Event Items across 1 or multiple parallel Bankers."
+      ? "Transfer Playtime Coins (P), Chocolate, Eggs, Pets, and Mutated Fruits across 1 or multiple parallel Bankers."
       : "Consolidate units, gear, pets, and bags across 1 or multiple parallel Bankers on quiet servers."
   );
 

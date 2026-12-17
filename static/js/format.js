@@ -6,7 +6,17 @@ export function parseMetricNumber(val) {
   if (typeof val === "number" && Number.isFinite(val)) return val;
   const s = String(val || "").replace(/,/g, "").trim();
   if (!s) return 0;
-  const m = s.match(/(-?\d+(?:\.\d+)?)\s*([kmbqKtMBQ])?/);
+  // Reject clock/duration strings (e.g. "05:42", "5m 30s", "12min", "45s") so "m" never multiplies by 1e6
+  if (
+    /\d\s*:\s*\d/.test(s) ||
+    /\d\s*[hHdD]\s*\d/.test(s) ||
+    /\d\s*m\s*\d+\s*s\b/i.test(s) ||
+    /\b\d+\s*(?:min|mins|sec|secs|hr|hrs|hour|hours)\b/i.test(s) ||
+    /^\d+\s*[ms]$/.test(s)
+  ) {
+    return 0;
+  }
+  const m = s.match(/(-?\d+(?:\.\d+)?)\s*(?:([kmbqtKMBQT])(?![a-zA-Z0-9]))?/);
   if (!m) return 0;
   let n = parseFloat(m[1]);
   if (!Number.isFinite(n)) return 0;

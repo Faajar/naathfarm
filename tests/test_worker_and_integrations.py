@@ -97,6 +97,36 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
         self.assertIn("time-1440", expanded)
         self.assertNotIn("{session}", expanded)
 
+        # Static cookieless CDN hosts bypass paid residential proxy; auth/game APIs NEVER bypass
+        for cdn_host in (
+            "tr.rbxcdn.com",
+            "c4.rbxcdn.com",
+            "setup.rbxcdn.com",
+            "clientsettingscdn.roblox.com",
+            "thumbnails.roblox.com",
+            "ecsv2.roblox.com",
+        ):
+            self.assertTrue(proxy_bridge.is_cdn_direct_host(cdn_host), f"Expected CDN bypass for {cdn_host}")
+        for auth_host in (
+            "auth.roblox.com",
+            "users.roblox.com",
+            "gamejoin.roblox.com",
+            "apis.roblox.com",
+            "games.roblox.com",
+            "assetdelivery.roblox.com",
+            "encodedassetdelivery.roblox.com",
+            "www.roblox.com",
+            "economy.roblox.com",
+            "trades.roblox.com",
+            "ipinfo.io",
+        ):
+            self.assertFalse(proxy_bridge.is_cdn_direct_host(auth_host), f"Must NOT bypass proxy for {auth_host}")
+
+        bridge = proxy_bridge.SmartProxyBridge(resolve_upstream=lambda _aid: (None, None))
+        self.assertTrue(bridge.cdn_bypass)
+        self.assertEqual(bridge.direct_cdn_bytes, 0)
+        self.assertEqual(bridge.proxied_bytes, 0)
+
     def test_trade_hub_offline_status_contract(self) -> None:
         fm = worker.FleetManager(self.vault, ingest_token="nf_test_tok", local_port=8080)
         th = trade_hub.TradeHubManager(fm)
@@ -105,6 +135,102 @@ class WorkerAndIntegrationsParityTests(unittest.TestCase):
         self.assertEqual(st["status"], "idle")
         self.assertIn("filters", st)
         self.assertIn("installed_places", st)
+        self.assertIn(127888232241302, st["installed_places"])
+        self.assertIn(86473586185495, st["installed_places"])
+
+        rec_code, snd_code = trade_hub.resolve_trade_scripts(86473586185495)
+        self.assertIn("[TRADE_READY]", rec_code)
+        self.assertIn("EggGame", rec_code)
+        self.assertIn('"answer"', rec_code)
+        self.assertIn('"ready"', rec_code)
+        self.assertIn("[TRADE_DONE]", snd_code)
+        self.assertIn('"offer"', snd_code)
+        self.assertIn("TimePoints", snd_code)
+        self.assertIn("Chocolate", snd_code)
+        self.assertIn("PetId", snd_code)
+        self.assertIn("EggId", snd_code)
+        self.assertIn("Secured", snd_code)
+
+        # Verify Chop a Tree default filters include real tradeable keys
+        for k in ("timepoints", "chocolate", "eggs", "pets", "mutated_fruits", "all_fruits", "protect_team"):
+            self.assertIn(k, trade_hub.CHOPTREE_DEFAULT_TRADE_FILTERS)
+        self.assertTrue(trade_hub.CHOPTREE_DEFAULT_TRADE_FILTERS["timepoints"])
+        self.assertFalse(trade_hub.CHOPTREE_DEFAULT_TRADE_FILTERS["all_fruits"])
+
+        # Verify TradeHubManager._build_trade_script NEVER injects teleport auto-tutorial (anti-ban safety)
+        ct_built = th._build_trade_script(86473586185495, {"allowed_usernames": []}, rec_code)
+        self.assertNotIn("PivotTo(", ct_built)
+        self.assertNotIn(".CFrame =", ct_built)
+        self.assertIn("NAATH_TRADE_CONFIG", ct_built)
+        apl_built = th._build_trade_script(127888232241302, {"allowed_usernames": []}, "-- apl body")
+        self.assertNotIn("NAATH_CHOPTREE_AUTO_TUTORIAL", apl_built)
+        self.assertIn("NAATH_TRADE_CONFIG", apl_built)
+
+    def test_choptree_trackstats_luau_guards(self) -> None:
+        from pathlib import Path
+        import re
+
+        src = (Path(__file__).resolve().parent.parent / "scripts" / "choptree_trackstats.luau").read_text(
+            encoding="utf-8"
+        )
+        # Ensure anti-pollution guards exist (no blind MAX overwrite, timer rejection, noise/shop rejection)
+        self.assertIn("isTimeOrNoiseText", src)
+        self.assertIn("isNoiseKey", src)
+        self.assertIn("isInsideNonHudContainer", src)
+        self.assertIn("if prio > curPrio then", src)
+        self.assertNotIn("if stats[bucket] == nil or n > stats[bucket] then", src)
+
+        # Ensure live _G.NAATH_SETTINGS hot-reload controls + verified auto-actions are wired
+        self.assertIn("_G.NAATH_SETTINGS", src)
+        self.assertIn("decodeCollectionAttr", src)
+        for key in (
+            "ctTrackTimePoints",
+            "ctTrackCashAndForce",
+            "ctTrackEggsAndPets",
+            "ctTrackBackpackTools",
+            "ctStallAlert",
+            "ctPrimaryMetric",
+            "ctTargetTimePoints",
+            "ctReportIntervalSec",
+            "ctStallAlertMin",
+            "ctAutoDaily",
+            "ctAutoFreeGift",
+            "ctAutoOfflineClaim",
+            "ctAutoClaimQuests",
+            "ctAutoEquipBestPets",
+            "ctAutoTutorial",
+            "ctAutoChop",
+            "ctAutoBuyAxe",
+            "ctAutoBuyMounts",
+            "ctAutoUpgradeGarden",
+            "ctRedeemCodes",
+            "ctTimePointsReserve",
+            "ctCashReserve",
+            "ctActionIntervalSec",
+        ):
+            self.assertIn(key, src, f"Missing live setting key {key} in choptree_trackstats.luau")
+        for rem in ("FreeGift", "OfflineEarnings", "Daily", "ClaimQuest", "EquipBestPets", "TreeChop", "AxeShop", "MountShop", "Garden", "Code"):
+            self.assertIn(f'"{rem}"', src, f"Missing verified EggGame remote {rem} in choptree_trackstats.luau")
+
+        # Basic Lua block balance check for all Chop a Tree scripts (ignoring comment lines and quoted strings)
+        scripts_dir = Path(__file__).resolve().parent.parent / "scripts"
+        for fname in (
+            "choptree_trackstats.luau",
+            "choptree_remote_scanner.luau",
+            "choptree_tutorial.luau",
+            "choptree_trade_receiver.luau",
+            "choptree_trade_sender.luau",
+        ):
+            fsrc = (scripts_dir / fname).read_text(encoding="utf-8")
+            cleaned = "\n".join(re.sub(r"--.*$", "", ln) for ln in fsrc.splitlines())
+            cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', cleaned)
+            cleaned = re.sub(r"'(?:\\.|[^'\\])*'", "''", cleaned)
+            # Anti-ban regression guard: ZERO CFrame/PivotTo teleports allowed in any Chop a Tree script!
+            self.assertNotIn("PivotTo(", cleaned, f"Forbidden teleport PivotTo() found in {fname}")
+            self.assertNotIn(".CFrame =", cleaned, f"Forbidden teleport .CFrame = found in {fname}")
+            openers = len(re.findall(r"\b(?:function|if|for|while)\b", cleaned))
+            ends = len(re.findall(r"\bend\b", cleaned))
+            self.assertEqual(openers, ends, f"Unbalanced Lua blocks in {fname}: {openers} vs {ends}")
 
 
 if __name__ == "__main__":

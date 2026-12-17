@@ -179,7 +179,7 @@ function seedSyntheticState(store) {
     game_settings: { features: { autoStory: true }, options: { mode: "Auto Balanced" }, tuning: { storyTargetStage: 65 } },
     vault_game_settings: {},
     game_settings_defaults: { features: { autoStory: true }, options: { mode: "Auto Balanced" }, tuning: { storyTargetStage: 65 } },
-    trade: { active: false, status: "idle", logs: [], receivers: [], installed_places: [127888232241302] },
+    trade: { active: false, status: "idle", logs: [], receivers: [], installed_places: [127888232241302, 86473586185495] },
     events: [{ ts: "12:00:00", level: "info", message: "Booted QA test" }],
   };
   store.gsDraft = JSON.parse(JSON.stringify(store.state.game_settings));
@@ -253,13 +253,23 @@ assert.ok(store.tradeFiltersByMode.choptree, "choptree defaults must be initiali
 assert.ok(store.tradeFiltersByMode.universal, "universal defaults must be initialized");
 assert.equal(store.tradeFiltersByMode.animepixel.secret_units, true);
 assert.equal(store.tradeFiltersByMode.animepixel.mythic_units, false);
+assert.equal(store.tradeFiltersByMode.choptree.timepoints, true);
+assert.equal(store.tradeFiltersByMode.choptree.chocolate, true);
 assert.equal(store.tradeFiltersByMode.choptree.eggs, true);
-assert.equal(store.tradeFiltersByMode.choptree.cash, false);
+assert.equal(store.tradeFiltersByMode.choptree.pets, true);
+assert.equal(store.tradeFiltersByMode.choptree.all_fruits, false);
 assert.equal(store.tradeFiltersByMode.universal.pets, true);
 
 seedSyntheticState(store);
 trade.renderTradeFilterChips();
 assert.ok(elMap.get("tradeFilterChips").innerHTML.includes("gs-chip active"), "Default active filter chips must render active");
+
+// Switch Auto-Trade view to Chop a Tree and verify built-in trade script ready & real filter chips
+store.tradeSelectedPlaceId = 86473586185495;
+trade.renderTradeView();
+assert.ok(elMap.get("tradeFilterChips").innerHTML.includes("Playtime Coins (P)"), "ChopTree trade chips must include Playtime Coins (P)");
+assert.ok(elMap.get("tradeFilterChips").innerHTML.includes("Chocolate"), "ChopTree trade chips must include Chocolate");
+assert.equal(elMap.get("tradeScriptNotice").classList.contains("hidden"), true, "Built-in ChopTree trade scripts must hide missing-script warning");
 """
         proc = _run_node_esm(script)
         self.assertEqual(proc.returncode, 0, f"QA-03 failed:\n{proc.stderr}")
@@ -368,6 +378,111 @@ modals.openInvModal(2);
 """
         proc = _run_node_esm(script)
         self.assertEqual(proc.returncode, 0, f"Full frontend render smoke failed:\n{proc.stderr}")
+
+    def test_choptree_game_settings_switching_and_presets(self) -> None:
+        """Selecting a Chop a Tree folder must switch Game Settings presets, nav sections, and schema cleanly."""
+        script = MOCK_DOM_PREAMBLE + r"""
+await imp("main.js");
+const { store } = await imp("state.js");
+const settings = await imp("settings.js");
+
+seedSyntheticState(store);
+
+// 1. Global / APL folder shows APL presets & sections
+settings.selectGsVault("");
+assert.equal(settings.getGsGameMode(), "apl");
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("kaitun_v2"), "APL presets bar should include kaitun_v2");
+assert.ok(elMap.get("gsNav").innerHTML.includes("Story &amp; Wave"), "APL nav should include Story & Wave");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Wave Reset Cap"), "APL general body should render APL fields");
+
+// 2. Switching to Chop a Tree folder (#2) switches presets, nav, game tag, and schema
+settings.selectGsVault("2");
+assert.equal(settings.getGsGameMode(), "choptree");
+assert.equal(store.gsSection, "ct_general");
+assert.equal(elMap.get("gsGameTag").textContent, "Chop a Tree and Grow an Egg");
+assert.equal(elMap.get("gsGameTag").classList.contains("choptree"), true);
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("ct_afk_light"), "ChopTree presets should include ct_afk_light");
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("ct_full_track"), "ChopTree presets should include ct_full_track");
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("ct_afk_claims"), "ChopTree presets should include ct_afk_claims");
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("ct_autofarm"), "ChopTree presets should include ct_autofarm");
+assert.ok(!elMap.get("gsPresetsBar").innerHTML.includes("kaitun_v2"), "ChopTree presets must not show APL kaitun_v2");
+assert.ok(elMap.get("gsNav").innerHTML.includes("Auto-Farm &amp; Claims"), "ChopTree nav should include Auto-Farm & Claims");
+assert.ok(elMap.get("gsNav").innerHTML.includes("Playtime &amp; Alerts"), "ChopTree nav should include Playtime & Alerts");
+assert.ok(elMap.get("gsNav").innerHTML.includes("Eggs, Pets &amp; Tools"), "ChopTree nav should include Eggs, Pets & Tools");
+assert.ok(elMap.get("gsNav").innerHTML.includes('id="gsNavScripts"'), "Owner Scripts nav entry must stay preserved");
+assert.ok(!elMap.get("gsNav").innerHTML.includes("Story &amp; Wave"), "ChopTree nav must not show APL Story & Wave");
+assert.equal(settings.isGsDirty(), false, "Clean ChopTree folder inheriting Global should not show unsaved dirty state");
+assert.equal(settings.detectActiveGsPreset(), "ct_full_track", "Default ChopTree settings should detect ct_full_track");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Primary Metric Display"), "ChopTree general section must render Primary Metric Display");
+
+// 3. Apply ChopTree presets & verify Auto-Farm, Playtime, and Inventory sections
+settings.applyGsPreset("ct_afk_claims");
+assert.equal(store.gsDraft.options.mode, "ChopTree AFK + Claims");
+assert.equal(store.gsDraft.features.ctAutoDaily, true);
+assert.equal(store.gsDraft.features.ctAutoFreeGift, true);
+assert.equal(store.gsDraft.features.ctAutoChop, false);
+assert.equal(store.gsDraft.features.ctAutoBuyAxe, false);
+assert.equal(settings.detectActiveGsPreset(), "ct_afk_claims");
+
+settings.applyGsPreset("ct_autofarm");
+assert.equal(store.gsDraft.options.mode, "ChopTree Auto-Farm");
+assert.equal(store.gsDraft.features.ctAutoTutorial, false, "Auto-Tutorial must stay disabled for anti-ban safety");
+assert.equal(store.gsDraft.features.ctAutoChop, false, "Auto-Chop must stay opt-in for anti-ban safety");
+assert.equal(store.gsDraft.features.ctAutoBuyMounts, true);
+assert.equal(store.gsDraft.features.ctAutoBuyAxe, false, "Active Auto-Farm must keep TimePoints Axe spend opt-in");
+assert.equal(settings.detectActiveGsPreset(), "ct_autofarm");
+
+settings.switchGsSection("ct_automation");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Auto-Chop Nearby Trees"), "ct_automation must render Walk-Only Auto-Chop toggle");
+assert.ok(elMap.get("gsBody").innerHTML.includes("TimePoints Reserve (P)"), "ct_automation must render TimePoints Reserve");
+
+settings.applyGsPreset("ct_afk_light");
+assert.equal(store.gsDraft.options.mode, "ChopTree AFK Light");
+assert.equal(store.gsDraft.options.ctPrimaryMetric, "Playtime Coins (P)");
+assert.equal(store.gsDraft.features.ctTrackEggsAndPets, false);
+assert.equal(store.gsDraft.features.ctAutoChop, false);
+assert.equal(store.gsDraft.tuning.ctReportIntervalSec, 15);
+assert.equal(settings.detectActiveGsPreset(), "ct_afk_light");
+assert.equal(settings.isGsDirty(), true);
+
+settings.switchGsSection("ct_playtime");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Target Milestone (P)"), "ct_playtime must render Target Milestone");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Stall Activity Alert"), "ct_playtime must render Stall Alert");
+
+settings.switchGsSection("ct_inventory");
+assert.ok(elMap.get("gsBody").innerHTML.includes("Track Pen Eggs, Pets &amp; Mounts"), "ct_inventory must render Pen Eggs/Pets toggle");
+
+// 4. Apply No Preset / Script in ChopTree mode clears all ct* and APL farm toggles
+settings.applyGsPreset("none");
+assert.equal(store.gsDraft.options.mode, "No Script (AFK Only)");
+assert.equal(store.gsDraft.features.ctTrackTimePoints, false);
+assert.equal(store.gsDraft.features.ctTrackCashAndForce, false);
+assert.equal(store.gsDraft.features.ctTrackEggsAndPets, false);
+assert.equal(store.gsDraft.features.ctTrackBackpackTools, false);
+assert.equal(store.gsDraft.features.ctStallAlert, false);
+assert.equal(store.gsDraft.features.ctAutoDaily, false);
+assert.equal(store.gsDraft.features.ctAutoChop, false);
+assert.equal(store.gsDraft.features.ctAutoBuyAxe, false);
+assert.equal(store.gsDraft.features.autoStory, false);
+assert.equal(settings.detectActiveGsPreset(), "none");
+
+// 5. Owner Scripts section persists when switching folders across games
+settings.switchGsSection("scripts");
+assert.equal(store.gsSection, "scripts");
+settings.selectGsVault("1");
+assert.equal(settings.getGsGameMode(), "apl");
+assert.equal(store.gsSection, "scripts", "Owner scripts section should stay active across folder switch");
+
+// 6. Switching from ChopTree section back to APL folder resets section cleanly to APL general
+settings.selectGsVault("2");
+settings.switchGsSection("ct_playtime");
+settings.selectGsVault("1");
+assert.equal(store.gsSection, "general");
+assert.ok(elMap.get("gsPresetsBar").innerHTML.includes("kaitun_v2"));
+assert.ok(elMap.get("gsBody").innerHTML.includes("Wave Reset Cap"));
+"""
+        proc = _run_node_esm(script)
+        self.assertEqual(proc.returncode, 0, f"ChopTree Game Settings test failed:\n{proc.stderr}")
 
 
 if __name__ == "__main__":

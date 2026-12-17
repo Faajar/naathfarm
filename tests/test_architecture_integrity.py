@@ -129,13 +129,21 @@ class ArchitectureIntegrityTests(unittest.TestCase):
 
     def test_runtime_guards_unit_behavior(self) -> None:
         self.assertEqual(runtime_guards.classify_issue_reason("HTTP 401 unauthorized"), ("expired", "Cookie Expired"))
+        self.assertEqual(
+            runtime_guards.classify_issue_reason("Roblox did not authenticate this account session"),
+            ("expired", "Cookie Expired"),
+        )
         self.assertEqual(runtime_guards.classify_issue_reason("Account_Challenge_Required captcha"), ("captcha", "Captcha"))
         self.assertEqual(runtime_guards.classify_issue_reason("Proxy timed out on socket"), ("proxy", "Proxy Error"))
         self.assertEqual(runtime_guards.classify_issue_reason("Kicked code 273"), ("kicked", "Disconnected"))
 
         self.assertTrue(runtime_guards.is_fatal_account_error("Invalid cookie / 401"))
-        self.assertTrue(runtime_guards.is_fatal_account_error("Account banned permanently"))
+        self.assertTrue(runtime_guards.is_fatal_account_error("Roblox did not authenticate this account session"))
+        self.assertTrue(runtime_guards.is_fatal_account_error("You have been banned from this experience by its creators."))
+        self.assertFalse(runtime_guards.is_fatal_account_error("Could not verify the account session"))
         self.assertFalse(runtime_guards.is_fatal_account_error("Proxy timed out"))
+        self.assertLessEqual(runtime_guards.MAX_PREJOIN_VERIFY_RETRIES, 3)
+        self.assertLessEqual(runtime_guards.MAX_TRANSIENT_RETRIES, 5)
 
         normal_wait = runtime_guards.compute_reconnect_backoff(1, exit_code=1)
         oom_wait = runtime_guards.compute_reconnect_backoff(1, exit_code=137)

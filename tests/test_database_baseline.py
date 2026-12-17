@@ -6,6 +6,7 @@ Strictly uses isolated temporary SQLite databases — never reads or modifies pr
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -232,6 +233,57 @@ class DatabaseBaselineTests(unittest.TestCase):
 
         db.delete_vault_game_settings(vid)
         self.assertFalse(db.is_no_script_settings(user_id=uid, vault_id=vid))
+
+        # Chop a Tree defaults present & safe (auto-actions default False so no unintended spend)
+        self.assertTrue(defaults["features"]["ctTrackTimePoints"])
+        self.assertTrue(defaults["features"]["ctTrackEggsAndPets"])
+        self.assertFalse(defaults["features"]["ctAutoDaily"])
+        self.assertFalse(defaults["features"]["ctAutoTutorial"])
+        self.assertFalse(defaults["features"]["ctAutoChop"])
+        self.assertFalse(defaults["features"]["ctAutoBuyAxe"])
+        self.assertFalse(defaults["features"]["ctAutoBuyMounts"])
+        self.assertFalse(defaults["features"]["ctAutoUpgradeGarden"])
+        self.assertEqual(defaults["options"]["ctPrimaryMetric"], "Coins / Cash")
+        self.assertEqual(defaults["options"]["ctRedeemCodes"], "")
+        self.assertEqual(defaults["tuning"]["ctReportIntervalSec"], 10)
+        self.assertEqual(defaults["tuning"]["ctTargetTimePoints"], 500)
+        self.assertEqual(defaults["tuning"]["ctTimePointsReserve"], 0)
+        self.assertEqual(defaults["tuning"]["ctCashReserve"], 0)
+        self.assertEqual(defaults["tuning"]["ctActionIntervalSec"], 30)
+
+        # Legacy pre-update No-Script JSON (missing newly added ct* keys) must still detect as No Script!
+        legacy_no_script = json.dumps({
+            "features": {"autoStory": False, "keepShinyPets": True},
+            "options": {"mode": "No Script (AFK Only)"},
+            "tuning": {},
+        })
+        from database.serializers import merge_game_settings_json
+        merged_legacy = merge_game_settings_json(legacy_no_script)
+        self.assertFalse(merged_legacy["features"]["ctTrackTimePoints"])
+        self.assertFalse(merged_legacy["features"]["autoStory"])
+        self.assertTrue(merged_legacy["features"]["keepShinyPets"])
+
+        # Partial No-Script payload saved via save_game_settings must also report is_no_script_settings == True
+        db.save_game_settings(
+            {"features": {"autoStory": False}, "options": {"mode": "No Script (AFK Only)"}, "tuning": {}},
+            user_id=uid,
+            vault_id=vid,
+        )
+        self.assertTrue(db.is_no_script_settings(user_id=uid, vault_id=vid))
+
+        # Chop a Tree AFK Light preset overrides folder cleanly without touching Global Default
+        ct_cfg = copy.deepcopy(defaults)
+        ct_cfg["options"]["mode"] = "ChopTree AFK Light"
+        ct_cfg["options"]["ctPrimaryMetric"] = "Playtime Coins (P)"
+        ct_cfg["features"]["ctTrackEggsAndPets"] = False
+        ct_cfg["tuning"]["ctReportIntervalSec"] = 15
+        db.save_game_settings(ct_cfg, user_id=uid, vault_id=vid)
+        self.assertFalse(db.is_no_script_settings(user_id=uid, vault_id=vid))
+        saved_ct = db.get_game_settings(user_id=uid, vault_id=vid)
+        self.assertEqual(saved_ct["options"]["ctPrimaryMetric"], "Playtime Coins (P)")
+        self.assertFalse(saved_ct["features"]["ctTrackEggsAndPets"])
+        self.assertEqual(saved_ct["tuning"]["ctReportIntervalSec"], 15)
+        self.assertEqual(db.get_game_settings(user_id=uid, vault_id=None)["tuning"]["ctReportIntervalSec"], 10)
 
     def test_proxies_and_provider_configs(self) -> None:
         pid = db.add_proxy("socks5h://test:pass@127.0.0.1:1080", "socks5h://127.0.0.1:1080", "Custom", "socks5h", "SG", "custom")

@@ -187,12 +187,18 @@ assert.equal(fmt.fmtCompact(1_500_000), "1.5M");
 assert.equal(fmt.fmtUptime(3665), "1j 1m");
 assert.equal(fmt.fmtBytes(1536), "1.5 KB");
 assert.equal(fmt.parseMetricNumber("12.5K"), 12500);
+assert.equal(fmt.parseMetricNumber("5m 30s"), 0);
+assert.equal(fmt.parseMetricNumber("05:42"), 0);
+assert.equal(fmt.parseMetricNumber("12min"), 0);
+assert.equal(fmt.parseMetricNumber("45s"), 0);
 assert.equal(fmt.parseLabeledMetric("Playtime Coins: 1.25M").num, 1250000);
 
 const chop = await imp("games/choptree.js");
 assert.equal(chop.isChopTreeGame({ place_id: 86473586185495, name: "Chop a Tree and Grow an Egg" }), true);
 assert.equal(chop.isChopTreeGame({ place_id: 12345, name: "Anime Pixel Legends" }), false);
 assert.equal(chop.getAccountPlaytimeCoins({ extra: { playtime_coins: 54321 } }), 54321);
+assert.equal(chop.getAccountPlaytimeCoins({ extra: { playtime_coins: 0, playtime: 3600 } }), 0);
+assert.equal(chop.getAccountPlaytimeCoins({ extra: { playtime: 3600 } }), 0);
 assert.equal(chop.getAccountPlaytimeCoins({ primary_metric: "Playtime Coins: 4.5K" }), 4500);
 const uni = chop.buildUniversalTrackStats([
   { id: 1, username: "BotA", status: "running", extra: { playtime_coins: 1200, eggs: [{ name: "Dragon Egg", rarity: "Secret", count: 2 }] } },

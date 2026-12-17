@@ -28,6 +28,7 @@ from runtime_guards import (
     CPU_GUARD_HIGH_PCT,
     CPU_GUARD_RESUME_PCT,
     FATAL_ERROR_MARKERS,
+    MAX_PREJOIN_VERIFY_RETRIES,
     MAX_TRANSIENT_RETRIES,
     OOM_EXIT_CODES,
     RAM_GUARD_HIGH_PCT,
@@ -42,6 +43,7 @@ from runtime_guards import (
 from vault import CookieVault
 
 LOGS_DIR = SCRIPTS_DIR.parent / "logs"
+ASSET_CACHE_DIR = SCRIPTS_DIR.parent / "asset_cache"
 
 
 @dataclass
@@ -1287,6 +1289,11 @@ class FleetManager:
                 data_root = rove_bin.parent / "data"
                 if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
                     env["ROVE_DATA_ROOT"] = str(data_root)
+                try:
+                    ASSET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    env.setdefault("ROVE_ASSET_CACHE", str(ASSET_CACHE_DIR))
+                except Exception:
+                    pass
                 if profile.get("no_game_scripts"):
                     env["ROVE_NO_GAME_SCRIPTS"] = "1"
                 proxy_url = self.get_worker_proxy_url(aid)
@@ -1295,6 +1302,8 @@ class FleetManager:
                 if profile.get("afk"):
                     env["ROVE_AFK"] = "1"
                     env["ROVE_AFK_FPS"] = str(max(2, min(30, int(profile.get("afk_fps", 2)))))
+                    env.setdefault("ROVE_CPU_SAVER", "1")
+                    env.setdefault("ROVE_LUAU_IDLE_GC", "1")
                 if IS_LINUX and profile.get("use_tmpfs") and Path("/dev/shm").exists():
                     env["TMPDIR"] = "/dev/shm"
 
@@ -1418,39 +1427,50 @@ class FleetManager:
                         await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                     break
 
-                # 4) Transient DC / Kick / Network Blip / OOM -> resilient exponential-backoff reconnect!
+                # 4) Transient DC / Kick / Network Blip / OOM -> bounded exponential-backoff reconnect!
                 if profile.get("auto_restart", True):
                     # Reset failure streak if the tab had been stably online >= 45s before disconnecting
                     if elapsed >= 45.0:
                         worker.consecutive_failures = 0
                     worker.restarts += 1
                     worker.consecutive_failures += 1
-                    if worker.consecutive_failures > MAX_TRANSIENT_RETRIES:
-                        err_msg = last_err_line or f"DC berulang {MAX_TRANSIENT_RETRIES}x (exit {exit_code})"
-                        _, iss_lbl = classify_issue_reason(err_msg)
+                    iss_code, iss_lbl = classify_issue_reason(last_err_line)
+                    # Cap pre-join proxy/verify failures tighter (default 3x) than in-game DC (default 5x) to protect proxy quota
+                    retry_limit = MAX_PREJOIN_VERIFY_RETRIES if not marked_running else MAX_TRANSIENT_RETRIES
+                    if worker.consecutive_failures > retry_limit:
+                        err_msg = last_err_line or f"DC berulang {retry_limit}x (exit {exit_code})"
                         db.set_account_status(aid, "issue", err_msg, worker.profile_id)
                         db.update_telemetry(aid, activity=iss_lbl, ram_mb=0.0, cpu_pct=0.0)
-                        self.push_event("error", f"{label} berhenti setelah {MAX_TRANSIENT_RETRIES}x gagal reconnect: {err_msg}", aid)
+                        self.push_event("error", f"{label} berhenti setelah {retry_limit}x gagal reconnect: {err_msg}", aid)
                         if profile.get("auto_swap"):
                             await self._try_auto_swap(aid, worker.profile_id, dry_run=False)
                         break
+
+                    # If a pre-join proxy/verify failure occurred, rotate sticky session salt so next retry gets a fresh healthy exit IP
+                    if not marked_running and iss_code == "proxy":
+                        try:
+                            new_salt = f"r{int(time.time()) % 99999}{worker.consecutive_failures}"
+                            db.rotate_account_session_salt(aid, new_salt)
+                            worker.append_log(f"SmartProxy: rotasi IP sticky otomatis (salt={new_salt}) sebelum retry #{worker.consecutive_failures}.")
+                        except Exception:
+                            pass
 
                     backoff = compute_reconnect_backoff(worker.consecutive_failures, exit_code)
                     oom_tag = " [OOM]" if exit_code in OOM_EXIT_CODES else ""
                     reason_hint = f" ({last_err_line[:60]})" if last_err_line else f" (exit {exit_code})"
                     worker.append_log(
-                        f"DC/Terputus{oom_tag}{reason_hint} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s..."
+                        f"DC/Terputus{oom_tag}{reason_hint} — auto-reconnect #{worker.consecutive_failures}/{retry_limit} dalam {backoff:.0f}s..."
                     )
-                    if worker.consecutive_failures in (1, 5, 10):
+                    if worker.consecutive_failures in (1, 3, 5):
                         self.push_event(
                             "warn",
-                            f"{label} DC{oom_tag} — auto-reconnect #{worker.consecutive_failures} dalam {backoff:.0f}s.",
+                            f"{label} DC{oom_tag} — auto-reconnect #{worker.consecutive_failures}/{retry_limit} dalam {backoff:.0f}s.",
                             aid,
                         )
                     db.set_account_status(aid, "waiting", last_err_line, worker.profile_id)
                     db.update_telemetry(
                         aid,
-                        activity=f"Reconnecting #{worker.consecutive_failures} ({backoff:.0f}s){oom_tag}...",
+                        activity=f"Reconnecting #{worker.consecutive_failures}/{retry_limit} ({backoff:.0f}s){oom_tag}...",
                         ram_mb=0.0,
                         cpu_pct=0.0,
                         restarts=worker.restarts,

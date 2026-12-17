@@ -12,8 +12,15 @@ export function isChopTreeGame(game) {
 export function getAccountPlaytimeCoins(acc) {
   if (!acc) return 0;
   const ex = acc.extra || {};
-  const directKeys = ["playtime_coins", "playtimeCoins", "playtime_points", "playtime", "p_coins", "pCoins", "points", "p_points", "p"];
-  for (const k of directKeys) {
+  const explicitKeys = ["playtime_coins", "playtimeCoins", "playtime_points", "playtimePoints", "p_coins", "pCoins", "p_points"];
+  for (const k of explicitKeys) {
+    if (ex[k] !== undefined && ex[k] !== null && ex[k] !== "") {
+      const n = parseMetricNumber(ex[k]);
+      return n > 0 ? Math.floor(n) : 0;
+    }
+  }
+  const fallbackKeys = ["points", "p"];
+  for (const k of fallbackKeys) {
     if (ex[k] !== undefined && ex[k] !== null) {
       const n = parseMetricNumber(ex[k]);
       if (n > 0) return Math.floor(n);
@@ -22,7 +29,7 @@ export function getAccountPlaytimeCoins(acc) {
   for (const bag of [ex.currencies, ex.resources, ex.stats, ex.items]) {
     if (!bag || typeof bag !== "object" || Array.isArray(bag)) continue;
     for (const [k, v] of Object.entries(bag)) {
-      if (/playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(String(k).trim())) {
+      if (/playtime[\s_-]?(?:coin|point|token|curr)|p[\s_-]?coin|p[\s_-]?point|^p$/i.test(String(k).trim())) {
         const n = parseMetricNumber(v);
         if (n > 0) return Math.floor(n);
       }
@@ -32,10 +39,10 @@ export function getAccountPlaytimeCoins(acc) {
     const s = String(raw || "").trim();
     if (!s) continue;
     const p = parseLabeledMetric(s);
-    if (p && p.hasNum && /playtime|p[\s_-]?coin|p[\s_-]?point|^p$|^points?$/i.test(p.label)) {
+    if (p && p.hasNum && /playtime[\s_-]?(?:coin|point)|p[\s_-]?coin|p[\s_-]?point|^playtime$|^p$/i.test(p.label)) {
       return Math.floor(p.num);
     }
-    const suffixMatch = s.match(/(?:^|\s)(\d[\d,]*(?:\.\d+)?\s*[kmb]?)\s*P\b/);
+    const suffixMatch = s.match(/(?:^|\s)(\d[\d,]*(?:\.\d+)?\s*[KMB]?)\s*P\b/);
     if (suffixMatch) {
       const n = parseMetricNumber(suffixMatch[1]);
       if (n > 0) return Math.floor(n);
