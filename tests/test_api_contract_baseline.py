@@ -107,7 +107,7 @@ class APIContractBaselineTests(unittest.TestCase):
         import app as app_mod
 
         cls.app_mod = app_mod
-        cls.app = app_mod.app
+        cls.app, _ = app_mod.create_app(force_reinit=True)
         cls.client = ASGIAppClient(cls.app)
 
     @classmethod
@@ -372,6 +372,184 @@ class APIContractBaselineTests(unittest.TestCase):
         self.assertEqual(st_single.json()["queued"], 1)
         self.assertEqual(st_single.json()["skipped_flagged"], 0)
         self.client.post("/api/fleet/stop", {})
+
+    def test_06_member_trade_sweep_enforces_tab_quota_and_place_access(self) -> None:
+        """Non-owner Auto-Trade sweeps must enforce member tab quota and block owner-only farm profiles."""
+        from unittest.mock import AsyncMock, patch
+        import db as db_mod
+        from backend.runtime import get_runtime
+
+        # Register a member with @gmail.com and grant max_tabs=2 via Owner API
+        self.client.clear_cookies()
+        reg = self.client.post(
+            "/api/auth/register",
+            {
+                "username": "trade_quota_mem",
+                "email": "trade.quota@gmail.com",
+                "password": "Password123!",
+            },
+        )
+        self.assertEqual(reg.status_code, 200, reg.text)
+        me_uid = self.client.get("/api/state").json()["user"]["id"]
+
+        self.client.clear_cookies()
+        lg_o = self.client.post("/api/auth/login", {"username": "boss_owner", "password": "Password123!"})
+        self.assertEqual(lg_o.status_code, 200, lg_o.text)
+        upd = self.client.patch(f"/api/admin/users/{me_uid}", {"max_tabs": 2, "extend_days": 7})
+        self.assertEqual(upd.status_code, 200, upd.text)
+
+        ct_prof = next((p for p in db_mod.list_profiles() if int(p.get("place_id") or 0) == 86473586185495), None)
+        ct_prof_id = (
+            ct_prof["id"]
+            if ct_prof
+            else db_mod.save_profile({"name": "Owner CT Profile", "place_id": 86473586185495})
+        )
+
+        # Log back in as member with max_tabs=2
+        self.client.clear_cookies()
+        lg_m = self.client.post("/api/auth/login", {"username": "trade_quota_mem", "password": "Password123!"})
+        self.assertEqual(lg_m.status_code, 200, lg_m.text)
+        vid = db_mod.save_vault("MemTradeVault", proxy_mode="smart", user_id=me_uid)
+
+        a_ids: list[int] = []
+        for idx in range(5):
+            r = self.client.post(
+                "/api/accounts",
+                {
+                    "label": f"MemTradeUser{idx}",
+                    "cookie": f"_|WARNING:-SYNTHETIC-TR-COOKIE-{idx}",
+                    "vault_id": vid,
+                },
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            a_ids.append(r.json()["id"])
+
+        rt = get_runtime()
+        mock_start = AsyncMock(return_value={"active": True, "status": "starting_receiver"})
+
+        with patch.object(rt.trade_hub, "start_sweep", mock_start):
+            # 1) 2/2 tabs already active outside this sweep -> blocked with 403
+            db_mod.set_account_status(a_ids[3], "running", "")
+            db_mod.set_account_status(a_ids[4], "running", "")
+            r_full = self.client.post(
+                "/api/trade/start",
+                {
+                    "receiver_account_ids": [a_ids[0]],
+                    "sender_account_ids": [a_ids[1], a_ids[2]],
+                    "place_id": 127888232241302,
+                    "batch_size": 3,
+                    "resume_farming": False,
+                },
+            )
+            self.assertEqual(r_full.status_code, 403)
+            mock_start.assert_not_awaited()
+
+            # Reset running statuses
+            db_mod.set_account_status(a_ids[3], "stopped", "")
+            db_mod.set_account_status(a_ids[4], "stopped", "")
+
+            # 2) Selecting 2 Bankers with max_tabs=2 leaves 0 slots for Senders -> 403
+            r_no_slot = self.client.post(
+                "/api/trade/start",
+                {
+                    "receiver_account_ids": [a_ids[0], a_ids[1]],
+                    "sender_account_ids": [a_ids[2]],
+                    "place_id": 127888232241302,
+                    "batch_size": 3,
+                    "resume_farming": False,
+                },
+            )
+            self.assertEqual(r_no_slot.status_code, 403)
+            mock_start.assert_not_awaited()
+
+            # 3) Passing an Owner-Only farm_profile_id (Chop a Tree) -> 403
+            r_ct_prof = self.client.post(
+                "/api/trade/start",
+                {
+                    "receiver_account_ids": [a_ids[0]],
+                    "sender_account_ids": [a_ids[1]],
+                    "place_id": 127888232241302,
+                    "farm_profile_id": ct_prof_id,
+                    "batch_size": 1,
+                    "resume_farming": True,
+                },
+            )
+            self.assertEqual(r_ct_prof.status_code, 403)
+            mock_start.assert_not_awaited()
+
+            # 4) resume_farming=True with max_tabs=2 & 1 Banker -> caps senders & concurrency to 1, never picks CT profile
+            r_ok_resume = self.client.post(
+                "/api/trade/start",
+                {
+                    "receiver_account_ids": [a_ids[0]],
+                    "sender_account_ids": [a_ids[1], a_ids[2], a_ids[3]],
+                    "place_id": 127888232241302,
+                    "batch_size": 5,
+                    "resume_farming": True,
+                },
+            )
+            self.assertEqual(r_ok_resume.status_code, 200, r_ok_resume.text)
+            kw = mock_start.await_args.kwargs
+            self.assertEqual(kw["max_total_active_senders"], 1)
+            self.assertEqual(kw["batch_size"], 1)
+            self.assertEqual(len(kw["sender_account_ids"]), 1)
+            self.assertNotEqual(kw["farm_profile_id"], ct_prof_id)
+
+            # 5) resume_farming=False -> keeps all 3 senders queued, but caps concurrent senders to 1
+            mock_start.reset_mock()
+            r_ok_no_resume = self.client.post(
+                "/api/trade/start",
+                {
+                    "receiver_account_ids": [a_ids[0]],
+                    "sender_account_ids": [a_ids[1], a_ids[2], a_ids[3]],
+                    "place_id": 127888232241302,
+                    "batch_size": 5,
+                    "resume_farming": False,
+                },
+            )
+            self.assertEqual(r_ok_no_resume.status_code, 200, r_ok_no_resume.text)
+            kw2 = mock_start.await_args.kwargs
+            self.assertEqual(kw2["max_total_active_senders"], 1)
+            self.assertEqual(kw2["batch_size"], 1)
+            self.assertEqual(len(kw2["sender_account_ids"]), 3)
+
+    def test_07_account_import_deduplicates_cookie_fp_per_vault(self) -> None:
+        """Single & bulk imports must block duplicate cookies in the same folder while allowing another folder."""
+        import db as db_mod
+
+        self.client.clear_cookies()
+        lg = self.client.post("/api/auth/login", {"username": "boss_owner", "password": "Password123!"})
+        self.assertEqual(lg.status_code, 200, lg.text)
+        owner_uid = self.client.get("/api/state").json()["user"]["id"]
+        v1 = db_mod.save_vault("DedupeVault1", proxy_mode="smart", user_id=owner_uid)
+        v2 = db_mod.save_vault("DedupeVault2", proxy_mode="smart", user_id=owner_uid)
+
+        c1 = "_|WARNING:-SYNTHETIC-DEDUPE-COOKIE-AAA111"
+        c2 = "_|WARNING:-SYNTHETIC-DEDUPE-COOKIE-BBB222"
+
+        # 1) Single add succeeds first time, returns 409 Conflict on duplicate in same folder
+        r1 = self.client.post("/api/accounts", {"label": "dup_bot_1", "cookie": c1, "vault_id": v1})
+        self.assertEqual(r1.status_code, 200, r1.text)
+        r_dup = self.client.post("/api/accounts", {"label": "dup_bot_1_again", "cookie": c1, "vault_id": v1})
+        self.assertEqual(r_dup.status_code, 409)
+
+        # 2) Same cookie in a DIFFERENT folder (different game) is still allowed
+        r_other = self.client.post("/api/accounts", {"label": "dup_bot_1_v2", "cookie": c1, "vault_id": v2})
+        self.assertEqual(r_other.status_code, 200, r_other.text)
+
+        # 3) Bulk import skips both already-existing c1 and within-batch duplicate c2 cleanly
+        bulk = self.client.post(
+            "/api/accounts/bulk",
+            {
+                "raw_lines": f"dup_a:{c1}\nnew_b:{c2}\nnew_b_copy:{c2}",
+                "group_name": "DedupeVault1",
+                "vault_id": v1,
+            },
+        )
+        self.assertEqual(bulk.status_code, 200, bulk.text)
+        body = bulk.json()
+        self.assertEqual(body["added"], 1)
+        self.assertEqual(body["skipped_duplicates"], 2)
 
 
 if __name__ == "__main__":

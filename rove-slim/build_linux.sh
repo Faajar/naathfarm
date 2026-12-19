@@ -15,6 +15,23 @@ export PATH="$HOME/.cargo/bin:$PATH"
 rustc --version
 cmake --version || (apt-get update -qq && apt-get install -y -qq cmake build-essential pkg-config libssl-dev)
 
+echo "=== 1b. Ensuring OpenSSL 3.5+ static libs for rbx-rtcio ==="
+OSSL_DIR="${RBX_OPENSSL_DIR:-/opt/openssl-3.5-static}"
+if [ ! -f "$OSSL_DIR/lib/libssl.a" ] && [ ! -f "$OSSL_DIR/lib64/libssl.a" ]; then
+  echo "Building OpenSSL 3.5.0 static into $OSSL_DIR..."
+  apt-get update -qq && apt-get install -y -qq perl make gcc curl ca-certificates
+  OSSL_TMP="$(mktemp -d)"
+  curl -fSL https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz | tar -xz -C "$OSSL_TMP"
+  (
+    cd "$OSSL_TMP/openssl-3.5.0"
+    ./Configure --prefix="$OSSL_DIR" --libdir=lib no-shared no-tests no-docs no-apps no-comp no-zlib no-zstd no-brotli
+    make -j"$(nproc)" build_libs
+    make install_dev
+  )
+  rm -rf "$OSSL_TMP"
+fi
+export RBX_OPENSSL_DIR="$OSSL_DIR"
+
 echo "=== 2. Cloning alexkkork/rove ==="
 if [ ! -d "$WORKDIR/.git" ]; then
   git clone --depth=1 https://github.com/alexkkork/rove.git "$WORKDIR"

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 
@@ -18,8 +21,12 @@ async def index() -> FileResponse:
     return FileResponse(config.STATIC_DIR / "index.html")
 
 
-@router.get("/api/state")
-async def get_state(request: Request) -> dict:
+def _get_state_sync(request: Request) -> dict[str, Any]:
     with db.connection_scope():
         user = require_user(request)
         return build_state_snapshot(user)
+
+
+@router.get("/api/state")
+async def get_state(request: Request) -> dict[str, Any]:
+    return await asyncio.to_thread(_get_state_sync, request)

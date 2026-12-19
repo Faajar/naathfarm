@@ -32,7 +32,7 @@ local PROTECT_TEAM = (FILTERS.protect_team ~= false)
 local WANT_TIMEPOINTS = (FILTERS.timepoints ~= false)
 local WANT_CHOCOLATE = (FILTERS.chocolate ~= false)
 local WANT_EGGS = (FILTERS.eggs ~= false)
-local WANT_PETS = (FILTERS.pets ~= false) and (FILTERS.pets_mounts ~= false)
+local WANT_PETS = (FILTERS.pets ~= false)
 local WANT_MUTATED_FRUITS = (FILTERS.mutated_fruits ~= false)
 local WANT_ALL_FRUITS = (FILTERS.all_fruits == true)
 
@@ -81,14 +81,17 @@ local function getTradeConfig()
     local maxItems = 8
     local saveDelay = 1.6
     local reqCooldown = 3.2
-    local sh = RS:FindFirstChild("Shared")
-    local cm = sh and sh:FindFirstChild("Config")
-    if cm and cm:IsA("ModuleScript") then
-        local ok, C = pcall(require, cm)
-        if ok and type(C) == "table" and type(C.Trade) == "table" then
-            maxItems = math.max(1, math.floor(tonumber(C.Trade.MaxItems) or 8))
-            saveDelay = math.max(1.2, tonumber(C.Trade.SaveDelay) or 1.6)
-            reqCooldown = math.max(2.5, tonumber(C.Trade.RequestCooldown) or 3.2)
+    for _, folderName in ipairs({ "Shared", "EggGame" }) do
+        local parentFolder = RS:FindFirstChild(folderName)
+        local cm = parentFolder and parentFolder:FindFirstChild("Config")
+        if cm and cm:IsA("ModuleScript") then
+            local ok, C = pcall(require, cm)
+            if ok and type(C) == "table" and type(C.Trade) == "table" then
+                maxItems = math.max(1, math.floor(tonumber(C.Trade.MaxItems) or 8))
+                saveDelay = math.max(1.2, tonumber(C.Trade.SaveDelay) or 1.6)
+                reqCooldown = math.max(2.5, tonumber(C.Trade.RequestCooldown) or 3.2)
+                break
+            end
         end
     end
     return maxItems, saveDelay, reqCooldown

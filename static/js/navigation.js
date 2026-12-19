@@ -14,6 +14,7 @@ export const VIEW_BREADCRUMBS = {
   accounts: ["Workspace", "Accounts"],
   proxies: ["Network", "Proxies"],
   trade: ["Automation", "Auto-Trade"],
+  billing: ["Account", "Top-Up & Plans"],
   scripts: ["Owner", "Scripts"],
   profiles: ["Owner", "Profiles"],
   "admin-games": ["Owner", "Game Catalog"],
@@ -125,6 +126,7 @@ export function handleSidebarJump(raw) {
   else if (q.includes("acc") || q.includes("fold") || q.includes("cook")) switchMainView("accounts");
   else if (q.includes("prox")) switchMainView("proxies");
   else if (q.includes("trad")) switchMainView("trade");
+  else if (q.includes("bill") || q.includes("top") || q.includes("bayar") || q.includes("qris") || q.includes("plan")) switchMainView("billing");
   else if (store.isOwner && q.includes("scr")) switchMainView("scripts");
   else if (store.isOwner && q.includes("prof")) switchMainView("profiles");
 }

@@ -4,6 +4,7 @@
 import { store } from "./state.js";
 import { updateBreadcrumb } from "./navigation.js";
 import { fetchAdminGames, fetchAdminUsersAndKeys } from "./auth.js";
+import { fetchBillingOverview } from "./billing.js";
 import { renderOverview, renderProfilePills } from "./dashboard.js";
 import { renderAll } from "./websocket.js";
 
@@ -36,6 +37,7 @@ export function initEventListeners() {
       updateBreadcrumb(btn.dataset.view);
       if (btn.dataset.view === "admin-users" && store.isOwner) fetchAdminUsersAndKeys();
       if (btn.dataset.view === "admin-games" && store.isOwner) fetchAdminGames();
+      if (btn.dataset.view === "billing") fetchBillingOverview(true);
       renderAll();
     });
   });

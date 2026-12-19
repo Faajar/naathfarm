@@ -85,7 +85,11 @@ def classify_issue_reason(last_error: str, activity: str = "") -> tuple[str, str
         for k in (
             "expired",
             "http 401",
-            "401",
+            "status 401",
+            "status: 401",
+            "code 401",
+            "error 401",
+            "401 unauthorized",
             "unauthorized",
             "did not authenticate this account session",
             "did not authenticate",
@@ -96,6 +100,16 @@ def classify_issue_reason(last_error: str, activity: str = "") -> tuple[str, str
         )
     ):
         return "expired", "Cookie Expired"
+    if any(
+        k in raw
+        for k in (
+            "connection-failed",
+            "connection-timeout",
+            "bytecode-range-negotiation-unavailable",
+            "capability-negotiation-missing",
+        )
+    ):
+        return "server", "Game Server UDP"
     if any(
         k in raw
         for k in (

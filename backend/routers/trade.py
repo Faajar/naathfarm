@@ -11,6 +11,7 @@ from backend.dependencies import (
     check_account_access,
     check_place_access,
     check_vault_access,
+    enforce_member_tab_quota,
     is_owner_only_place,
     require_user,
 )
@@ -101,6 +102,9 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -
     rec_id_set = set(rec_ids)
     uid_scope = user["id"] if int(user.get("id") or 0) > 0 else None
 
+    is_owner = bool(user.get("is_owner"))
+    own_accounts = db.list_accounts(user_id=uid_scope)
+
     sender_ids: list[int] = []
     if payload.sender_account_ids:
         for sid in payload.sender_account_ids:
@@ -122,7 +126,7 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -
                     for v in db.list_vaults(user_id=uid_scope)
                     if int(v.get("game_id") or 0) == int(matched_game["id"])
                 }
-        for a in db.list_accounts(user_id=uid_scope):
+        for a in own_accounts:
             if a["id"] in rec_id_set:
                 continue
             if payload.vault_id is not None and a.get("vault_id") != payload.vault_id:
@@ -137,9 +141,32 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -
             detail="Minimal 1 akun Sender (selain Banker yang dipilih) diperlukan.",
         )
 
+    effective_batch_size = max(1, min(10, int(payload.batch_size)))
+    max_total_active_senders: int | None = None
+    if not is_owner:
+        allowed_new = enforce_member_tab_quota(user, own_accounts, rec_id_set | set(sender_ids))
+        remaining_sender_slots = allowed_new - len(rec_ids)
+        if remaining_sender_slots <= 0:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Sisa kuota tab ({allowed_new}) tidak cukup untuk {len(rec_ids)} Banker + minimal 1 Sender.",
+            )
+        max_total_active_senders = remaining_sender_slots
+        effective_batch_size = min(effective_batch_size, remaining_sender_slots)
+        if payload.resume_farming and len(sender_ids) > remaining_sender_slots:
+            sender_ids = sender_ids[:remaining_sender_slots]
+
     farm_prof_id = payload.farm_profile_id
-    if farm_prof_id is None and payload.resume_farming:
-        profs = db.list_profiles()
+    if farm_prof_id is not None:
+        chosen_prof = db.get_profile(farm_prof_id)
+        if chosen_prof:
+            check_place_access(user, chosen_prof.get("place_id"))
+    elif payload.resume_farming:
+        profs = [
+            p
+            for p in db.list_profiles()
+            if is_owner or not is_owner_only_place(p.get("place_id"))
+        ]
         matched = next((p for p in profs if int(p.get("place_id") or 0) == int(payload.place_id)), None)
         if matched:
             farm_prof_id = matched["id"]
@@ -147,7 +174,6 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -
             farm_prof_id = profs[0]["id"]
 
     try:
-        is_owner = bool(user.get("is_owner"))
         return await rt.trade_hub.start_sweep(
             user_id=user["id"],
             receiver_account_ids=rec_ids,
@@ -156,7 +182,8 @@ async def start_trade_sweep(payload: TradeSweepStartPayload, request: Request) -
             place_id=payload.place_id,
             farm_profile_id=farm_prof_id,
             filters=payload.filters,
-            batch_size=payload.batch_size,
+            batch_size=effective_batch_size,
+            max_total_active_senders=max_total_active_senders,
             manual_job_id=payload.manual_job_id,
             resume_farming=payload.resume_farming,
             receiver_script_id=payload.receiver_script_id if is_owner else None,

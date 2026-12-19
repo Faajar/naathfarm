@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from backend.dependencies import check_vault_access, require_owner, require_user
 from backend.runtime import get_runtime
 from backend.schemas.proxies import (
+    CaptchaSolverPayload,
     PremiumFallbackPayload,
     PremiumGatewayPayload,
     PremiumTopupPayload,
@@ -16,11 +17,14 @@ from backend.schemas.proxies import (
     ProxySpreadRequest,
     ProxyTestRequest,
     ProxyToggle,
+    SmartRegionSelectPayload,
     UrConnectPayload,
     UrProvisionPayload,
 )
 from backend.services.proxy_service import (
+    get_captcha_config,
     normalize_proxy_line,
+    save_captcha_config,
     save_gateway_config,
     sync_urnetwork_token,
     test_gateway_config,
@@ -396,14 +400,47 @@ async def delete_smart_gateway_api(request: Request) -> dict[str, Any]:
     return {"ok": True}
 
 
+# ---------- Roblox captchav2 Solver Routes (Owner Only) ----------
+
+
+@router.post("/api/captcha-solver/config")
+async def save_captcha_solver_api(
+    payload: CaptchaSolverPayload, request: Request
+) -> dict[str, Any]:
+    rt = get_runtime()
+    require_owner(request)
+    res = save_captcha_config(payload)
+    state = "AKTIF" if res["meta"]["enabled"] else "NONAKTIF"
+    rt.fleet.push_event(
+        "success",
+        f"[Owner] Captcha solver captchav2 {state} (backend '{res['meta']['backend']}').",
+    )
+    return res
+
+
+@router.get("/api/captcha-solver/config")
+async def get_captcha_solver_api(request: Request) -> dict[str, Any]:
+    require_owner(request)
+    return get_captcha_config()
+
+
+@router.delete("/api/captcha-solver/config")
+async def delete_captcha_solver_api(request: Request) -> dict[str, Any]:
+    rt = get_runtime()
+    require_owner(request)
+    db.delete_provider_config("captcha_solver")
+    rt.fleet.push_event("info", "[Owner] Konfigurasi captcha solver dihapus.")
+    return {"ok": True}
+
+
 @router.post("/api/smart-proxy/select-region")
-async def select_smart_region_api(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+async def select_smart_region_api(payload: SmartRegionSelectPayload, request: Request) -> dict[str, Any]:
     """Allow any user to pick Auto or specific Country/Region(s) for their own folder(s) on Smart Proxy."""
     user = require_user(request)
     uid = user["id"] if user["id"] > 0 else None
-    vault_id = payload.get("vault_id")
-    mode = "countries" if payload.get("mode") == "countries" else "smart"
-    raw_cc = payload.get("countries") or []
+    vault_id = payload.vault_id
+    mode = "countries" if payload.mode == "countries" else "smart"
+    raw_cc = payload.countries or []
     countries = [str(c).strip().upper() for c in raw_cc if str(c).strip()][:12]
     if mode == "countries" and not countries:
         mode = "smart"

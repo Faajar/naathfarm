@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL DEFAULT 'member',
     max_tabs INTEGER NOT NULL DEFAULT 0,
     expires_at REAL,
+    balance_idr INTEGER NOT NULL DEFAULT 0,
     is_banned INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
@@ -174,6 +175,71 @@ CREATE TABLE IF NOT EXISTS vault_game_settings (
     FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS fleet_remote_tabs (
+    account_id INTEGER PRIMARY KEY,
+    node_name TEXT NOT NULL,
+    profile_id INTEGER,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS billing_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    tabs INTEGER NOT NULL DEFAULT 10,
+    duration_days INTEGER NOT NULL DEFAULT 7,
+    price_idr INTEGER NOT NULL DEFAULT 25000,
+    promo_price_idr INTEGER NOT NULL DEFAULT 0,
+    badge TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS billing_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_code TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL,
+    plan_id INTEGER,
+    order_kind TEXT NOT NULL DEFAULT 'plan',
+    plan_name TEXT NOT NULL,
+    tabs INTEGER NOT NULL,
+    duration_days INTEGER NOT NULL,
+    apply_mode TEXT NOT NULL DEFAULT 'auto',
+    base_amount INTEGER NOT NULL,
+    unique_code INTEGER NOT NULL DEFAULT 0,
+    total_amount INTEGER NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'qris_manual',
+    status TEXT NOT NULL DEFAULT 'pending',
+    qris_payload TEXT NOT NULL DEFAULT '',
+    payer_name TEXT NOT NULL DEFAULT '',
+    payer_note TEXT NOT NULL DEFAULT '',
+    external_ref TEXT NOT NULL DEFAULT '',
+    paid_via TEXT NOT NULL DEFAULT '',
+    verified_note TEXT NOT NULL DEFAULT '',
+    expires_at REAL NOT NULL,
+    paid_at REAL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (plan_id) REFERENCES billing_plans(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS balance_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    delta_idr INTEGER NOT NULL,
+    balance_after INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    ref_code TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 """
 
 
@@ -183,6 +249,9 @@ CREATE INDEX IF NOT EXISTS idx_accounts_vault_status ON accounts(vault_id, statu
 CREATE INDEX IF NOT EXISTS idx_accounts_assigned_proxy ON accounts(assigned_proxy_id);
 CREATE INDEX IF NOT EXISTS idx_vaults_game_id ON vaults(game_id);
 CREATE INDEX IF NOT EXISTS idx_proxies_pool_user ON proxies(pool_type, user_id);
+CREATE INDEX IF NOT EXISTS idx_billing_orders_user_status ON billing_orders(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_billing_orders_status_amount ON billing_orders(status, total_amount);
+CREATE INDEX IF NOT EXISTS idx_balance_ledger_user ON balance_ledger(user_id, id DESC);
 """
 
 

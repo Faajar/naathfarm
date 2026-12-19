@@ -69,6 +69,7 @@ def serialize_user_row(row: sqlite3.Row | None, *, now: float | None = None) -> 
         return None
     d = dict(row)
     d["email"] = d.get("email") or ""
+    d["balance_idr"] = int(d.get("balance_idr") or 0)
     d["is_banned"] = bool(d.get("is_banned", 0))
     d["is_owner"] = d.get("role") == "owner"
     exp = d.get("expires_at")

@@ -3,7 +3,7 @@
  */
 import { registerHooks } from "./state.js";
 import { loadAplSpriteManifest } from "./games/apl.js";
-import { bootstrapAuth } from "./auth.js";
+import { bootstrapAuth, fetchAdminUsersAndKeys } from "./auth.js";
 import { initEventListeners } from "./events.js";
 import { registerWindowBindings } from "./bindings.js";
 import { renderVault, restartAccount, startVaultFleet, stopAccount, syncBulkSelectionUI } from "./accounts.js";
@@ -18,6 +18,7 @@ function bootstrapApp() {
   // Wire cross-feature hooks once before UI boot (preserves acyclic module graph)
   registerHooks({
     connectWS,
+    fetchAdminUsersAndKeys,
     refreshOnce,
     renderAll,
     renderProxies,

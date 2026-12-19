@@ -56,6 +56,8 @@ SAFE_KEEP_FEATURES = frozenset(
         "keepSummonedSecretInBag",
         "auctionSkipUpgradedGear",
         "auctionSkipShinyPets",
+        "ctIncludeGiantAsMutated",
+        "ctKeepMutatedFruits",
     }
 )
 
@@ -126,9 +128,18 @@ DEFAULT_GAME_SETTINGS: dict[str, dict[str, Any]] = {
         "ctAutoEquipBestPets": False,
         "ctAutoTutorial": False,
         "ctAutoChop": False,
+        "ctAutoCollectMutated": False,
+        "ctAutoCollectBestFruit": False,
+        "ctAutoCollectFruits": False,
+        "ctIncludeGiantAsMutated": True,
+        "ctKeepMutatedFruits": True,
+        "ctAutoFeedIncubator": False,
+        "ctAutoHatchEggs": False,
+        "ctAutoTrain": False,
         "ctAutoBuyAxe": False,
         "ctAutoBuyMounts": False,
         "ctAutoUpgradeGarden": False,
+        "ctAutoUpgradeTrain": False,
     },
     "options": {
         "mode": "Auto Balanced",
@@ -164,6 +175,8 @@ DEFAULT_GAME_SETTINGS: dict[str, dict[str, Any]] = {
         "auctionDuration": "1h",
         "auctionPriceMode": "Custom Fixed Price",
         "ctPrimaryMetric": "Coins / Cash",
+        "ctFruitPriority": "Mutated First -> Best Fruit",
+        "ctMutatedFruitFilter": "",
         "ctRedeemCodes": "",
     },
     "tuning": {
@@ -190,5 +203,7 @@ DEFAULT_GAME_SETTINGS: dict[str, dict[str, Any]] = {
         "ctTimePointsReserve": 0,
         "ctCashReserve": 0,
         "ctActionIntervalSec": 30,
+        "ctFruitMaxWalkDist": 250,
+        "ctWalkSpeed": 0,
     },
 }

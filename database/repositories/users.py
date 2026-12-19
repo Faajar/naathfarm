@@ -102,7 +102,7 @@ def list_users_admin() -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT u.id, u.username, u.email, u.role, u.max_tabs, u.expires_at, u.is_banned, u.created_at,
+            SELECT u.id, u.username, u.email, u.role, u.max_tabs, u.expires_at, u.balance_idr, u.is_banned, u.created_at,
                    (SELECT COUNT(*) FROM vaults v WHERE v.user_id = u.id) AS vault_count,
                    (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id) AS total_accounts,
                    (SELECT COUNT(*) FROM accounts a WHERE a.user_id = u.id AND a.status IN ('running', 'joining', 'waiting')) AS active_tabs

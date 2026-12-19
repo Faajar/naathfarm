@@ -274,6 +274,7 @@ export function detectActiveGsPreset() {
     if (mode === "ChopTree AFK Light") return "ct_afk_light";
     if (mode === "ChopTree Full TrackStats") return "ct_full_track";
     if (mode === "ChopTree AFK + Claims") return "ct_afk_claims";
+    if (mode === "ChopTree Tutorial + AFK") return "ct_tutorial_afk";
     if (mode === "ChopTree Auto-Farm") return "ct_autofarm";
     const defs = getGsDefaults();
     const feats = { ...(defs.features || {}), ...(store.gsDraft.features || {}) };

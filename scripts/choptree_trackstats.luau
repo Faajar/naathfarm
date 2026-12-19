@@ -64,13 +64,26 @@ local function readSettings()
         autoEquipBestPets = boolOpt(feats, "ctAutoEquipBestPets", false),
         autoTutorial = boolOpt(feats, "ctAutoTutorial", false),
         autoChop = boolOpt(feats, "ctAutoChop", false),
+        autoCollectMutated = boolOpt(feats, "ctAutoCollectMutated", false),
+        autoCollectBestFruit = boolOpt(feats, "ctAutoCollectBestFruit", false),
+        autoCollectFruits = boolOpt(feats, "ctAutoCollectFruits", false),
+        includeGiantAsMutated = boolOpt(feats, "ctIncludeGiantAsMutated", true),
+        keepMutatedFruits = boolOpt(feats, "ctKeepMutatedFruits", true),
+        autoFeedIncubator = boolOpt(feats, "ctAutoFeedIncubator", false),
+        autoHatchEggs = boolOpt(feats, "ctAutoHatchEggs", false),
+        autoTrain = boolOpt(feats, "ctAutoTrain", false),
         autoBuyAxe = boolOpt(feats, "ctAutoBuyAxe", false),
         autoBuyMounts = boolOpt(feats, "ctAutoBuyMounts", false),
         autoUpgradeGarden = boolOpt(feats, "ctAutoUpgradeGarden", false),
+        autoUpgradeTrain = boolOpt(feats, "ctAutoUpgradeTrain", false),
+        fruitPriority = tostring(opts.ctFruitPriority or "Mutated First -> Best Fruit"),
+        mutatedFruitFilter = tostring(opts.ctMutatedFruitFilter or ""),
         redeemCodes = tostring(opts.ctRedeemCodes or ""),
         timePointsReserve = numOpt(tune, "ctTimePointsReserve", 0, 0, 1000000),
         cashReserve = numOpt(tune, "ctCashReserve", 0, 0, 1000000000000),
         actionIntervalSec = numOpt(tune, "ctActionIntervalSec", 30, 5, 300),
+        fruitMaxWalkDist = numOpt(tune, "ctFruitMaxWalkDist", 250, 30, 800),
+        walkSpeed = numOpt(tune, "ctWalkSpeed", 0, 0, 120),
     }
 end
 
@@ -400,13 +413,15 @@ local function getEggModule(modName)
     if cachedModules[modName] ~= nil then
         return cachedModules[modName] or nil
     end
-    local eg = RS:FindFirstChild("EggGame")
-    local mod = eg and eg:FindFirstChild(modName)
-    if mod and mod:IsA("ModuleScript") then
-        local ok, data = pcall(require, mod)
-        if ok and type(data) == "table" then
-            cachedModules[modName] = data
-            return data
+    for _, folderName in ipairs({ "EggGame", "Shared" }) do
+        local parentFolder = RS:FindFirstChild(folderName)
+        local mod = parentFolder and parentFolder:FindFirstChild(modName)
+        if mod and mod:IsA("ModuleScript") then
+            local ok, data = pcall(require, mod)
+            if ok and type(data) == "table" then
+                cachedModules[modName] = data
+                return data
+            end
         end
     end
     cachedModules[modName] = false
@@ -430,8 +445,76 @@ local autoState = {
     tutRunning = false,
     tutFailed = false,
     tutStatus = "",
+    walkActivity = "",
     freeGiftAttempted = false,
+    settingsDirty = false,
+    origWalkSpeed = nil,
+    walkSpeedApplied = false,
 }
+
+local function applyCustomWalkSpeed(cfg)
+    if not lp then lp = Players.LocalPlayer end
+    local char = lp and lp.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local targetSpd = tonumber(cfg and cfg.walkSpeed) or 0
+    if targetSpd > 0 then
+        if autoState.origWalkSpeed == nil then
+            local okS, curS = pcall(function() return hum.WalkSpeed end)
+            autoState.origWalkSpeed = (okS and tonumber(curS) and curS > 0) and curS or 16
+        end
+        pcall(function() hum.WalkSpeed = targetSpd end)
+        autoState.walkSpeedApplied = true
+    elseif autoState.walkSpeedApplied then
+        local restore = tonumber(autoState.origWalkSpeed) or 16
+        pcall(function() hum.WalkSpeed = restore end)
+        autoState.walkSpeedApplied = false
+    end
+end
+
+-- Zero-restart live hot-reload hook invoked by NaathFarm live bridge when Game Settings change
+_G.__NAATH_APPLY_SETTINGS = function()
+    if not running then return end
+    autoState.settingsDirty = true
+    autoState.lastSweepAt = 0
+    autoState.lastShopAttemptAt = 0
+    local cfgNow = readSettings()
+    if cfgNow.autoTutorial then
+        autoState.tutFailed = false
+    end
+    applyCustomWalkSpeed(cfgNow)
+    print("[LOG] [CT_AUTO] Applied Game Settings LIVE (zero restart)")
+end
+
+local function readLiveBalances(pCoinsIn, coinsIn)
+    local pBal = tonumber(pCoinsIn) or 0
+    local cBal = tonumber(coinsIn) or 0
+    if not lp then return pBal, cBal end
+    if pBal <= 0 then
+        local attrTp = parseNum(lp:GetAttribute("TimePoints"))
+        if attrTp and attrTp > 0 then
+            pBal = attrTp
+        end
+    end
+    if cBal <= 0 then
+        local ls = lp:FindFirstChild("leaderstats")
+        local cashVal = ls and (ls:FindFirstChild("Cash") or ls:FindFirstChild("Coins"))
+        if cashVal and cashVal:IsA("ValueBase") then
+            local okV, rawV = pcall(function() return cashVal.Value end)
+            local parsed = okV and parseNum(rawV) or nil
+            if parsed and parsed > 0 then
+                cBal = parsed
+            end
+        end
+        if cBal <= 0 then
+            local attrC = parseNum(lp:GetAttribute("Cash")) or parseNum(lp:GetAttribute("Coins"))
+            if attrC and attrC > 0 then
+                cBal = attrC
+            end
+        end
+    end
+    return pBal, cBal
+end
 
 local function hasAnyAutoEnabled(cfg)
     return cfg.autoDaily
@@ -441,9 +524,16 @@ local function hasAnyAutoEnabled(cfg)
         or cfg.autoEquipBestPets
         or cfg.autoTutorial
         or cfg.autoChop
+        or cfg.autoCollectMutated
+        or cfg.autoCollectBestFruit
+        or cfg.autoCollectFruits
+        or cfg.autoFeedIncubator
+        or cfg.autoHatchEggs
+        or cfg.autoTrain
         or cfg.autoBuyAxe
         or cfg.autoBuyMounts
         or cfg.autoUpgradeGarden
+        or cfg.autoUpgradeTrain
         or #(cfg.redeemCodes:gsub("%s+", "")) > 0
 end
 
@@ -526,8 +616,10 @@ local function runMaintenanceSweep(cfg, pCoins, coins)
     end
 
     -- 7) Opt-In Auto-Shop Actions (throttled >= 30s, strictly respecting Currency Reserves!)
-    if (cfg.autoBuyAxe or cfg.autoBuyMounts or cfg.autoUpgradeGarden) and (now - autoState.lastShopAttemptAt >= 30) then
+    if (cfg.autoBuyAxe or cfg.autoBuyMounts or cfg.autoUpgradeGarden or cfg.autoUpgradeTrain) and (now - autoState.lastShopAttemptAt >= 30) then
         autoState.lastShopAttemptAt = now
+        -- Decouple shop balances from TrackStats display toggles so Auto-Shop still works if display is hidden
+        pCoins, coins = readLiveBalances(pCoins, coins)
 
         -- 7a) Auto-Buy Next Axe (spends TimePoints P above ctTimePointsReserve)
         if cfg.autoBuyAxe then
@@ -537,7 +629,7 @@ local function runMaintenanceSweep(cfg, pCoins, coins)
             if type(axesList) == "table" and rf and rf:IsA("RemoteFunction") then
                 local curLv = math.max(0, math.floor(tonumber(lp:GetAttribute("AxeLevel")) or 0))
                 local nextIdx = curLv + 1
-                local nextAxe = axesList[nextIdx]
+                local nextAxe = (nextIdx >= 1 and nextIdx <= #axesList) and axesList[nextIdx] or nil
                 if type(nextAxe) == "table" then
                     local price = tonumber(nextAxe.Price) or 0
                     if price > 0 and (pCoins - price) >= cfg.timePointsReserve then
@@ -635,36 +727,365 @@ local function runMaintenanceSweep(cfg, pCoins, coins)
                     if candKind and candPrice and (coins - candPrice) >= cfg.cashReserve then
                         local okG, res = pcall(function() return rf:InvokeServer("Upgrade", candKind) end)
                         if okG and res ~= false then
+                            coins = coins - candPrice
                             print(string.format("[LOG] [CT_AUTO] Upgraded Garden %s (%s Cash)", candKind, fmtCompact(candPrice)))
                         end
                     end
                 end
             end
         end
+
+        -- 7d) Auto Upgrade Training Log (spends Cash above ctCashReserve via verified TrainUpgrade remote)
+        if cfg.autoUpgradeTrain and coins > cfg.cashReserve then
+            local tuRem = getEggRemote("TrainUpgrade")
+            if tuRem and tuRem:IsA("RemoteEvent") then
+                local okU = pcall(function() tuRem:FireServer() end)
+                if okU then
+                    print("[LOG] [CT_AUTO] Attempted Training Log upgrade")
+                end
+            end
+        end
     end
 end
 
-local function findStandingTree(hrpPos)
+local function getInstPos(inst)
+    if not inst then return nil end
+    if inst:IsA("Attachment") then
+        return inst.WorldPosition
+    elseif inst:IsA("BasePart") then
+        return inst.Position
+    elseif inst:IsA("Model") then
+        local ok, piv = pcall(function() return inst:GetPivot() end)
+        if ok and piv then return piv.Position end
+    end
+    local part = inst:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
+end
+
+local function horizDist(a, b)
+    if not a or not b then return math.huge end
+    local dx = a.X - b.X
+    local dz = a.Z - b.Z
+    return math.sqrt(dx * dx + dz * dz)
+end
+
+local MUTATION_TIERS = {
+    { key = "celestial", score = 560 },
+    { key = "void", score = 550 },
+    { key = "cosmic", score = 540 },
+    { key = "galactic", score = 530 },
+    { key = "divine", score = 520 },
+    { key = "glitch", score = 510 },
+    { key = "corrupted", score = 505 },
+    { key = "prismatic", score = 500 },
+    { key = "rainbow", score = 490 },
+    { key = "aurora", score = 460 },
+    { key = "starlight", score = 450 },
+    { key = "bloodmoon", score = 440 },
+    { key = "diamond", score = 420 },
+    { key = "crystal", score = 410 },
+    { key = "emerald", score = 400 },
+    { key = "ruby", score = 390 },
+    { key = "golden", score = 340 },
+    { key = "gold", score = 330 },
+    { key = "chocolate", score = 320 },
+    { key = "choco", score = 315 },
+    { key = "christmas", score = 310 },
+    { key = "festive", score = 305 },
+    { key = "candy", score = 300 },
+    { key = "plasma", score = 290 },
+    { key = "electric", score = 285 },
+    { key = "magma", score = 280 },
+    { key = "lava", score = 275 },
+    { key = "frozen", score = 260 },
+    { key = "frost", score = 255 },
+    { key = "ice", score = 250 },
+    { key = "neon", score = 240 },
+    { key = "shiny", score = 235 },
+    { key = "shadow", score = 230 },
+    { key = "toxic", score = 225 },
+    { key = "radioactive", score = 225 },
+    { key = "silver", score = 210 },
+    { key = "mutated", score = 200 },
+}
+
+local RARITY_RANK_MAP = {
+    common = 10,
+    uncommon = 20,
+    rare = 30,
+    epic = 40,
+    legendary = 50,
+    mythic = 60,
+    godly = 70,
+    divine = 80,
+    secret = 90,
+    celestial = 100,
+}
+
+local fruitConfigCache = nil
+local function getFruitConfigScore(fruitKey)
+    if not fruitKey or #fruitKey == 0 then return 0 end
+    if fruitConfigCache == nil then
+        fruitConfigCache = {}
+        local function indexTable(tbl)
+            if type(tbl) ~= "table" then return end
+            for idx, entry in ipairs(tbl) do
+                if type(entry) == "table" then
+                    local nm = entry.Key or entry.Name or entry.Id or entry.Fruit
+                    if nm then
+                        local v = tonumber(entry.Value or entry.Price or entry.Worth or entry.Power or entry.FeedValue or entry.Growth or entry.XP or entry.Tier)
+                        local sc = (v and v > 0) and v or (idx * 25)
+                        fruitConfigCache[string.lower(tostring(nm))] = sc
+                    end
+                elseif type(entry) == "string" then
+                    fruitConfigCache[string.lower(entry)] = idx * 25
+                end
+            end
+            for k, entry in pairs(tbl) do
+                if type(k) == "string" and type(entry) == "table" then
+                    local v = tonumber(entry.Value or entry.Price or entry.Worth or entry.Power or entry.FeedValue or entry.Growth or entry.XP or entry.Tier or entry.Order)
+                    if v and v > 0 then
+                        fruitConfigCache[string.lower(k)] = v
+                    end
+                    local nm = entry.Name or entry.Key
+                    if nm and v and v > 0 then
+                        fruitConfigCache[string.lower(tostring(nm))] = v
+                    end
+                end
+            end
+        end
+        local C = getEggModule("Config")
+        if type(C) == "table" then
+            indexTable(C.Fruits)
+            indexTable(C.Fruit)
+            indexTable(C.Trees)
+            if type(C.Fruits) == "table" then
+                indexTable(C.Fruits.List)
+                indexTable(C.Fruits.ByKey)
+            end
+        end
+        local F = getEggModule("Fruits")
+        if type(F) == "table" then
+            indexTable(F)
+            indexTable(F.List)
+            indexTable(F.byKey)
+            indexTable(F.ByKey)
+        end
+    end
+    return fruitConfigCache[string.lower(tostring(fruitKey))] or 0
+end
+
+local function matchesMutationFilter(filterStr, mutName, displayText, giantPct)
+    local cleaned = tostring(filterStr or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if #cleaned == 0 then return true end
+    local hay = string.lower(tostring(mutName or "") .. " " .. tostring(displayText or "") .. (giantPct > 0 and " giant" or ""))
+    for tok in string.gmatch(cleaned, "[^,;]+") do
+        local kw = string.lower(tok:gsub("^%s+", ""):gsub("%s+$", ""))
+        if #kw > 0 and string.find(hay, kw, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function inspectFruitMeta(inst, cfg)
+    local displayText = tostring(inst and inst.Name or "")
+    local pr = inst and inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if pr then
+        local ot = tostring(pr.ObjectText or "")
+        local at = tostring(pr.ActionText or "")
+        if #ot > 0 then displayText = ot end
+        if #at > 0 and not string.find(displayText, at, 1, true) then
+            displayText = displayText .. " " .. at
+        end
+    end
+    local lowText = string.lower(displayText)
+
+    -- 1. Mutation & Giant detection (authoritative attributes first, text fallback second)
+    local mutName = ""
+    local mutScore = 0
+    local giantPct = 0
+    local fruitKey = ""
+    local rarityText = ""
+    local numericVal = 0
+
+    local okA, attrs = pcall(function() return inst:GetAttributes() end)
+    if okA and type(attrs) == "table" then
+        for _, k in ipairs({ "Mutation", "Variant", "Mut", "MutationName", "Effect", "Special" }) do
+            local v = attrs[k]
+            if type(v) == "string" then
+                local trimmed = v:gsub("^%s+", ""):gsub("%s+$", "")
+                local lv = string.lower(trimmed)
+                if #trimmed > 0 and lv ~= "normal" and lv ~= "none" and lv ~= "default" then
+                    mutName = trimmed
+                    break
+                end
+            end
+        end
+        if #mutName == 0 then
+            for _, k in ipairs({ "IsMutated", "Mutated", "Rainbow", "Golden", "Gold", "Diamond", "Chocolate", "Frozen", "Cosmic", "Galactic", "Void", "Glitch", "Shiny" }) do
+                if attrs[k] == true then
+                    mutName = k
+                    break
+                end
+            end
+        end
+        for _, k in ipairs({ "Giant", "GiantBonus", "SizeBonus" }) do
+            local g = tonumber(attrs[k])
+            if g and g > giantPct then
+                giantPct = g
+            end
+        end
+        for _, k in ipairs({ "Fruit", "FruitType", "FruitKey", "FruitName", "TreeType", "Type", "ItemName" }) do
+            local v = attrs[k]
+            if type(v) == "string" and #v > 0 then
+                fruitKey = v
+                break
+            end
+        end
+        for _, k in ipairs({ "Rarity", "TierName", "Quality" }) do
+            local v = attrs[k]
+            if type(v) == "string" and #v > 0 then
+                rarityText = v
+                break
+            end
+        end
+        for _, k in ipairs({ "Value", "Worth", "Price", "FeedValue", "Feed", "Growth", "Power", "XP", "Tier", "RarityRank", "FruitTier", "Zone", "Level", "Weight", "Size", "Multiplier", "MaxHealth", "Health" }) do
+            local n = tonumber(attrs[k])
+            if n and n > 0 then
+                local weighted = n
+                if k == "Tier" or k == "RarityRank" or k == "FruitTier" or k == "Zone" then
+                    weighted = n * 1000
+                end
+                if weighted > numericVal then
+                    numericVal = weighted
+                end
+            end
+        end
+    end
+
+    if giantPct <= 0 then
+        local gMatch = string.match(lowText, "giant%s*%+?(%d+)%%?")
+        if gMatch then
+            giantPct = tonumber(gMatch) or 100
+        elseif string.find(lowText, "giant", 1, true) then
+            giantPct = 100
+        end
+    end
+
+    local mutLow = string.lower(mutName)
+    for _, spec in ipairs(MUTATION_TIERS) do
+        if (#mutLow > 0 and string.find(mutLow, spec.key, 1, true))
+            or (#mutName == 0 and string.find(lowText, spec.key, 1, true)) then
+            if #mutName == 0 then
+                mutName = spec.key
+            end
+            if spec.score > mutScore then
+                mutScore = spec.score
+            end
+            break
+        end
+    end
+    if #mutName > 0 and mutScore == 0 then
+        mutScore = 250
+    end
+    if giantPct > 0 then
+        mutScore = mutScore + math.min(250, math.floor(giantPct))
+    end
+
+    local includeGiant = (cfg == nil) or (cfg.includeGiantAsMutated ~= false)
+    local rawSpecial = (#mutName > 0) or (includeGiant and giantPct > 0)
+    local filterOk = (cfg == nil) or matchesMutationFilter(cfg.mutatedFruitFilter, mutName, displayText, giantPct)
+    local isMutated = rawSpecial and filterOk
+
+    -- 2. Base Fruit Quality Score (Config table + Numeric attributes + Rarity rank)
+    local cfgScore = getFruitConfigScore(fruitKey)
+    if cfgScore == 0 and #displayText > 0 then
+        cfgScore = getFruitConfigScore(displayText)
+    end
+    local rarRank = 0
+    local rarHay = string.lower(rarityText .. " " .. displayText)
+    for rKey, rVal in pairs(RARITY_RANK_MAP) do
+        if string.find(rarHay, rKey, 1, true) and rVal > rarRank then
+            rarRank = rVal
+        end
+    end
+    local baseScore = cfgScore
+    if numericVal > baseScore then baseScore = numericVal end
+    baseScore = baseScore + (rarRank * 100)
+    if baseScore <= 0 then
+        baseScore = 1
+    end
+
+    return {
+        isMutated = isMutated,
+        mutName = mutName,
+        mutScore = mutScore,
+        giantPct = giantPct,
+        baseScore = baseScore,
+        displayName = (#fruitKey > 0 and (#mutName > 0 and (mutName .. " " .. fruitKey) or fruitKey)) or displayText,
+    }
+end
+
+local function compareFruitCandidates(a, b, prioMode)
+    if not b then return true end
+    if prioMode == "Nearest" then
+        if math.abs(a.dist - b.dist) > 1.5 then return a.dist < b.dist end
+        if a.meta.isMutated ~= b.meta.isMutated then return a.meta.isMutated end
+        return a.meta.baseScore > b.meta.baseScore
+    elseif prioMode == "Best Fruit First -> Mutated" then
+        if a.meta.baseScore ~= b.meta.baseScore then return a.meta.baseScore > b.meta.baseScore end
+        if a.meta.isMutated ~= b.meta.isMutated then return a.meta.isMutated end
+        if a.meta.mutScore ~= b.meta.mutScore then return a.meta.mutScore > b.meta.mutScore end
+        return a.dist < b.dist
+    else
+        -- Default: "Mutated First -> Best Fruit" (and "Mutated Only")
+        if a.meta.isMutated ~= b.meta.isMutated then return a.meta.isMutated end
+        if a.meta.isMutated and a.meta.mutScore ~= b.meta.mutScore then
+            return a.meta.mutScore > b.meta.mutScore
+        end
+        if a.meta.baseScore ~= b.meta.baseScore then
+            return a.meta.baseScore > b.meta.baseScore
+        end
+        return a.dist < b.dist
+    end
+end
+
+local function findStandingTree(hrpPos, cfg)
     local ok, tagged = pcall(function() return CollectionService:GetTagged("FruitTree") end)
-    if not ok or type(tagged) ~= "table" then return nil end
-    local bestTree = nil
-    local bestDist = math.huge
+    if not ok or type(tagged) ~= "table" then return nil, math.huge, nil end
+    local myUid = lp and lp.UserId or 0
+    local maxDist = (cfg and cfg.fruitMaxWalkDist) or 250
+    local prioMode = (cfg and cfg.fruitPriority) or "Mutated First -> Best Fruit"
+    local best = nil
+    local fallbackNearest = nil
     for _, tree in ipairs(tagged) do
         if tree and tree.Parent then
             local st = tree:GetAttribute("State")
-            if st == nil or st == "Standing" then
+            local onlyFor = tree:GetAttribute("OnlyFor")
+            if (st == nil or st == "Standing") and (onlyFor == nil or onlyFor == myUid) then
                 local okP, piv = pcall(function() return tree:GetPivot() end)
                 if okP and piv then
-                    local d = (piv.Position - hrpPos).Magnitude
-                    if d < bestDist then
-                        bestDist = d
-                        bestTree = tree
+                    local d = horizDist(piv.Position, hrpPos)
+                    local meta = inspectFruitMeta(tree, cfg)
+                    local cand = { inst = tree, dist = d, meta = meta }
+                    if not fallbackNearest or d < fallbackNearest.dist then
+                        fallbackNearest = cand
+                    end
+                    if d <= maxDist then
+                        if compareFruitCandidates(cand, best, prioMode) then
+                            best = cand
+                        end
                     end
                 end
             end
         end
     end
-    return bestTree, bestDist
+    local chosen = best or fallbackNearest
+    if chosen then
+        return chosen.inst, chosen.dist, chosen.meta
+    end
+    return nil, math.huge, nil
 end
 
 local function ensureAxeEquipped(char)
@@ -693,7 +1114,188 @@ local function ensureAxeEquipped(char)
     return false
 end
 
--- Dedicated lightweight Walk-Only Auto-Tutorial & Auto-Chop worker (ZERO teleports — anti-ban safe!)
+local function triggerPromptSafe(pr)
+    if not pr or not pr:IsA("ProximityPrompt") then return false end
+    if type(fireproximityprompt) == "function" then
+        local ok = pcall(fireproximityprompt, pr)
+        if ok then return true end
+    end
+    local okB = pcall(function()
+        pr:InputHoldBegin()
+        task.wait(math.min(0.35, tonumber(pr.HoldDuration) or 0.15) + 0.05)
+        pr:InputHoldEnd()
+    end)
+    return okB
+end
+
+local function findMyPlot()
+    if not lp then return nil end
+    local plots = workspace:FindFirstChild("Plots")
+    if not plots then return nil end
+    local myUid = lp.UserId
+    local myPlotId = lp:GetAttribute("PlotId")
+    for _, p in ipairs(plots:GetChildren()) do
+        if p:GetAttribute("OwnerUserId") == myUid then
+            return p
+        end
+    end
+    if myPlotId ~= nil then
+        for _, p in ipairs(plots:GetChildren()) do
+            if tostring(p:GetAttribute("PlotId") or "") == tostring(myPlotId) or p.Name == tostring(myPlotId) then
+                return p
+            end
+        end
+    end
+    return nil
+end
+
+local lastFruitLogInst = nil
+local lastFruitLogAt = 0
+
+local function findPriorityGroundFruit(hrpPos, cfg)
+    if not lp or not hrpPos then return nil, math.huge, nil end
+    local gf = workspace:FindFirstChild("GroundFruits")
+    if not gf then return nil, math.huge, nil end
+    local myUid = lp.UserId
+    local maxDist = (cfg and cfg.fruitMaxWalkDist) or 250
+    local prioMode = (cfg and cfg.fruitPriority) or "Mutated First -> Best Fruit"
+    local wantMutated = (cfg.autoCollectMutated or cfg.autoCollectBestFruit or cfg.autoCollectFruits)
+    local wantNormal = (prioMode ~= "Mutated Only") and (cfg.autoCollectBestFruit or cfg.autoCollectFruits)
+    local best = nil
+    for _, ch in ipairs(gf:GetChildren()) do
+        if ch and ch.Parent then
+            local onlyFor = ch:GetAttribute("OnlyFor")
+            local ownerId = ch:GetAttribute("OwnerUserId")
+            -- Allow own drops OR unowned public ground drops; NEVER touch another player's private/tutorial drop
+            local allowedOwner = (onlyFor == nil or onlyFor == myUid) and (ownerId == nil or ownerId == myUid)
+            if allowedOwner then
+                local pos = getInstPos(ch)
+                if pos then
+                    local d = horizDist(pos, hrpPos)
+                    if d <= maxDist then
+                        local meta = inspectFruitMeta(ch, cfg)
+                        local eligible = (meta.isMutated and wantMutated) or ((not meta.isMutated) and wantNormal)
+                        if eligible then
+                            local cand = { inst = ch, dist = d, meta = meta }
+                            if compareFruitCandidates(cand, best, prioMode) then
+                                best = cand
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        local now = os.clock()
+        if best.inst ~= lastFruitLogInst or (now - lastFruitLogAt) >= 8 then
+            lastFruitLogInst = best.inst
+            lastFruitLogAt = now
+            print(string.format(
+                "[LOG] [CT_FRUIT] Target: %s (mut=%s, giant=%d%%, score=%d, dist=%.1fst, prio=%s)",
+                tostring(best.meta.displayName),
+                #best.meta.mutName > 0 and best.meta.mutName or "none",
+                best.meta.giantPct,
+                best.meta.baseScore,
+                best.dist,
+                prioMode
+            ))
+        end
+        return best.inst, best.dist, best.meta
+    end
+    return nil, math.huge, nil
+end
+
+local function findFruitToolInInventory(cfg)
+    if not lp then return nil end
+    local keepMut = (cfg == nil) or (cfg.keepMutatedFruits ~= false)
+    for _, container in ipairs({ lp.Character, lp:FindFirstChild("Backpack") }) do
+        if container then
+            for _, ch in ipairs(container:GetChildren()) do
+                if ch:IsA("Tool") and ch:GetAttribute("Fruit") ~= nil then
+                    if not keepMut then
+                        return ch
+                    end
+                    local meta = inspectFruitMeta(ch, cfg)
+                    if not meta.isMutated then
+                        return ch
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function findPlotEggPrompt(plot)
+    if not plot then return nil end
+    local incs = plot:FindFirstChild("Incubators")
+    local inc1 = incs and incs:FindFirstChild("Incubator1")
+    local cp = inc1 and inc1:FindFirstChild("ControlPanel")
+    local att = cp and cp:FindFirstChild("PromptAttachment")
+    local pr = att and att:FindFirstChild("EggPrompt")
+    if pr and pr:IsA("ProximityPrompt") then return pr end
+    for _, d in ipairs(plot:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Name == "EggPrompt" then
+            return d
+        end
+    end
+    return nil
+end
+
+local function findReadyPenEgg(plot)
+    if not plot or not lp then return nil end
+    local eggsFolder = plot:FindFirstChild("Eggs")
+    if not eggsFolder then return nil end
+    local myUid = lp.UserId
+    for _, ch in ipairs(eggsFolder:GetChildren()) do
+        if ch:IsA("Model") and ch:GetAttribute("Ready") == true then
+            local ownerId = ch:GetAttribute("OwnerUserId")
+            if ownerId == nil or ownerId == myUid then
+                return ch
+            end
+        end
+    end
+    return nil
+end
+
+local function getPlotTrainingSpot(plot)
+    if not plot then return nil, nil end
+    local base = plot:FindFirstChild("Base")
+    local tr = base and base:FindFirstChild("Training")
+    if not tr then return nil, nil end
+    local spot = tr:FindFirstChild("TrainingSpot") or tr:FindFirstChild("TrainingPad")
+    return tr, getInstPos(spot) or getInstPos(tr)
+end
+
+local walkStallPos = nil
+local walkStallSince = 0
+local function walkStepToward(char, hrp, hum, targetPos, stopDist)
+    if not hrp or not hum or not targetPos then return false end
+    local curPos = hrp.Position
+    local d = horizDist(curPos, targetPos)
+    if d <= (stopDist or 6.5) then
+        walkStallPos = nil
+        return true
+    end
+    local dx = targetPos.X - curPos.X
+    local dz = targetPos.Z - curPos.Z
+    local stepLen = math.min(24, math.max(1, d - (stopDist or 6.5) * 0.5))
+    local scale = stepLen / math.max(d, 0.01)
+    local waypoint = Vector3.new(curPos.X + dx * scale, targetPos.Y, curPos.Z + dz * scale)
+    pcall(function() hum:MoveTo(waypoint) end)
+    local now = os.clock()
+    if walkStallPos == nil or horizDist(curPos, walkStallPos) >= 1.2 then
+        walkStallPos = curPos
+        walkStallSince = now
+    elseif (now - walkStallSince) >= 2.2 then
+        pcall(function() hum.Jump = true end)
+        walkStallSince = now
+    end
+    return false
+end
+
+-- Dedicated lightweight Walk-Only Gameplay worker (ZERO teleports — anti-ban safe!)
 task.spawn(function()
     task.wait(5)
     while running do
@@ -731,36 +1333,136 @@ task.spawn(function()
                 autoState.tutStatus = ""
             end
         end
-        if not cfg.autoChop then
-            task.wait(2)
+
+        local anyFruitCollect = cfg.autoCollectMutated or cfg.autoCollectBestFruit or cfg.autoCollectFruits
+        local anyWalk = cfg.autoFeedIncubator or anyFruitCollect or cfg.autoHatchEggs or cfg.autoChop or cfg.autoTrain
+        applyCustomWalkSpeed(cfg)
+        if not anyWalk then
+            autoState.walkActivity = ""
+            task.wait(1.5)
         else
+            local acted = false
             pcall(function()
                 if not lp then lp = Players.LocalPlayer end
                 local char = lp and lp.Character
                 local hrp = char and char:FindFirstChild("HumanoidRootPart")
                 local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local rem = getEggRemote("TreeChop")
-                if hrp and rem and rem:IsA("RemoteEvent") then
-                    ensureAxeEquipped(char)
-                    local tree, dist = findStandingTree(hrp.Position)
-                    if tree then
-                        if dist <= 11 then
-                            rem:FireServer(tree)
-                            autoState.chopsCount = autoState.chopsCount + 1
-                        elseif hum then
-                            local okP, piv = pcall(function() return tree:GetPivot() end)
-                            if okP and piv then
-                                local tPos = piv.Position
-                                local dir = Vector3.new(hrp.Position.X - tPos.X, 0, hrp.Position.Z - tPos.Z)
-                                local unit = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(1, 0, 0)
-                                local walkGoal = Vector3.new(tPos.X + unit.X * 5.5, tPos.Y, tPos.Z + unit.Z * 5.5)
-                                hum:MoveTo(walkGoal)
+                if not hrp or not hum then return end
+                local myPlot = findMyPlot()
+
+                -- Priority 1: Auto-Collect Priority Ground Fruits (Mutated First -> Best Fruit!)
+                -- Always checks mutated/priority ground drops BEFORE feeding/chopping so rare drops aren't missed!
+                if not acted and anyFruitCollect then
+                    local fruitInst, _, fruitMeta = findPriorityGroundFruit(hrp.Position, cfg)
+                    if fruitInst then
+                        local fPos = getInstPos(fruitInst)
+                        if fPos then
+                            acted = true
+                            local tag = (fruitMeta and fruitMeta.isMutated) and "Mutated" or "Best"
+                            local fname = fruitMeta and fruitMeta.displayName or "Fruit"
+                            autoState.walkActivity = "Collecting " .. tag .. ": " .. string.sub(tostring(fname), 1, 24)
+                            if walkStepToward(char, hrp, hum, fPos, 6.5) then
+                                local pr = fruitInst:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                if pr then triggerPromptSafe(pr) end
                             end
                         end
                     end
                 end
+
+                -- Priority 2: Auto-Feed Incubator when carrying a non-protected Fruit tool
+                if not acted and cfg.autoFeedIncubator then
+                    local fruitTool = findFruitToolInInventory(cfg)
+                    if fruitTool then
+                        local eggPr = findPlotEggPrompt(myPlot)
+                        local pPos = eggPr and getInstPos(eggPr.Parent)
+                        if pPos then
+                            acted = true
+                            autoState.walkActivity = "Auto-Feeding Incubator"
+                            if walkStepToward(char, hrp, hum, pPos, 6.5) then
+                                if fruitTool.Parent ~= char then
+                                    pcall(function() hum:EquipTool(fruitTool) end)
+                                end
+                                triggerPromptSafe(eggPr)
+                            end
+                        end
+                    end
+                end
+
+                -- Priority 3: Auto-Hatch Ready Pen Eggs
+                if not acted and cfg.autoHatchEggs then
+                    local readyEgg = findReadyPenEgg(myPlot)
+                    if readyEgg then
+                        local ePos = getInstPos(readyEgg)
+                        if ePos then
+                            acted = true
+                            autoState.walkActivity = "Auto-Hatching Eggs"
+                            if walkStepToward(char, hrp, hum, ePos, 6.5) then
+                                local pr = readyEgg:FindFirstChildWhichIsA("ProximityPrompt", true)
+                                if pr then triggerPromptSafe(pr) end
+                                local hatchRem = getEggRemote("HatchEgg")
+                                if hatchRem and hatchRem:IsA("RemoteEvent") then
+                                    pcall(function() hatchRem:FireServer(readyEgg) end)
+                                end
+                            end
+                        end
+                    end
+                end
+
+                -- Priority 4: Auto-Chop Standing Trees (follows same Fruit & Tree Priority!)
+                if not acted and cfg.autoChop then
+                    local rem = getEggRemote("TreeChop")
+                    if rem and rem:IsA("RemoteEvent") then
+                        local tree, dist, treeMeta = findStandingTree(hrp.Position, cfg)
+                        if tree then
+                            acted = true
+                            if treeMeta and treeMeta.isMutated then
+                                autoState.walkActivity = "Chopping Mutated Tree"
+                            else
+                                autoState.walkActivity = "Auto-Chopping Trees"
+                            end
+                            ensureAxeEquipped(char)
+                            if dist <= 11 then
+                                rem:FireServer(tree)
+                                autoState.chopsCount = autoState.chopsCount + 1
+                            else
+                                local okP, piv = pcall(function() return tree:GetPivot() end)
+                                if okP and piv then
+                                    local tPos = piv.Position
+                                    local dir = Vector3.new(hrp.Position.X - tPos.X, 0, hrp.Position.Z - tPos.Z)
+                                    local unit = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(1, 0, 0)
+                                    local walkGoal = Vector3.new(tPos.X + unit.X * 5.5, tPos.Y, tPos.Z + unit.Z * 5.5)
+                                    walkStepToward(char, hrp, hum, walkGoal, 3.0)
+                                end
+                            end
+                        end
+                    end
+                end
+
+                -- Priority 5: Auto-Train Force on Plot Training Pad
+                if not acted and cfg.autoTrain then
+                    local trModel, trPos = getPlotTrainingSpot(myPlot)
+                    if trPos then
+                        acted = true
+                        autoState.walkActivity = "Auto-Training Force"
+                        if walkStepToward(char, hrp, hum, trPos, 5.5) then
+                            ensureAxeEquipped(char)
+                            local treeChopRem = getEggRemote("TreeChop")
+                            local trainHitRem = getEggRemote("TrainHit")
+                            if trModel and treeChopRem and treeChopRem:IsA("RemoteEvent") then
+                                pcall(function() treeChopRem:FireServer(trModel) end)
+                            end
+                            if trainHitRem and trainHitRem:IsA("RemoteEvent") then
+                                pcall(function() trainHitRem:FireServer() end)
+                            end
+                        end
+                    end
+                end
+
+                if not acted then
+                    autoState.walkActivity = ""
+                end
             end)
-            task.wait(0.6)
+            task.wait(acted and 0.55 or 1.2)
         end
     end
 end)
@@ -1099,8 +1801,12 @@ while running do
         elseif cfg.trackTimePoints and cfg.stallAlert and lastTpChangedAt ~= nil
             and (os.clock() - lastTpChangedAt) >= (cfg.stallAlertMin * 60) then
             activity = "TimePoints Stalled!"
+        elseif #autoState.walkActivity > 0 then
+            activity = autoState.walkActivity
         elseif cfg.autoChop then
             activity = "Auto-Chopping Trees"
+        elseif cfg.autoTrain then
+            activity = "Auto-Training Force"
         elseif hasAnyAutoEnabled(cfg) then
             activity = "Auto-Claims + AFK"
         end
@@ -1129,9 +1835,10 @@ while running do
 
         emit(primary, secondary, activity, extra)
     end
+    autoState.settingsDirty = false
     local waitSec = cfg.reportIntervalSec or 10
     for _ = 1, waitSec do
-        if not running then break end
+        if not running or autoState.settingsDirty then break end
         task.wait(1)
     end
 end

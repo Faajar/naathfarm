@@ -24,7 +24,10 @@ export function getIssueMeta(a) {
   const code = a.issue_code || "error";
   const label = a.issue_label || "Issue";
   const cls = code && code !== "error" ? `issue issue-${code}` : "issue";
-  const hint = ISSUE_HINT[code] || ISSUE_HINT.error;
+  let hint = ISSUE_HINT[code] || ISSUE_HINT.error;
+  if (code === "server" && (label === "Game Server UDP" || /connection-(failed|timeout)|capability-negotiation|bytecode-range/i.test(a.last_error || ""))) {
+    hint = "Game server UDP/QUIC handshake failed — retry, check region/network, or binary version";
+  }
   return { code, label, cls, hint };
 }
 

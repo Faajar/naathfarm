@@ -34,11 +34,16 @@ def _run_column_migrations(conn: sqlite3.Connection) -> None:
     if "enabled" not in _table_columns(conn, "games"):
         conn.execute("ALTER TABLE games ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
 
-    if "email" not in _table_columns(conn, "users"):
+    user_cols = _table_columns(conn, "users")
+    if "email" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+    if "balance_idr" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN balance_idr INTEGER NOT NULL DEFAULT 0")
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(LOWER(email)) WHERE email != ''"
     )
+    if "order_kind" not in _table_columns(conn, "billing_orders"):
+        conn.execute("ALTER TABLE billing_orders ADD COLUMN order_kind TEXT NOT NULL DEFAULT 'plan'")
 
     vault_cols = _table_columns(conn, "vaults")
     if "proxy_mode" not in vault_cols:
@@ -219,6 +224,64 @@ def _seed_defaults(conn: sqlite3.Connection) -> None:
                 1,
                 now,
             ),
+        )
+
+    if conn.execute("SELECT COUNT(*) FROM billing_plans").fetchone()[0] == 0:
+        starter_plans = (
+            (
+                "starter-7d",
+                "Starter 10 Tab (7 Hari)",
+                10,
+                7,
+                25000,
+                20000,
+                "PROMO AWAL",
+                "Paket hemat 10 tab paralel aktif 7 hari + Smart Proxy gratis.",
+                10,
+            ),
+            (
+                "pro-7d",
+                "Pro 20 Tab (7 Hari)",
+                20,
+                7,
+                50000,
+                40000,
+                "POPULER",
+                "20 tab paralel aktif 7 hari — cocok multi-folder & Auto-Trade.",
+                20,
+            ),
+            (
+                "scale-7d",
+                "Scale 50 Tab (7 Hari)",
+                50,
+                7,
+                120000,
+                95000,
+                "HEMAT",
+                "50 tab paralel aktif 7 hari untuk farming skala besar.",
+                30,
+            ),
+            (
+                "starter-30d",
+                "Starter 10 Tab (30 Hari)",
+                10,
+                30,
+                95000,
+                75000,
+                "BULANAN",
+                "10 tab aktif 30 hari penuh, jauh lebih hemat dari mingguan.",
+                40,
+            ),
+        )
+        conn.executemany(
+            """
+            INSERT INTO billing_plans (
+                slug, name, tabs, duration_days, price_idr, promo_price_idr,
+                badge, description, sort_order, enabled, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """,
+            [(*row, now, now) for row in starter_plans],
         )
 
 

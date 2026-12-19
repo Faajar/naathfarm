@@ -17,7 +17,8 @@
   <link rel="stylesheet" href="/static/css/issues-and-gs-overrides.css?v=20261217i" />
   <link rel="stylesheet" href="/static/css/results-universal.css?v=20261217i" />
   <link rel="stylesheet" href="/static/css/modals-and-lanes.css?v=20261217i" />
-  <link rel="modulepreload" href="/static/js/main.js?v=20261217r1" />
+  <link rel="stylesheet" href="/static/css/billing.css?v=20261219a" />
+  <link rel="modulepreload" href="/static/js/main.js?v=20261219a" />
   <link rel="modulepreload" href="/static/js/state.js" />
   <link rel="modulepreload" href="/static/js/format.js" />
   <link rel="modulepreload" href="/static/js/api.js" />
@@ -160,6 +161,12 @@
           <span class="ws-sb-pill hidden" id="navTradePill" style="background:rgba(16,185,129,0.18);color:#34d399;border-color:rgba(16,185,129,0.35);">LIVE</span>
         </button>
 
+        <button class="nav-tab ws-sb-item" data-view="billing">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>Top-Up &amp; Plans</span>
+          <span class="ws-sb-pill hidden" id="navBillingBadge" style="background:rgba(16,185,129,0.2);color:#34d399;border-color:rgba(16,185,129,0.4);">0</span>
+        </button>
+
         <button class="nav-tab ws-sb-item nf-owner-nav hidden" data-view="scripts">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           <span>Scripts</span>
@@ -203,6 +210,17 @@
           <div class="ws-sb-meter-sub mono" id="sbResMeta">0 MB RAM · CPU 0%</div>
         </div>
 
+        <button type="button" class="nf-sb-balance" id="sbBalanceCard" onclick="switchMainView('billing')" title="Klik untuk Top-Up Saldo atau beli paket">
+          <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
+            <div style="text-align:left;min-width:0;">
+              <div class="nf-sb-bal-lbl">Balance</div>
+              <div class="mono nf-sb-bal-val" id="sbBalanceVal">Rp 0</div>
+            </div>
+          </div>
+          <span class="nf-sb-bal-plus">+ Top-Up</span>
+        </button>
+
         <button class="ws-sb-cta" id="sbPrimaryCta" onclick="handleSidebarPrimaryCta()">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           <span id="sbPrimaryCtaLabel">Manage Fleet</span>
@@ -230,6 +248,11 @@
         </div>
 
         <div class="ws-topbar-right">
+          <button class="ws-stat-pill pill-balance" id="topBalancePill" onclick="switchMainView('billing')" title="Balance tersedia — klik untuk Top-Up">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
+            <span class="mono" id="topBalanceVal">Rp 0</span>
+            <span class="nf-bal-add-dot">+</span>
+          </button>
           <button class="ws-stat-pill pill-green" onclick="switchMainView('overview')" title="Running tabs">
             <i class="ws-pill-dot green"></i>
             <span class="mono" id="topRunningCnt">0</span>
@@ -1082,8 +1105,8 @@
                 <input type="text" id="smartGwNameInput" placeholder="FlameProxies Residential (SOCKS5h)" />
               </div>
               <div class="field">
-                <label>Default Country / Region (<code>ID</code>, <code>ASIA</code>, <code>SG</code>, <code>US</code>)</label>
-                <input type="text" id="smartGwCountryInput" value="ID" maxlength="8" class="mono" />
+                <label>Default Country / Region (<code>ID</code>, <code>ASIA</code>, <code>EU</code>, <code>SG</code>, <code>US</code> · multi: <code>ASIA,EU</code>)</label>
+                <input type="text" id="smartGwCountryInput" value="ID" maxlength="32" class="mono" />
               </div>
             </div>
             <div class="field">
@@ -1105,6 +1128,45 @@
               </div>
               <div class="field" style="justify-content:flex-end;">
                 <button class="btn btn-cyan btn-sm" onclick="saveSmartGateway()" style="margin-top:auto;">Save Smart Gateway</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Owner-Only Roblox captchav2 Solver Config -->
+        <div class="card hidden" id="captchaSolverPanel" style="margin-bottom:18px;border-color:rgba(16,185,129,0.32);">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Captcha Solver &middot; Roblox captchav2 <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
+              <p class="card-subtitle" id="capSolverSub">Auto-solve challenge <strong>PerimeterX "press &amp; hold"</strong> pas fleet join game. Butuh proxy sticky &mdash; 1 IP exit buat join + solve (IP coherence).</p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-danger-ghost btn-sm" onclick="deleteCaptchaSolver()">Reset</button>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="field" style="flex-direction:row;align-items:center;gap:10px;">
+              <input type="checkbox" id="capEnabledInput" style="width:auto;margin:0;" />
+              <label for="capEnabledInput" style="margin:0;">Aktifkan auto-solve captchav2 &mdash; rove solve sendiri pas ketemu challenge</label>
+            </div>
+            <div class="field">
+              <label>RobloxSolver API Key (dienkripsi AES-256-GCM &middot; kosongkan kalau cuma ubah toggle)</label>
+              <input type="password" id="capApiKeyInput" class="mono" placeholder="rbs_live_..." autocomplete="off" />
+              <span class="muted-xs mono" id="capKeyStatus"></span>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>Backend</label>
+                <input type="text" id="capBackendInput" value="robloxsolver" maxlength="32" class="mono" />
+              </div>
+              <div class="field">
+                <label>Solver URL</label>
+                <input type="text" id="capSolverUrlInput" value="https://api.robloxsolver.com" maxlength="300" class="mono" />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field" style="justify-content:flex-end;">
+                <button class="btn btn-cyan btn-sm" onclick="saveCaptchaSolver()" style="margin-top:auto;">Simpan Captcha Solver</button>
               </div>
             </div>
           </div>
@@ -1259,8 +1321,8 @@
 
             <div class="form-row-4">
               <div class="field">
-                <label>Default Country</label>
-                <input type="text" id="premCountryInput" value="SG" maxlength="4" class="mono" />
+                <label>Default Country / Region</label>
+                <input type="text" id="premCountryInput" value="SG" maxlength="32" class="mono" />
               </div>
               <div class="field">
                 <label>Sticky TTL (menit)</label>
@@ -1318,7 +1380,7 @@
                 </div>
                 <div class="field">
                   <label>Country (optional)</label>
-                  <input type="text" id="importProxyCountry" placeholder="SG / US / ID" maxlength="4" class="mono" />
+                  <input type="text" id="importProxyCountry" placeholder="SG / EU / US / ID" maxlength="8" class="mono" />
                 </div>
               </div>
               <div class="field">
@@ -1760,6 +1822,449 @@
       </div>
     </section>
 
+    <!-- ==================== VIEW: TOP-UP & BILLING (QRIS) ==================== -->
+    <section id="view-billing" class="view">
+      <div class="ws-ts-header" style="margin-bottom:14px;">
+        <div>
+          <h1 class="ws-ts-title">Top-Up &amp; Plans</h1>
+          <p class="ws-ts-sub">Beli atau perpanjang kuota tab langsung via <strong>QRIS</strong> — otomatis aktif ke akun setelah terverifikasi.</p>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-ghost btn-sm" onclick="fetchBillingOverview()">Refresh</button>
+        </div>
+      </div>
+
+      <!-- Owner Sub-Tabs (hidden for Members) -->
+      <div class="ws-seg-tabs hidden" id="billingOwnerSubTabs" style="margin-bottom:16px;">
+        <button class="ws-seg-btn active" id="btnBillingSubShop" onclick="switchBillingSub('shop')">Storefront</button>
+        <button class="ws-seg-btn" id="btnBillingSubOrders" onclick="switchBillingSub('orders')">Orders &amp; Approval <span class="nf-owner-tag" style="margin-left:6px;">OWNER</span></button>
+        <button class="ws-seg-btn" id="btnBillingSubConfig" onclick="switchBillingSub('config')">QRIS &amp; Paket Settings <span class="nf-owner-tag" style="margin-left:6px;">OWNER</span></button>
+      </div>
+
+      <!-- SUB-VIEW 1: STOREFRONT + CUSTOM CALCULATOR + MY ORDERS -->
+      <div id="billingSubShop">
+        <div class="nf-billing-banner">
+          <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+            <div>
+              <div class="muted-xs">Saldo Akun (Balance)</div>
+              <div class="mono text-emerald" id="billingBalanceBig" style="font-size:22px;font-weight:900;line-height:1.2;">Rp 0</div>
+            </div>
+            <div style="width:1px;height:32px;background:var(--border);"></div>
+            <div id="billingQuotaBannerText" style="font-size:13px;">Memuat status paket...</div>
+          </div>
+          <div class="hidden" id="billingApplyModeWrap" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="muted-xs">Mode Aktivasi:</span>
+            <div class="pill-group" id="billingApplyModePills">
+              <button type="button" class="pill active" data-applymode="auto" onclick="setBillingApplyMode('auto')">Auto</button>
+              <button type="button" class="pill" data-applymode="extend" onclick="setBillingApplyMode('extend')">Perpanjang Hari</button>
+              <button type="button" class="pill" data-applymode="add_tabs" onclick="setBillingApplyMode('add_tabs')">Tambah Slot Tab</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="nf-sticky-banner hidden" id="billingNotReadyBanner" style="margin-bottom:16px;"></div>
+
+        <!-- Top-Up Custom Balance Card (Min Rp 20.000) -->
+        <div class="card" id="billingTopupCard" style="margin-bottom:18px;border-color:rgba(16,185,129,0.3);">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Top-Up Saldo (Balance Custom)</h2>
+              <p class="card-subtitle" id="billingTopupMinHint">Minimal top-up <strong>Rp 20.000</strong> via QRIS. Saldo bisa langsung dipakai beli / perpanjang paket secara instan.</p>
+            </div>
+          </div>
+          <div class="form-row-2" style="align-items:end;gap:14px;">
+            <div class="field">
+              <label>Nominal Top-Up (IDR · minimal Rp 20.000)</label>
+              <input type="number" id="billingTopupAmountInput" class="mono" min="20000" max="50000000" step="1000" value="20000" placeholder="20000" />
+              <div class="pill-group" id="billingTopupPresetPills" style="margin-top:6px;">
+                <button type="button" class="pill active" data-topupamt="20000" onclick="setTopupAmount(20000)">20rb</button>
+                <button type="button" class="pill" data-topupamt="50000" onclick="setTopupAmount(50000)">50rb</button>
+                <button type="button" class="pill" data-topupamt="100000" onclick="setTopupAmount(100000)">100rb</button>
+                <button type="button" class="pill" data-topupamt="200000" onclick="setTopupAmount(200000)">200rb</button>
+                <button type="button" class="pill" data-topupamt="500000" onclick="setTopupAmount(500000)">500rb</button>
+              </div>
+            </div>
+            <div class="field">
+              <button type="button" class="btn btn-cyan" id="btnCheckoutTopup" style="width:100%;justify-content:center;padding:11px 16px;" onclick="checkoutBillingTopup()">
+                Top-Up Saldo via QRIS
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Flexible Plans Grid -->
+        <div id="billingPlansGrid" class="nf-billing-plans-grid"></div>
+
+        <!-- Custom Tab Multiplier Calculator -->
+        <div class="card" id="billingCustomCalcCard" style="margin-bottom:18px;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Kalkulator Paket Custom (Kelipatan Tab)</h2>
+              <p class="card-subtitle">Atur jumlah tab &amp; durasi sesuai kebutuhan fleet kamu — harga dihitung otomatis.</p>
+            </div>
+          </div>
+          <div class="nf-calc-grid">
+            <div class="form-stack">
+              <div class="field">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <label>Jumlah Tab</label>
+                  <strong class="mono text-emerald" id="billingCalcTabsVal">10 Tabs</strong>
+                </div>
+                <input type="range" id="billingCalcTabsRange" min="10" max="500" step="10" value="10" oninput="updateCustomCalcUI()" />
+                <div class="pill-group" id="billingCalcPresetPills" style="margin-top:6px;">
+                  <button type="button" class="pill active" data-calctabs="10" onclick="updateCustomCalcUI(10, null)">10</button>
+                  <button type="button" class="pill" data-calctabs="20" onclick="updateCustomCalcUI(20, null)">20</button>
+                  <button type="button" class="pill" data-calctabs="30" onclick="updateCustomCalcUI(30, null)">30</button>
+                  <button type="button" class="pill" data-calctabs="50" onclick="updateCustomCalcUI(50, null)">50</button>
+                  <button type="button" class="pill" data-calctabs="100" onclick="updateCustomCalcUI(100, null)">100</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Durasi Aktif</label>
+                <div class="pill-group" id="billingCalcDaysPills">
+                  <button type="button" class="pill active" data-calcdays="7" onclick="updateCustomCalcUI(null, 7)">7 Hari</button>
+                  <button type="button" class="pill" data-calcdays="14" onclick="updateCustomCalcUI(null, 14)">14 Hari</button>
+                  <button type="button" class="pill" data-calcdays="30" onclick="updateCustomCalcUI(null, 30)">30 Hari (Hemat)</button>
+                </div>
+              </div>
+            </div>
+            <div class="nf-calc-summary">
+              <div>
+                <div class="muted-xs">Estimasi Harga</div>
+                <div class="nf-plan-price-row" style="margin-top:4px;">
+                  <span class="nf-plan-price mono text-emerald" id="billingCalcPriceVal">Rp 20.000</span>
+                  <span class="nf-plan-strike mono" id="billingCalcStrikeVal">Rp 25.000</span>
+                </div>
+                <div class="muted-xs mono" id="billingCalcBreakdown" style="margin-top:4px;">10 tabs · 7 hari</div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <button type="button" class="btn btn-cyan" style="width:100%;justify-content:center;" onclick="checkoutBillingCustom()">
+                  Checkout Custom via QRIS
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnPayCustomBalance" style="width:100%;justify-content:center;" onclick="payCustomWithBalance()">
+                  Bayar Instan Pakai Saldo
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- My Orders History -->
+        <div class="card table-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Riwayat Order Saya</h2>
+              <p class="card-subtitle">Klik <strong>Lihat QRIS</strong> untuk melanjutkan pembayaran order yang masih aktif.</p>
+            </div>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Paket</th>
+                  <th>Total Bayar</th>
+                  <th>Status</th>
+                  <th>Waktu</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="billingMyOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- My Balance Ledger -->
+        <div class="card table-card" style="margin-top:18px;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Mutasi Saldo (Balance Ledger)</h2>
+              <p class="card-subtitle">Catatan top-up saldo dan pembelian paket pakai saldo secara otomatis.</p>
+            </div>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Referensi</th>
+                  <th>Keterangan</th>
+                  <th>Perubahan</th>
+                  <th class="text-right">Saldo Akhir</th>
+                </tr>
+              </thead>
+              <tbody id="billingLedgerBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW 2: OWNER ORDERS & APPROVAL CONSOLE -->
+      <div id="billingSubOrders" class="hidden">
+        <div class="ws-kpi-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px;">
+          <div class="ws-kpi-card active">
+            <div class="ws-kpi-label">Pendapatan 24 Jam</div>
+            <div class="ws-kpi-val mono text-emerald" id="billKpiRev24">Rp 0</div>
+            <div class="ws-kpi-sub">order lunas 24 jam terakhir</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Pendapatan 7 Hari</div>
+            <div class="ws-kpi-val mono text-cyan" id="billKpiRev7d">Rp 0</div>
+            <div class="ws-kpi-sub">minggu berjalan</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Total Pendapatan</div>
+            <div class="ws-kpi-val mono" id="billKpiRevTotal">Rp 0</div>
+            <div class="ws-kpi-sub mono" id="billKpiPaidCnt">0 order lunas</div>
+          </div>
+          <div class="ws-kpi-card">
+            <div class="ws-kpi-label">Pending / Perlu Cek</div>
+            <div class="ws-kpi-val mono" id="billKpiPending">0</div>
+            <div class="ws-kpi-sub mono" id="billKpiAwaiting">0 klik sudah bayar</div>
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+            <div>
+              <h2 class="card-title">Daftar Order Masuk</h2>
+              <p class="card-subtitle">Order dengan webhook mutasi aktif otomatis jadi <strong>Lunas</strong>; klik <strong>Approve</strong> untuk verifikasi manual 1-klik.</p>
+            </div>
+            <div class="pill-group" id="billingOrderFilterPills">
+              <button type="button" class="pill active" data-billfilter="all" onclick="setBillingOrderFilter('all')">Semua</button>
+              <button type="button" class="pill" data-billfilter="awaiting_confirm" onclick="setBillingOrderFilter('awaiting_confirm')">Perlu Cek</button>
+              <button type="button" class="pill" data-billfilter="pending" onclick="setBillingOrderFilter('pending')">Pending</button>
+              <button type="button" class="pill" data-billfilter="paid" onclick="setBillingOrderFilter('paid')">Lunas</button>
+              <button type="button" class="pill" data-billfilter="expired" onclick="setBillingOrderFilter('expired')">Expired</button>
+            </div>
+          </div>
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Buyer</th>
+                  <th>Paket</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>Catatan</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="billingAdminOrdersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-VIEW 3: OWNER QRIS, AUTO-MUTASI WEBHOOK & CATALOG CONFIG -->
+      <div id="billingSubConfig" class="hidden">
+        <!-- Card 1: Personal QRIS & Calculator Settings -->
+        <div class="card" style="margin-bottom:18px;border-color:rgba(16,185,129,0.34);">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Pengaturan QRIS Pribadi &amp; Kalkulator <span class="nf-owner-tag" style="margin-left:8px;">OWNER</span></h2>
+              <p class="card-subtitle">0% potongan payment gateway. Tempel <strong>String QRIS Statis</strong> agar nominal + kode unik terisi otomatis saat buyer scan (atau upload gambar QRIS statis).</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-cyan btn-sm" onclick="saveBillingConfigForm(false)">Simpan Pengaturan</button>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field" style="flex-direction:row;align-items:center;gap:10px;">
+                <input type="checkbox" id="billCfgEnabled" style="width:auto;margin:0;" checked />
+                <label for="billCfgEnabled" style="margin:0;">Aktifkan Storefront Pembayaran QRIS</label>
+              </div>
+              <div class="field" style="flex-direction:row;align-items:center;gap:10px;">
+                <input type="checkbox" id="billCfgUniqueCode" style="width:auto;margin:0;" checked />
+                <label for="billCfgUniqueCode" style="margin:0;">Pakai Kode Unik 3 Digit (+101..999, wajib untuk auto-approve mutasi)</label>
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label>Nama Merchant / Toko (tampil di atas QRIS)</label>
+                <input type="text" id="billCfgMerchant" value="NaathFarm" maxlength="64" />
+              </div>
+              <div class="field">
+                <label>Kontak Bantuan (WA / Discord / Telegram — opsional)</label>
+                <input type="text" id="billCfgContact" placeholder="mis. Discord: naath / WA: 0812..." />
+              </div>
+            </div>
+            <div class="form-row-2">
+              <div class="field">
+                <label>Batas Waktu Bayar (menit)</label>
+                <input type="number" id="billCfgExpiry" min="5" max="1440" value="30" />
+              </div>
+              <div class="field">
+                <label>Minimal Top-Up Saldo (Rp · min 20.000)</label>
+                <input type="number" id="billCfgMinTopup" min="20000" step="5000" value="20000" class="mono" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Opsi A (Recommended) — String QRIS Statis (EMVCo <code>000201...6304XXXX</code>, kosongkan jika tidak ingin mengubah)</label>
+              <textarea id="billCfgQrisString" rows="2" class="mono" placeholder="Scan QRIS kamu pakai QR reader HP lalu paste teks 000201... di sini untuk otomatis generate QRIS Dinamis nominal pas"></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;flex-wrap:wrap;">
+                <span class="muted-xs mono" id="billQrisStringStatus">-</span>
+                <button type="button" class="btn-xs btn-danger-ghost" onclick="saveBillingConfigForm(true)">Hapus String QRIS</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Opsi B (Fallback) — Upload Gambar QRIS Statis (PNG / JPG / WEBP maks. 2 MB)</label>
+              <input type="file" id="billCfgQrisFile" accept="image/png,image/jpeg,image/webp" onchange="uploadBillingQrisImageFile(this)" />
+              <div id="billQrisImgPreviewWrap" style="margin-top:8px;"></div>
+            </div>
+
+            <div class="field">
+              <label>Instruksi Pembayaran untuk Buyer</label>
+              <input type="text" id="billCfgInstructions" placeholder="Scan QRIS dan pastikan nominal persis sampai 3 digit terakhir" />
+            </div>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:4px 0;" />
+
+            <div class="field" style="flex-direction:row;align-items:center;gap:10px;">
+              <input type="checkbox" id="billCfgCalcEnabled" style="width:auto;margin:0;" checked />
+              <label for="billCfgCalcEnabled" style="margin:0;">Aktifkan Kalkulator Paket Custom (Kelipatan Tab)</label>
+            </div>
+            <div class="form-row-4">
+              <div class="field">
+                <label>Harga Promo / 10 Tab (7d)</label>
+                <input type="number" id="billCfgCalcRate" min="1000" step="1000" value="20000" />
+              </div>
+              <div class="field">
+                <label>Harga Normal / 10 Tab (7d)</label>
+                <input type="number" id="billCfgCalcNormal" min="1000" step="1000" value="25000" />
+              </div>
+              <div class="field">
+                <label>Min / Max / Step Tab</label>
+                <div style="display:flex;gap:6px;">
+                  <input type="number" id="billCfgCalcMin" min="1" value="10" title="Min Tab" />
+                  <input type="number" id="billCfgCalcMax" min="10" value="500" title="Max Tab" />
+                  <input type="number" id="billCfgCalcStep" min="1" value="10" title="Step Kelipatan" />
+                </div>
+              </div>
+              <div class="field">
+                <label>Diskon 30 Hari (%)</label>
+                <input type="number" id="billCfgCalcDisc30" min="0" max="60" value="10" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Auto-Approve Webhook Mutasi (MacroDroid / Android Notif) -->
+        <div class="card" style="margin-bottom:18px;">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Auto-Aktif Otomatis via Webhook Mutasi HP (MacroDroid / Tasker)</h2>
+              <p class="card-subtitle">Teruskan notifikasi uang masuk dari GoBiz / Dana Bisnis / BCA / SeaBank / BRI / OVO ke endpoint ini agar order <strong>otomatis lunas &amp; aktif dalam 1 detik</strong> tanpa payment gateway.</p>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="testBillingMutasiWebhook()">Test Simulasi</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" onclick="rotateBillingWebhookToken()">Rotate Token</button>
+            </div>
+          </div>
+          <div class="form-stack">
+            <div class="form-row-2">
+              <div class="field">
+                <label>Webhook URL (<code>POST</code>)</label>
+                <div style="display:flex;gap:6px;">
+                  <input type="text" id="billWebhookUrlInput" class="mono" readonly />
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="copyField('billWebhookUrlInput')">Copy</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Header Secret (<code>X-Billing-Webhook-Token</code>)</label>
+                <div style="display:flex;gap:6px;">
+                  <input type="text" id="billWebhookTokenInput" class="mono" readonly />
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="copyField('billWebhookTokenInput')">Copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label>JSON Body untuk MacroDroid (Trigger: Notification Received dari GoBiz / Dana Bisnis / M-Banking → Action: HTTP POST)</label>
+              <pre class="nf-webhook-code" id="billMacroDroidSnippet"></pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: Manage Flexible Plans Catalog -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Kelola Katalog Paket</h2>
+              <p class="card-subtitle">Tambah, ubah harga/promo, atau nonaktifkan paket kapan saja.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="resetBillingPlanForm()">Reset Form</button>
+          </div>
+          <div class="form-stack" style="margin-bottom:16px;">
+            <input type="hidden" id="billPlanEditId" />
+            <div class="form-row-4">
+              <div class="field">
+                <label>Nama Paket</label>
+                <input type="text" id="billPlanName" placeholder="mis. Starter 10 Tab (7 Hari)" />
+              </div>
+              <div class="field">
+                <label>Jumlah Tab</label>
+                <input type="number" id="billPlanTabs" min="1" value="10" />
+              </div>
+              <div class="field">
+                <label>Durasi (Hari)</label>
+                <input type="number" id="billPlanDays" min="1" value="7" />
+              </div>
+              <div class="field">
+                <label>Badge (Opsional)</label>
+                <input type="text" id="billPlanBadge" placeholder="PROMO AWAL / POPULER" maxlength="24" />
+              </div>
+            </div>
+            <div class="form-row-4">
+              <div class="field">
+                <label>Harga Normal (Rp)</label>
+                <input type="number" id="billPlanPrice" min="1000" step="1000" value="25000" />
+              </div>
+              <div class="field">
+                <label>Harga Promo (Rp · 0=Nonaktif)</label>
+                <input type="number" id="billPlanPromo" min="0" step="1000" value="20000" />
+              </div>
+              <div class="field">
+                <label>Urutan Tampil</label>
+                <input type="number" id="billPlanSort" min="0" value="50" />
+              </div>
+              <div class="field" style="justify-content:flex-end;">
+                <label style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+                  <input type="checkbox" id="billPlanEnabled" style="width:auto;margin:0;" checked />
+                  <span>Tampilkan ke buyer</span>
+                </label>
+                <button type="button" class="btn btn-cyan btn-sm" id="btnSaveBillingPlan" onclick="saveBillingPlanForm()">+ Tambah Paket</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Deskripsi Singkat</label>
+              <input type="text" id="billPlanDesc" placeholder="Keterangan singkat keunggulan paket ini" maxlength="240" />
+            </div>
+          </div>
+
+          <div class="table-wrap compact-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Paket</th>
+                  <th>Kuota</th>
+                  <th>Harga Normal</th>
+                  <th>Promo</th>
+                  <th>Status</th>
+                  <th class="text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="billingAdminPlansBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== VIEW: OWNER USERS ==================== -->
     <section id="view-admin-users" class="view">
       <div class="ws-ts-header" style="margin-bottom:16px;">
@@ -1785,6 +2290,7 @@
                 <th>Username</th>
                 <th>Role</th>
                 <th>Tabs</th>
+                <th>Saldo</th>
                 <th>Folders / Accounts</th>
                 <th>Expires</th>
                 <th>Status</th>
@@ -2054,6 +2560,7 @@
       </div>
       <div class="form-stack" style="padding:18px 20px;">
         <div class="nf-sticky-banner" id="acctModalSummary" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.06);"></div>
+        <button class="btn btn-cyan btn-sm" style="width:100%;justify-content:center;" onclick="closeOwnerAuthModal(); switchMainView('billing')">Beli / Perpanjang Paket via QRIS</button>
         <div class="form-actions" style="justify-content:space-between;margin-top:6px;">
           <button class="btn btn-danger-ghost btn-sm" onclick="logoutCurrentUser()">Sign Out</button>
           <button class="btn btn-ghost btn-sm" onclick="closeOwnerAuthModal()">Close</button>
@@ -2116,9 +2623,26 @@
     </div>
   </div>
 
+  <!-- QRIS Checkout Modal -->
+  <div id="billingCheckoutModal" class="modal-backdrop hidden" onclick="if(event.target.id==='billingCheckoutModal') closeBillingCheckoutModal()">
+    <div class="modal-drawer nf-mini-modal" style="max-width:480px;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 id="billModalTitle">Pembayaran QRIS</h3>
+          <div class="muted-xs" id="billModalSub">-</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="nf-load-pill quiet mono" id="billModalCountdown">30:00</span>
+          <button class="btn-icon" onclick="closeBillingCheckoutModal()">✕</button>
+        </div>
+      </div>
+      <div class="form-stack" id="billModalBody" style="padding:18px 20px;"></div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script type="module" src="/static/js/main.js?v=20261217r1"></script>
+  <script type="module" src="/static/js/main.js?v=20261219a"></script>
 </body>
 </html>

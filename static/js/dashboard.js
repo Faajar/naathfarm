@@ -26,6 +26,9 @@ export function renderTopBar() {
 
   setTxt("topRunningCnt", s.running);
   setTxt("topIssuesCnt", s.issues);
+  const balTxt = "Rp " + Math.round(Number(store.currentUser?.balance_idr || 0)).toLocaleString("id-ID");
+  setTxt("topBalanceVal", balTxt);
+  setTxt("sbBalanceVal", balTxt);
   const topRes = document.getElementById("topResourcePill");
   if (topRes && store.isOwner) {
     patchHtmlKeepScroll(
@@ -54,6 +57,12 @@ export function renderTopBar() {
   if (sbIss) {
     sbIss.textContent = s.issues;
     sbIss.classList.toggle("hidden", s.issues <= 0);
+  }
+  const billBadge = document.getElementById("navBillingBadge");
+  if (billBadge) {
+    const pend = store.isOwner ? Number(s.billing_pending_count || 0) : 0;
+    billBadge.textContent = String(pend);
+    billBadge.classList.toggle("hidden", pend <= 0);
   }
   const sbDot = document.getElementById("sbNodeDot");
   if (sbDot) sbDot.classList.toggle("online", nodes.length > 0);

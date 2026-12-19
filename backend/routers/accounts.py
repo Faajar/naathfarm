@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from backend.dependencies import (
     check_account_access,
+    check_place_access,
     check_vault_access,
     enforce_member_tab_quota,
     require_user,
@@ -34,8 +35,23 @@ router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 async def create_account(payload: AccountCreate, request: Request) -> dict[str, Any]:
     rt = get_runtime()
     user = require_user(request)
+    uid = user["id"] if user["id"] > 0 else None
     if payload.vault_id is not None:
         check_vault_access(user, db.get_vault(payload.vault_id))
+    fp = rt.vault.fingerprint(payload.cookie)
+    dup = next(
+        (
+            a
+            for a in db.list_accounts(user_id=uid)
+            if a.get("cookie_fp") == fp and a.get("vault_id") == payload.vault_id
+        ),
+        None,
+    )
+    if dup is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Akun ini ({dup['label']}) sudah ada di folder ini (cookie duplikat).",
+        )
     label = payload.label.strip()
     resolved_uid = None
     if not label or re.match(r"^acc_\d+$", label, re.IGNORECASE):
@@ -45,7 +61,6 @@ async def create_account(payload: AccountCreate, request: Request) -> dict[str, 
             resolved_uid = r_uid
     enc = rt.vault.encrypt(payload.cookie)
     enc_pw = rt.vault.encrypt(payload.password.strip()) if payload.password.strip() else ""
-    fp = rt.vault.fingerprint(payload.cookie)
     aid = db.add_account(
         label=label or f"user_{fp[:6]}",
         group_name=payload.group_name.strip() or "Default",
@@ -54,7 +69,7 @@ async def create_account(payload: AccountCreate, request: Request) -> dict[str, 
         cookie_fp=fp,
         is_spare=payload.is_spare,
         vault_id=payload.vault_id,
-        user_id=user["id"] if user["id"] > 0 else None,
+        user_id=uid,
     )
     if resolved_uid:
         db.update_telemetry(aid, primary_metric=f"@{label} (UID {resolved_uid})", activity="Cookie Valid")
@@ -70,7 +85,14 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request) -> 
     if payload.vault_id is not None:
         check_vault_access(user, db.get_vault(payload.vault_id))
 
-    parsed_rows: list[tuple[str | None, str | None, str]] = []
+    existing_fps = {
+        a.get("cookie_fp")
+        for a in db.list_accounts(user_id=uid)
+        if a.get("vault_id") == payload.vault_id and a.get("cookie_fp")
+    }
+    seen_batch_fps: set[str] = set()
+    parsed_rows: list[tuple[str | None, str | None, str, str]] = []
+    skipped_duplicates = 0
     for raw in payload.raw_lines.splitlines():
         parsed = parse_account_line(raw)
         if not parsed:
@@ -78,9 +100,21 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request) -> 
         label, password, cookie = parsed
         if len(cookie) < 5:
             continue
-        parsed_rows.append((label, password, cookie))
+        fp = rt.vault.fingerprint(cookie)
+        if fp in existing_fps or fp in seen_batch_fps:
+            skipped_duplicates += 1
+            continue
+        seen_batch_fps.add(fp)
+        parsed_rows.append((label, password, cookie, fp))
 
     if not parsed_rows:
+        if skipped_duplicates > 0:
+            return {
+                "added": 0,
+                "skipped_duplicates": skipped_duplicates,
+                "resolved_usernames": 0,
+                "saved_passwords": 0,
+            }
         raise HTTPException(status_code=400, detail="No valid cookie lines found.")
 
     sem = asyncio.Semaphore(16)
@@ -89,27 +123,26 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request) -> 
         label: str | None,
         password: str | None,
         cookie: str,
-    ) -> tuple[str, str | None, str, int | None, bool]:
+        fp: str,
+    ) -> tuple[str, str | None, str, str, int | None, bool]:
         if label:
-            return label, password, cookie, None, False
+            return label, password, cookie, fp, None, False
         async with sem:
             uname, r_uid = await asyncio.to_thread(resolve_roblox_username_from_cookie, cookie)
         if uname:
-            return uname, password, cookie, r_uid, True
-        fp = rt.vault.fingerprint(cookie)
-        return f"user_{fp[:6]}", password, cookie, None, False
+            return uname, password, cookie, fp, r_uid, True
+        return f"user_{fp[:6]}", password, cookie, fp, None, False
 
-    resolved = await asyncio.gather(*(_resolve_row(lbl, pw, ck) for lbl, pw, ck in parsed_rows))
+    resolved = await asyncio.gather(*(_resolve_row(lbl, pw, ck, fp) for lbl, pw, ck, fp in parsed_rows))
 
     added = 0
     resolved_names = 0
     saved_passwords = 0
-    for label, password, cookie, r_uid, was_valid in resolved:
+    for label, password, cookie, fp, r_uid, was_valid in resolved:
         enc = rt.vault.encrypt(cookie)
         enc_pw = rt.vault.encrypt(password) if password else ""
         if enc_pw:
             saved_passwords += 1
-        fp = rt.vault.fingerprint(cookie)
         aid = db.add_account(
             label=label,
             group_name=payload.group_name.strip() or "Default",
@@ -125,8 +158,14 @@ async def bulk_import_accounts(payload: AccountBulkImport, request: Request) -> 
             db.update_telemetry(aid, primary_metric=f"@{label} (UID {r_uid})", activity="Cookie Valid")
         added += 1
 
-    rt.fleet.push_event("success", f"Imported {added} accounts ({resolved_names} Roblox usernames resolved).")
-    return {"added": added, "resolved_usernames": resolved_names, "saved_passwords": saved_passwords}
+    dup_msg = f" · {skipped_duplicates} duplikat dilewati" if skipped_duplicates else ""
+    rt.fleet.push_event("success", f"Imported {added} accounts ({resolved_names} Roblox usernames resolved){dup_msg}.")
+    return {
+        "added": added,
+        "skipped_duplicates": skipped_duplicates,
+        "resolved_usernames": resolved_names,
+        "saved_passwords": saved_passwords,
+    }
 
 
 @router.post("/export-cookies")
@@ -218,12 +257,12 @@ async def restart_single_account(account_id: int, request: Request) -> dict[str,
     is_owner = bool(user.get("is_owner"))
     if not is_owner:
         enforce_member_tab_quota(user, db.list_accounts(user_id=user["id"]), {account_id})
-    profile_id = acc.get("profile_id")
+    profile_id = db.resolve_account_profile_id(acc)
     if not profile_id:
-        profiles = db.list_profiles()
-        if not profiles:
-            raise HTTPException(status_code=400, detail="Belum ada Launch Profile.")
-        profile_id = profiles[0]["id"]
+        raise HTTPException(status_code=400, detail="Belum ada Launch Profile.")
+    prof = db.get_profile(profile_id)
+    if prof:
+        check_place_access(user, prof.get("place_id"))
     dry_run = bool(acc.get("is_demo"))
     if not dry_run and rt.fleet.has_online_remote_node() and (
         not is_owner or account_id in rt.fleet._remote_account_ids or detect_rove_binary() is None

@@ -111,7 +111,8 @@ export function extractAccountUniversalHoldings(acc) {
   pushMap(resources, "res", ex.currencies || ex.resources || ex.stats);
 
   // Also harvest top-level numeric extra keys relevant to Chop a Tree / Universal games
-  const SKIP_KEYS = new Set(["gems", "ore", "story", "best_wave", "wave", "level", "power", "mythic_plus", "gems_per_hour", "kills", "battles", "ts", "updated_at"]);
+  // Skip playtime_coins here so the canonical normalization block below always emits it with Epic rarity
+  const SKIP_KEYS = new Set(["playtime_coins", "playtimeCoins", "gems", "ore", "story", "best_wave", "wave", "level", "power", "mythic_plus", "gems_per_hour", "kills", "battles", "ts", "updated_at"]);
   for (const [k, v] of Object.entries(ex)) {
     if (SKIP_KEYS.has(k) || v === null || typeof v === "object") continue;
     const num = parseMetricNumber(v);

@@ -23,7 +23,8 @@ from config import (
     lock_file_permissions,
 )
 import db
-from proxy_bridge import SmartProxyBridge, expand_gateway_template, test_proxy_health
+from proxy_bridge import SmartProxyBridge, expand_gateway_template, parse_country_pool, test_proxy_health
+from urnetwork import REGION_COUNTRY_MEMBERS
 from runtime_guards import (
     CPU_GUARD_HIGH_PCT,
     CPU_GUARD_RESUME_PCT,
@@ -55,12 +56,24 @@ def load_choptree_tutorial_helper() -> str:
     return ""
 
 
+_CHOPTREE_WALK_FEATURES = (
+    "ctAutoTutorial",
+    "ctAutoChop",
+    "ctAutoCollectMutated",
+    "ctAutoCollectBestFruit",
+    "ctAutoCollectFruits",
+    "ctAutoFeedIncubator",
+    "ctAutoHatchEggs",
+    "ctAutoTrain",
+)
+
+
 def _choptree_needs_physics(user_id: int | None, vault_id: int | None) -> bool:
-    """Return True if effective Game Settings enables walk-only Chop a Tree Auto-Tutorial or Auto-Chop."""
+    """Return True if effective Game Settings enables any walk-only Chop a Tree feature."""
     eff = db.get_game_settings(user_id=user_id, vault_id=vault_id)
     feats = eff.get("features") if isinstance(eff, dict) else None
     if isinstance(feats, dict):
-        return bool(feats.get("ctAutoTutorial") or feats.get("ctAutoChop"))
+        return any(bool(feats.get(k)) for k in _CHOPTREE_WALK_FEATURES)
     return False
 
 
@@ -81,6 +94,10 @@ class ManagedWorker:
     recycle_reason: str = ""
     high_ram_ticks: int = 0
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=500))
+    _log_writes: int = 0
+
+    _MAX_LOG_FILE_BYTES: int = 2 * 1024 * 1024
+    _KEEP_LOG_FILE_BYTES: int = 512 * 1024
 
     def append_log(self, line: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -90,6 +107,13 @@ class ManagedWorker:
         try:
             LOGS_DIR.mkdir(parents=True, exist_ok=True)
             lf = LOGS_DIR / f"acc_{self.account_id}.log"
+            self._log_writes += 1
+            if self._log_writes == 1 or self._log_writes % 50 == 0:
+                if lf.is_file() and lf.stat().st_size > self._MAX_LOG_FILE_BYTES:
+                    raw = lf.read_bytes()[-self._KEEP_LOG_FILE_BYTES :]
+                    nl = raw.find(b"\n")
+                    trimmed = raw[nl + 1 :] if nl >= 0 else raw
+                    lf.write_bytes(trimmed)
             with lf.open("a", encoding="utf-8", errors="replace") as fh:
                 fh.write(entry + "\n")
         except Exception:
@@ -146,6 +170,8 @@ class FleetManager:
         self._remote_account_ids: set[int] = set()
         self._remote_node_dead_timeout: float = 30.0
         self._remote_failover_count: int = 0
+        self._remote_proxied_bytes: int = 0
+        self._remote_direct_cdn_bytes: int = 0
         self._naath_process: asyncio.subprocess.Process | None = None
         self._naath_task: asyncio.Task | None = None
         self._naath_account_ids: set[int] = set()
@@ -162,6 +188,44 @@ class FleetManager:
             on_traffic=self._on_proxy_traffic,
             on_failure=self._on_proxy_failure,
         )
+        self._restore_remote_assignments()
+
+    def _restore_remote_assignments(self) -> int:
+        """Hydrate persisted remote VPS account->node mappings from SQLite after a panel restart."""
+        restored = 0
+        for row in db.list_remote_tab_assignments():
+            aid = int(row["account_id"])
+            node = str(row.get("node_name") or "").strip()
+            if not node:
+                continue
+            self._remote_account_ids.add(aid)
+            self._remote_account_node[aid] = node
+            if row.get("profile_id") is not None:
+                self._remote_account_profile[aid] = int(row["profile_id"])
+            restored += 1
+        return restored
+
+    def record_remote_proxy_traffic(
+        self,
+        node_name: str,
+        proxy_bytes_delta: int = 0,
+        direct_cdn_bytes_delta: int = 0,
+    ) -> None:
+        """Accumulate remote VPS SmartProxy usage & CDN-bypass savings into panel metrics."""
+        pb = max(0, int(proxy_bytes_delta or 0))
+        cb = max(0, int(direct_cdn_bytes_delta or 0))
+        if pb > 0:
+            self._remote_proxied_bytes += pb
+            try:
+                db.add_provider_bytes("smart_gateway", pb)
+            except Exception:
+                pass
+        if cb > 0:
+            self._remote_direct_cdn_bytes += cb
+        node = self._remote_nodes.get(node_name)
+        if node is not None:
+            node["proxy_bytes"] = int(node.get("proxy_bytes") or 0) + pb
+            node["direct_cdn_bytes"] = int(node.get("direct_cdn_bytes") or 0) + cb
 
     def _on_proxy_traffic(self, proxy_id: int, delta_bytes: int) -> None:
         try:
@@ -222,7 +286,10 @@ class FleetManager:
             return smart_pool or enabled
 
         if mode == "countries":
-            wanted = {str(c).upper() for c in ((vault_obj or {}).get("proxy_countries") or []) if str(c).strip()}
+            raw_wanted = {str(c).upper() for c in ((vault_obj or {}).get("proxy_countries") or []) if str(c).strip()}
+            wanted = set(raw_wanted)
+            for code in raw_wanted:
+                wanted.update(REGION_COUNTRY_MEMBERS.get(code, ()))
             base = smart_pool or enabled
             if wanted:
                 matched = [p for p in base if (p.get("country") or "").upper() in wanted]
@@ -267,8 +334,9 @@ class FleetManager:
         except Exception:
             return "fallback_standard", None
         countries = (vault_obj or {}).get("proxy_countries") or []
-        default_cc = meta.get("default_country") or "ID"
-        cc = countries[acc["id"] % len(countries)] if countries else default_cc
+        default_pool = parse_country_pool(meta.get("default_country"), fallback="ID")
+        pool = countries if countries else default_pool
+        cc = pool[acc["id"] % len(pool)]
         salt = acc.get("proxy_session_salt") or "s1"
         ttl = int(meta.get("session_ttl_min") or 1440)
         expanded = expand_gateway_template(tpl, acc["id"], session_salt=salt, country=cc, session_ttl_min=ttl)
@@ -507,6 +575,7 @@ class FleetManager:
                 if not acc or acc.get("status") == "stopped":
                     self._remote_account_profile.pop(aid, None)
                     self._remote_account_ids.discard(aid)
+                    db.delete_remote_tab_assignment(aid)
                     continue
                 pid = self._remote_account_profile.get(aid) or acc.get("profile_id")
                 if not pid:
@@ -624,6 +693,7 @@ class FleetManager:
             self._remote_account_node[aid] = target_node
             self._remote_account_profile[aid] = int(profile_id)
             self._remote_pending_failover.pop(aid, None)
+            db.upsert_remote_tab_assignment(aid, target_node, int(profile_id))
             uid = acc.get("user_id")
             vid = acc.get("vault_id")
             eff_sid = db.resolve_effective_script_id(vid, profile.get("script_id"))
@@ -717,10 +787,12 @@ class FleetManager:
             self._remote_account_node.clear()
             self._remote_account_profile.clear()
             self._remote_pending_failover.clear()
+            db.clear_remote_tab_assignments()
         else:
             n_name = self._remote_account_node.pop(account_id, None)
             self._remote_account_profile.pop(account_id, None)
             self._remote_pending_failover.pop(account_id, None)
+            db.delete_remote_tab_assignment(account_id)
             targets = [n_name] if n_name else list(self._remote_nodes.keys())
             for t in targets:
                 q = self._remote_commands.setdefault(t, deque(maxlen=2000))
@@ -1339,7 +1411,8 @@ class FleetManager:
 
                 env = os.environ.copy()
                 data_root = rove_bin.parent / "data"
-                if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
+                vendor_dir = data_root / "vendor"
+                if vendor_dir.is_dir() and any(vendor_dir.glob("roblox-player-scripts-*")):
                     env["ROVE_DATA_ROOT"] = str(data_root)
                 try:
                     ASSET_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -1351,6 +1424,43 @@ class FleetManager:
                 proxy_url = self.get_worker_proxy_url(aid)
                 if proxy_url:
                     env["ROVE_PROXY"] = proxy_url
+                # NaathFarm captchav2 solver (rove-slim/captcha-solver): read the
+                # owner-configured solver settings from provider_configs
+                # ("captcha_solver", AES-256-GCM key) and hand them to rove so the
+                # fleet can clear Roblox's PerimeterX press-and-hold challenge on
+                # join. ROVE_CAPTCHA_PROXY is pinned to the SAME sticky bridge as the
+                # join so solve + redeem + join all exit from one IP (PerimeterX
+                # scores IP coherence). Config lives in the dashboard: Owner panel.
+                try:
+                    _cap_cfg = db.get_provider_config("captcha_solver") or {}
+                    _cap_meta = _cap_cfg.get("meta") or {}
+                except Exception:
+                    _cap_cfg, _cap_meta = {}, {}
+                if _cap_meta.get("enabled"):
+                    env["ROVE_CAPTCHA_ENABLED"] = "1"
+                    env["ROVE_CAPTCHA_BACKEND"] = str(_cap_meta.get("backend") or "robloxsolver")
+                    env["ROVE_CAPTCHA_SOLVER_URL"] = str(
+                        _cap_meta.get("solver_url") or "https://api.robloxsolver.com"
+                    )
+                    if _cap_cfg.get("encrypted_secret"):
+                        try:
+                            env["ROVE_CAPTCHA_API_KEY"] = self.vault.decrypt(
+                                _cap_cfg["encrypted_secret"]
+                            )
+                        except Exception:
+                            pass
+                    if proxy_url:
+                        env["ROVE_CAPTCHA_PROXY"] = proxy_url
+                    # BYOP: the PUBLIC FlameProxies URL (same sticky session/salt as
+                    # the join) that RobloxSolver needs in its `proxy` field.
+                    # pick_proxy_url expands the gateway template with the account's
+                    # current salt -> the solver solves from the identical exit IP.
+                    try:
+                        _byop = self.pick_proxy_url(aid)
+                    except Exception:
+                        _byop = None
+                    if _byop:
+                        env["ROVE_CAPTCHA_BYOP_PROXY"] = _byop
                 if profile.get("afk"):
                     env["ROVE_AFK"] = "1"
                     env["ROVE_AFK_FPS"] = str(max(2, min(30, eff_afk_fps)))
@@ -1630,11 +1740,24 @@ class FleetManager:
             pass
 
     async def _try_auto_swap(self, failed_id: int, profile_id: int, dry_run: bool) -> None:
-        accounts = db.list_accounts()
+        failed_acc = db.get_account_with_secret(failed_id)
+        if not failed_acc:
+            return
+        failed_uid = failed_acc.get("user_id")
+        failed_vid = failed_acc.get("vault_id")
+        accounts = db.list_accounts(user_id=failed_uid) if failed_uid is not None else db.list_accounts()
+        candidates = [
+            a
+            for a in accounts
+            if a["is_spare"]
+            and a["status"] in ("idle", "stopped")
+            and a["id"] != failed_id
+            and a.get("user_id") == failed_uid
+        ]
         spare = next(
-            (a for a in accounts if a["is_spare"] and a["status"] in ("idle", "stopped") and a["id"] != failed_id),
+            (a for a in candidates if failed_vid is not None and a.get("vault_id") == failed_vid),
             None,
-        )
+        ) or (candidates[0] if candidates else None)
         if not spare:
             return
         self.push_event(
@@ -1851,7 +1974,7 @@ end
         return settings_hdr + preamble + "\n" + code
 
     def _inspect_rove_json_summary(
-        self, account_id: int, line: str, worker: "AccountWorker | None" = None
+        self, account_id: int, line: str, worker: "ManagedWorker | None" = None
     ) -> tuple[bool | None, str, str]:
         """Extract real status/errors AND unescaped [TRACKSTATS]/[LOG] lines from Rove's JSON summary."""
         try:

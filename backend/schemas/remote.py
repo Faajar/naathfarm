@@ -30,5 +30,7 @@ class RemotePushPayload(BaseModel):
     ram_total_gb: float = 0.0
     active_tabs: int = 0
     tabs: list[RemoteTabUpdate] = Field(default_factory=list)
+    proxy_bytes_delta: int = Field(default=0, ge=0)
+    direct_cdn_bytes_delta: int = Field(default=0, ge=0)
     event_message: str | None = None
     event_level: str = "info"

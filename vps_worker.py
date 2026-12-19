@@ -44,6 +44,7 @@ from proxy_bridge import SmartProxyBridge
 from runtime_guards import (
     CPU_GUARD_HIGH_PCT,
     CPU_GUARD_RESUME_PCT,
+    MAX_PREJOIN_VERIFY_RETRIES,
     MAX_TRANSIENT_RETRIES,
     OOM_EXIT_CODES,
     RAM_GUARD_HIGH_PCT,
@@ -51,8 +52,9 @@ from runtime_guards import (
     RAM_SHED_CRITICAL_PCT,
     TAB_MAX_RAM_MB,
     TRACKSTATS_PREFIX,
+    classify_issue_reason,
     compute_reconnect_backoff as _compute_backoff,
-    is_fatal_marker as _is_fatal_error,
+    is_fatal_account_error as _is_fatal_error,
 )
 
 IS_WINDOWS = platform.system().lower() == "windows"
@@ -81,14 +83,18 @@ class VpsWorkerAgent:
         self.secrets_dir.mkdir(parents=True, exist_ok=True)
         self.scripts_dir.mkdir(parents=True, exist_ok=True)
         lock_directory_permissions(self.secrets_dir)
+        lock_directory_permissions(self.scripts_dir)
 
         self._lock = threading.Lock()
         self._workers: dict[int, dict[str, Any]] = {}
+        self._psutil_procs: dict[int, psutil.Process] = {}
         self._account_proxies: dict[int, str] = {}
         self._pending_events: list[tuple[str, str]] = []
         self._stop_event = threading.Event()
         self._critical_ram_ticks: int = 0
         self._last_ram_shed_at: float = 0.0
+        self._last_reported_proxy_bytes: int = 0
+        self._last_reported_cdn_bytes: int = 0
 
         # Background asyncio loop exclusively for the local SmartProxyBridge
         self._bridge = SmartProxyBridge(resolve_upstream=self._resolve_upstream)
@@ -424,11 +430,23 @@ end
 '''
         return preamble + "\n" + code
 
-    def _read_rss_mb(self, pid: int) -> float:
+    def _read_proc_metrics(self, pid: int) -> tuple[float, float]:
         try:
-            return round(psutil.Process(pid).memory_info().rss / (1024 * 1024), 1)
+            proc = self._psutil_procs.get(pid)
+            if proc is None:
+                proc = psutil.Process(pid)
+                proc.cpu_percent(interval=None)
+                self._psutil_procs[pid] = proc
+            rss_mb = round(proc.memory_info().rss / (1024 * 1024), 1)
+            cpu_pct = round(max(0.0, float(proc.cpu_percent(interval=None))), 1)
+            return rss_mb, cpu_pct
         except Exception:
-            return 0.0
+            self._psutil_procs.pop(pid, None)
+            return 0.0, 0.0
+
+    def _read_rss_mb(self, pid: int) -> float:
+        rss_mb, _ = self._read_proc_metrics(pid)
+        return rss_mb
 
     def _cleanup_cookie(self, aid: int) -> None:
         p = self.secrets_dir / f"acc_{aid}.txt"
@@ -501,6 +519,21 @@ end
                 return False
         return False
 
+    @staticmethod
+    def resolve_tab_script(acc: dict[str, Any], profile: dict[str, Any]) -> tuple[str, int | None, str]:
+        """Resolve effective (script_code, script_id, script_hash) honoring explicit per-account No-Script overrides."""
+        if "script_code" in acc:
+            return (
+                str(acc.get("script_code") or "").strip(),
+                acc.get("script_id"),
+                str(acc.get("script_hash") or ""),
+            )
+        return (
+            str(profile.get("script_code") or "").strip(),
+            profile.get("script_id"),
+            str(profile.get("script_hash") or ""),
+        )
+
     def _run_tab_loop(self, acc: dict[str, Any], profile: dict[str, Any]) -> None:
         aid = int(acc["account_id"])
         label = str(acc.get("label") or f"acc_{aid}")
@@ -517,14 +550,17 @@ end
             "activity": f"Starting on {self.node_name}...",
             "extra": None,
             "ram_mb": 0.0,
+            "cpu_pct": 0.0,
             "uptime_sec": 0,
             "last_error": "",
             "logs": [],
             "stop": False,
+            "done": False,
             "proc": None,
             "start_ts": time.time(),
             "restarts": 0,
             "consecutive_failures": 0,
+            "joined_once": False,
             "recycle_reason": "",
             "high_ram_ticks": 0,
         }
@@ -574,10 +610,8 @@ end
                 cmd.append("--afk" if profile.get("afk", True) else "--lightweight")
                 cmd.append("--no-physics" if profile.get("no_physics", True) else "--physics")
 
-                code = str(acc.get("script_code") or profile.get("script_code") or "").strip()
+                code, eff_sid, eff_sv = self.resolve_tab_script(acc, profile)
                 if code:
-                    eff_sid = acc.get("script_id") if acc.get("script_id") is not None else profile.get("script_id")
-                    eff_sv = str(acc.get("script_hash") or profile.get("script_hash") or "")
                     wrapped = self._wrap_script_with_local_relay(
                         code,
                         account_id=aid,
@@ -601,7 +635,8 @@ end
 
                 env = os.environ.copy()
                 data_root = self.rove_bin.parent / "data"
-                if (data_root / "vendor" / "roblox-player-scripts-745").is_dir():
+                vendor_dir = data_root / "vendor"
+                if vendor_dir.is_dir() and any(vendor_dir.glob("roblox-player-scripts-*")):
                     env["ROVE_DATA_ROOT"] = str(data_root)
                 try:
                     cache_dir = self.work_dir / "asset_cache"
@@ -685,20 +720,25 @@ end
                             low = line.lower()
                             if any(k in low for k in ("connected", "joined", "world")):
                                 w["status"] = "running"
+                                w["joined_once"] = True
                                 w["consecutive_failures"] = 0
                             elif not line.startswith("[LOG]") and _is_fatal_error(line):
                                 w["last_error"] = line[:180]
 
                 rc = proc.wait()
+                self._psutil_procs.pop(proc.pid, None)
                 self._cleanup_cookie(aid)
                 if w["stop"] or self._stop_event.is_set():
                     with self._lock:
                         w["status"] = "stopped"
                         w["activity"] = "Stopped"
                         w["ram_mb"] = 0.0
+                        w["cpu_pct"] = 0.0
                     break
 
                 elapsed = time.time() - float(w.get("start_ts") or time.time())
+                if elapsed >= 25.0 and summary_ok is not False:
+                    w["joined_once"] = True
                 recycle_reason = str(w.get("recycle_reason") or "")
                 w["recycle_reason"] = ""
                 err_msg = str(w.get("last_error") or "")
@@ -711,6 +751,7 @@ end
                         w["status"] = "waiting"
                         w["activity"] = f"Recycled ({recycle_reason})..."
                         w["ram_mb"] = 0.0
+                        w["cpu_pct"] = 0.0
                         w["logs"].append(f"Resource Guard recycle ({recycle_reason}) — auto-reconnect setelah lega...")
                     if not self._sleep_interruptible(w, 5.0 + random.uniform(0.5, 3.0)):
                         break
@@ -730,17 +771,20 @@ end
                         w["status"] = "waiting"
                         w["activity"] = "Auto-rejoin (3s)..."
                         w["ram_mb"] = 0.0
+                        w["cpu_pct"] = 0.0
                     if not self._sleep_interruptible(w, 3.0):
                         break
                     continue
 
                 # 3) Fatal account/auth error -> stop immediately, do not retry
                 if _is_fatal_error(err_msg):
+                    _, iss_lbl = classify_issue_reason(err_msg)
                     with self._lock:
                         w["status"] = "issue"
-                        w["activity"] = "Account Issue"
+                        w["activity"] = f"Issue: {iss_lbl}"
                         w["ram_mb"] = 0.0
-                        self._pending_events.append(("error", f"{label} ({self.node_name}): {err_msg}"))
+                        w["cpu_pct"] = 0.0
+                        self._pending_events.append(("error", f"{label} ({self.node_name} · {iss_lbl}): {err_msg}"))
                     break
 
                 # 4) Transient DC / Kick / Network Blip / OOM -> resilient exponential-backoff reconnect!
@@ -750,26 +794,29 @@ end
                     w["restarts"] += 1
                     w["consecutive_failures"] += 1
                     fails = w["consecutive_failures"]
-                    if fails > MAX_TRANSIENT_RETRIES:
+                    retry_limit = MAX_TRANSIENT_RETRIES if w.get("joined_once") else MAX_PREJOIN_VERIFY_RETRIES
+                    if fails > retry_limit:
                         with self._lock:
                             w["status"] = "issue"
                             w["activity"] = f"Exited ({rc})"
                             w["ram_mb"] = 0.0
-                            w["last_error"] = err_msg or f"DC berulang {MAX_TRANSIENT_RETRIES}x (exit {rc})"
+                            w["cpu_pct"] = 0.0
+                            w["last_error"] = err_msg or f"Gagal reconnect {retry_limit}x (exit {rc})"
                             self._pending_events.append(
-                                ("error", f"{label} ({self.node_name}) berhenti setelah {MAX_TRANSIENT_RETRIES}x gagal reconnect (exit {rc})")
+                                ("error", f"{label} ({self.node_name}) berhenti setelah {retry_limit}x gagal reconnect (exit {rc})")
                             )
                         break
                     backoff = _compute_backoff(fails, rc)
                     oom_tag = " [OOM]" if rc in OOM_EXIT_CODES else ""
                     with self._lock:
                         w["status"] = "waiting"
-                        w["activity"] = f"Reconnecting #{fails} ({backoff:.0f}s){oom_tag}..."
+                        w["activity"] = f"Reconnecting #{fails}/{retry_limit} ({backoff:.0f}s){oom_tag}..."
                         w["ram_mb"] = 0.0
-                        w["logs"].append(f"DC/Exit {rc}{oom_tag} — auto-reconnect #{fails} dalam {backoff:.0f}s...")
-                        if fails in (1, 5, 10):
+                        w["cpu_pct"] = 0.0
+                        w["logs"].append(f"DC/Exit {rc}{oom_tag} — auto-reconnect #{fails}/{retry_limit} dalam {backoff:.0f}s...")
+                        if fails in (1, 3, 5):
                             self._pending_events.append(
-                                ("warn", f"{label} ({self.node_name}) DC{oom_tag} — auto-reconnect #{fails} dalam {backoff:.0f}s.")
+                                ("warn", f"{label} ({self.node_name}) DC{oom_tag} — auto-reconnect #{fails}/{retry_limit} dalam {backoff:.0f}s.")
                             )
                     if not self._sleep_interruptible(w, backoff):
                         break
@@ -779,15 +826,23 @@ end
                     w["status"] = "issue" if rc != 0 else "stopped"
                     w["activity"] = f"Exited ({rc})"
                     w["ram_mb"] = 0.0
+                    w["cpu_pct"] = 0.0
                     self._pending_events.append(("error" if rc != 0 else "info", f"{label} selesai (exit {rc})"))
                 break
             except Exception as exc:
                 w["status"] = "issue"
                 w["last_error"] = str(exc)[:180]
                 with self._lock:
+                    w["ram_mb"] = 0.0
+                    w["cpu_pct"] = 0.0
                     w["logs"].append(f"Exception: {exc}")
                 self._cleanup_cookie(aid)
                 break
+        with self._lock:
+            w["done"] = True
+            w["proc"] = None
+            w["ram_mb"] = 0.0
+            w["cpu_pct"] = 0.0
 
     def _handle_start_batch(self, cmd: dict[str, Any]) -> None:
         profile = cmd["profile"]
@@ -808,11 +863,13 @@ end
         to_terminate: list[subprocess.Popen[str]] = []
         with self._lock:
             heaviest: tuple[float, dict[str, Any], subprocess.Popen[str]] | None = None
-            for aid, w in self._workers.items():
+            to_prune: list[int] = []
+            for aid, w in list(self._workers.items()):
                 proc = w.get("proc")
                 if proc and proc.poll() is None:
-                    rss_mb = self._read_rss_mb(proc.pid)
+                    rss_mb, cpu_pct = self._read_proc_metrics(proc.pid)
                     w["ram_mb"] = rss_mb
+                    w["cpu_pct"] = cpu_pct
                     w["uptime_sec"] = int(now - w["start_ts"])
                     if heaviest is None or rss_mb > heaviest[0]:
                         heaviest = (rss_mb, w, proc)
@@ -838,6 +895,7 @@ end
                     "secondary": w["secondary"],
                     "activity": w["activity"],
                     "ram_mb": w["ram_mb"],
+                    "cpu_pct": w.get("cpu_pct", 0.0),
                     "uptime_sec": w["uptime_sec"],
                     "last_error": w["last_error"],
                     "logs": logs_batch,
@@ -845,6 +903,11 @@ end
                 if w.get("extra") is not None:
                     tab_item["extra"] = w["extra"]
                 tabs_payload.append(tab_item)
+                if w.get("done") and w["status"] in ("stopped", "issue"):
+                    to_prune.append(aid)
+            for dead_aid in to_prune:
+                self._workers.pop(dead_aid, None)
+                self._account_proxies.pop(dead_aid, None)
 
             # Host RAM critical protection (>=95% for 2 ticks): shed single heaviest tab cleanly
             if float(vm.percent) >= RAM_SHED_CRITICAL_PCT and heaviest is not None:
@@ -873,6 +936,11 @@ end
             except Exception:
                 pass
 
+        cur_proxied = int(getattr(self._bridge, "proxied_bytes", 0) or 0)
+        cur_cdn = int(getattr(self._bridge, "direct_cdn_bytes", 0) or 0)
+        proxy_delta = max(0, cur_proxied - self._last_reported_proxy_bytes)
+        cdn_delta = max(0, cur_cdn - self._last_reported_cdn_bytes)
+
         body = {
             "node_name": self.node_name,
             "cpus": os.cpu_count() or 1,
@@ -880,6 +948,8 @@ end
             "ram_total_gb": round(vm.total / (1024**3), 2),
             "active_tabs": sum(1 for t in tabs_payload if t["status"] in ("running", "joining")),
             "tabs": tabs_payload,
+            "proxy_bytes_delta": proxy_delta,
+            "direct_cdn_bytes_delta": cdn_delta,
             "event_level": ev_level,
             "event_message": ev_msg,
         }
@@ -894,7 +964,10 @@ end
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            out = json.loads(resp.read().decode("utf-8"))
+        self._last_reported_proxy_bytes = cur_proxied
+        self._last_reported_cdn_bytes = cur_cdn
+        return out
 
     def run_forever(self) -> None:
         bridge_port = self.start_bridge()

@@ -104,6 +104,7 @@ def public_user(user: dict[str, Any] | None) -> dict[str, Any] | None:
         "is_owner": user["is_owner"],
         "max_tabs": user["max_tabs"],
         "expires_at": user["expires_at"],
+        "balance_idr": int(user.get("balance_idr") or 0),
         "is_expired": user["is_expired"],
         "is_banned": user["is_banned"],
     }

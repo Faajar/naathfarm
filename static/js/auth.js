@@ -236,9 +236,10 @@ export function openOwnerAuthModal() {
   if (title) title.textContent = uname;
   if (sub) sub.textContent = store.currentUser?.email ? `${store.isOwner ? "Workspace Owner" : "Member"} · ${store.currentUser.email}` : (store.isOwner ? "Workspace Owner" : "Member Account");
   if (sum) {
+    const balStr = "Rp " + Math.round(Number(store.currentUser?.balance_idr || 0)).toLocaleString("id-ID");
     sum.innerHTML = store.isOwner
       ? `<strong>Owner</strong> · Unlimited tabs · Full access to Scripts, Game Catalog, Users, Proxies, and VPS Cluster.`
-      : `Tab limit: <strong>${store.currentUser?.max_tabs || 0} tabs</strong> · Expires: <strong>${fmtExpiry(store.currentUser?.expires_at)}</strong>.`;
+      : `Saldo: <strong class="mono text-emerald">${escHtml(balStr)}</strong> · Tab limit: <strong>${store.currentUser?.max_tabs || 0} tabs</strong> · Expires: <strong>${fmtExpiry(store.currentUser?.expires_at)}</strong>.`;
   }
   document.getElementById("ownerAuthModal")?.classList.remove("hidden");
 }
@@ -274,12 +275,14 @@ export function renderAdminUsers() {
   if (uBody) {
     uBody.innerHTML =
       store.adminUsers.length === 0
-        ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:18px;">Belum ada user.</td></tr>`
+        ? `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:18px;">Belum ada user.</td></tr>`
         : store.adminUsers
             .map((u) => {
               const expTxt = u.is_owner ? "Unlimited" : fmtExpiry(u.expires_at);
               const stCls = u.is_banned ? "issue" : u.is_expired ? "waiting" : "running";
               const stTxt = u.is_banned ? "Banned" : u.is_expired ? "Expired" : "Active";
+              const balNum = Math.round(Number(u.balance_idr || 0));
+              const balTxt = "Rp " + balNum.toLocaleString("id-ID");
               return `
             <tr>
               <td>
@@ -288,6 +291,7 @@ export function renderAdminUsers() {
               </td>
               <td><span class="ws-rarity-tag ${u.is_owner ? "rar-Mythic" : "rar-Rare"}">${u.is_owner ? "OWNER" : "MEMBER"}</span></td>
               <td class="mono">${u.active_tabs || 0} / ${u.is_owner ? "∞" : u.max_tabs}</td>
+              <td class="mono text-emerald">${u.is_owner ? "-" : escHtml(balTxt)}</td>
               <td class="mono muted-xs">${u.vault_count || 0} folders · ${u.total_accounts || 0} accounts</td>
               <td class="mono muted-xs">${escHtml(expTxt)}</td>
               <td><span class="status-badge ${stCls}">${stTxt}</span></td>
@@ -296,6 +300,7 @@ export function renderAdminUsers() {
                   u.is_owner
                     ? `<span class="muted-xs">-</span>`
                     : `<button class="btn-xs btn-ghost" onclick="editUserQuota(${u.id}, ${u.max_tabs})">Set Tabs</button>
+                       <button class="btn-xs btn-ghost" onclick="adjustMemberBalance(${u.id}, '${escHtml(u.username)}', ${balNum})">± Saldo</button>
                        <button class="btn-xs btn-cyan" onclick="extendUserDays(${u.id}, 7)">+7 Days</button>
                        <button class="btn-xs btn-danger-ghost" onclick="toggleUserBan(${u.id}, ${!u.is_banned})">${u.is_banned ? "Unban" : "Ban"}</button>`
                 }

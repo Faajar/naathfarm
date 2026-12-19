@@ -93,19 +93,46 @@ def add_account(
                 vid = int(vrow["id"])
                 if not vname or vname == "Default":
                     vname = vrow["name"]
+        init_profile_id: int | None = None
+        if vid is not None:
+            vgame = conn.execute(
+                """
+                SELECT g.default_profile_id, g.place_id
+                FROM vaults v
+                LEFT JOIN games g ON g.id = v.game_id
+                WHERE v.id = ?
+                """,
+                (vid,),
+            ).fetchone()
+            if vgame:
+                if vgame["default_profile_id"] is not None:
+                    prow = conn.execute(
+                        "SELECT id FROM profiles WHERE id = ?",
+                        (int(vgame["default_profile_id"]),),
+                    ).fetchone()
+                    if prow:
+                        init_profile_id = int(prow["id"])
+                elif int(vgame["place_id"] or 0) > 0:
+                    prow = conn.execute(
+                        "SELECT id FROM profiles WHERE place_id = ? ORDER BY id ASC LIMIT 1",
+                        (int(vgame["place_id"]),),
+                    ).fetchone()
+                    if prow:
+                        init_profile_id = int(prow["id"])
         cur = conn.execute(
             """
             INSERT INTO accounts (
-                user_id, label, group_name, vault_id, encrypted_cookie, encrypted_password, cookie_fp,
+                user_id, label, group_name, vault_id, profile_id, encrypted_cookie, encrypted_password, cookie_fp,
                 is_spare, is_demo, status, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)
             """,
             (
                 uid,
                 label,
                 vname,
                 vid,
+                init_profile_id,
                 encrypted_cookie,
                 encrypted_password or "",
                 cookie_fp,
@@ -344,11 +371,111 @@ def rotate_account_session_salt(account_id: int, new_salt: str) -> None:
 
 def move_account_to_vault(account_id: int, vault_id: int) -> bool:
     with get_conn() as conn:
-        v = conn.execute("SELECT id, name FROM vaults WHERE id = ?", (vault_id,)).fetchone()
+        v = conn.execute(
+            """
+            SELECT v.id, v.name, g.default_profile_id, g.place_id
+            FROM vaults v
+            LEFT JOIN games g ON g.id = v.game_id
+            WHERE v.id = ?
+            """,
+            (vault_id,),
+        ).fetchone()
         if not v:
             return False
-        cur = conn.execute(
-            "UPDATE accounts SET vault_id = ?, group_name = ?, updated_at = ? WHERE id = ?",
-            (int(v["id"]), v["name"], time.time(), account_id),
-        )
+        target_profile_id: int | None = None
+        if v["default_profile_id"] is not None:
+            prow = conn.execute(
+                "SELECT id FROM profiles WHERE id = ?",
+                (int(v["default_profile_id"]),),
+            ).fetchone()
+            if prow:
+                target_profile_id = int(prow["id"])
+        elif int(v["place_id"] or 0) > 0:
+            prow = conn.execute(
+                "SELECT id FROM profiles WHERE place_id = ? ORDER BY id ASC LIMIT 1",
+                (int(v["place_id"]),),
+            ).fetchone()
+            if prow:
+                target_profile_id = int(prow["id"])
+        if target_profile_id is not None:
+            cur = conn.execute(
+                "UPDATE accounts SET vault_id = ?, group_name = ?, profile_id = ?, updated_at = ? WHERE id = ?",
+                (int(v["id"]), v["name"], target_profile_id, time.time(), account_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE accounts SET vault_id = ?, group_name = ?, updated_at = ? WHERE id = ?",
+                (int(v["id"]), v["name"], time.time(), account_id),
+            )
         return cur.rowcount > 0
+
+
+def resolve_account_profile_id(
+    account: dict[str, Any] | None,
+    fallback_profile_id: int | None = None,
+) -> int | None:
+    """Resolve effective Launch Profile ID: Folder Game profile -> fallback -> account's last profile -> first profile."""
+    from database.repositories.vaults import resolve_vault_profile_id
+
+    if account:
+        v_prof = resolve_vault_profile_id(account.get("vault_id"))
+        if v_prof is not None:
+            return v_prof
+    with get_conn() as conn:
+        for candidate in (fallback_profile_id, account.get("profile_id") if account else None):
+            if candidate is not None:
+                row = conn.execute("SELECT id FROM profiles WHERE id = ?", (int(candidate),)).fetchone()
+                if row:
+                    return int(row["id"])
+        first = conn.execute("SELECT id FROM profiles ORDER BY id ASC LIMIT 1").fetchone()
+        return int(first["id"]) if first else None
+
+
+def list_remote_tab_assignments() -> list[dict[str, Any]]:
+    """Return persisted remote VPS account->node assignments for restart recovery."""
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT account_id, node_name, profile_id, updated_at FROM fleet_remote_tabs"
+            ).fetchall()
+            return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def upsert_remote_tab_assignment(account_id: int, node_name: str, profile_id: int | None = None) -> None:
+    """Persist an account's remote VPS node assignment cleanly across panel restarts."""
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO fleet_remote_tabs (account_id, node_name, profile_id, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    node_name = excluded.node_name,
+                    profile_id = excluded.profile_id,
+                    updated_at = excluded.updated_at
+                """,
+                (int(account_id), str(node_name), int(profile_id) if profile_id is not None else None, time.time()),
+            )
+    except Exception:
+        pass
+
+
+def delete_remote_tab_assignment(account_id: int) -> None:
+    try:
+        with get_conn() as conn:
+            conn.execute("DELETE FROM fleet_remote_tabs WHERE account_id = ?", (int(account_id),))
+    except Exception:
+        pass
+
+
+def clear_remote_tab_assignments(node_name: str | None = None) -> None:
+    try:
+        with get_conn() as conn:
+            if node_name:
+                conn.execute("DELETE FROM fleet_remote_tabs WHERE node_name = ?", (str(node_name),))
+            else:
+                conn.execute("DELETE FROM fleet_remote_tabs")
+    except Exception:
+        pass

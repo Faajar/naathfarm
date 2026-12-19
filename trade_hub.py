@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import urllib.request
 from collections import deque
@@ -17,6 +18,32 @@ SCRIPTS_REPO_DIR = Path(__file__).resolve().parent / "scripts"
 RECEIVER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_receiver.luau"
 SENDER_SCRIPT_PATH = SCRIPTS_REPO_DIR / "apl_trade_sender.luau"
 CHOPTREE_TUTORIAL_HELPER_PATH = SCRIPTS_REPO_DIR / "choptree_tutorial.luau"
+_PLACEHOLDER_LABEL_RE = re.compile(r"^acc_\d+$", re.IGNORECASE)
+_ROBLOX_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+
+
+def derive_allowed_sender_usernames(sender_ids: list[int]) -> tuple[list[str], int]:
+    """Derive a strict Banker trade whitelist when every sender has a real Roblox username.
+
+    If any sender still uses a placeholder label (`acc_###`) or non-username custom label,
+    returns `([], unresolved_count)` so Banker falls back safely instead of rejecting own senders.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    unresolved = 0
+    for sid in sender_ids:
+        acc = db.get_account_with_secret(int(sid))
+        raw_lbl = str((acc or {}).get("label") or "").strip().lstrip("@")
+        if _ROBLOX_USERNAME_RE.match(raw_lbl) and not _PLACEHOLDER_LABEL_RE.match(raw_lbl):
+            low = raw_lbl.lower()
+            if low not in seen:
+                seen.add(low)
+                names.append(raw_lbl)
+        else:
+            unresolved += 1
+    if unresolved > 0 or not names:
+        return [], unresolved
+    return names, 0
 
 GAME_TRADE_SCRIPTS: dict[int, tuple[Path, Path]] = {
     127888232241302: (
@@ -300,6 +327,7 @@ class TradeJob:
     farm_profile_id: int | None
     filters: dict[str, bool]
     batch_size: int = 3  # concurrent senders PER banker lane
+    max_total_active_senders: int | None = None  # optional global concurrent sender cap (member tab quota)
     resume_farming: bool = True
     receiver_script_code: str = ""
     sender_script_code: str = ""
@@ -339,6 +367,9 @@ class TradeJob:
         primary = self.primary_lane()
         ready_cnt = sum(1 for ln in self.lanes.values() if ln.status == "ready")
         starting_cnt = sum(1 for ln in self.lanes.values() if ln.status == "starting")
+        max_conc = max(ready_cnt, 1) * self.batch_size
+        if self.max_total_active_senders is not None:
+            max_conc = min(max_conc, self.max_total_active_senders)
         return {
             "active": self.status in ("starting_receiver", "running"),
             "status": self.status,
@@ -354,7 +385,7 @@ class TradeJob:
             "receivers": [ln.to_dict() for ln in self.lanes.values()],
             "job_id": primary.target_job_id if primary else "",
             "batch_size": self.batch_size,
-            "max_concurrent_senders": max(ready_cnt, 1) * self.batch_size,
+            "max_concurrent_senders": max_conc,
             "resume_farming": self.resume_farming,
             "filters": self.filters,
             "queued_count": len(self.queue),
@@ -436,7 +467,9 @@ class TradeHubManager:
         sender_script_id: int | None = None,
         receiver_account_ids: list[int] | None = None,
         external_bankers: list[str] | None = None,
+        max_total_active_senders: int | None = None,
     ) -> dict[str, Any]:
+        self._loop = asyncio.get_running_loop()
         # Normalize 1..N unique panel receiver/banker IDs
         raw_recs: list[int] = []
         if receiver_account_ids:
@@ -534,6 +567,7 @@ class TradeHubManager:
             )
             lane_idx += 1
 
+        allowed_usernames, unresolved_senders = derive_allowed_sender_usernames(senders)
         initial_status = "running" if any(ln.status == "ready" for ln in lanes.values()) else "starting_receiver"
         job = TradeJob(
             user_id=user_id,
@@ -542,18 +576,31 @@ class TradeHubManager:
             farm_profile_id=farm_profile_id,
             filters=merged_filters,
             batch_size=max(1, min(10, int(batch_size))),
+            max_total_active_senders=max(1, int(max_total_active_senders)) if max_total_active_senders is not None else None,
             resume_farming=bool(resume_farming),
             receiver_script_code=rec_code,
             sender_script_code=snd_code,
             status=initial_status,
             queue=deque(senders),
-            allowed_usernames=[],
+            allowed_usernames=allowed_usernames,
         )
         self._jobs[user_id] = job
         for rid in unique_rec_ids:
             self._account_to_user[rid] = user_id
         for sid in senders:
             self._account_to_user[sid] = user_id
+
+        if rec_records:
+            if allowed_usernames:
+                job.push_log(
+                    f"Banker strict whitelist active ({len(allowed_usernames)} sender username{'s' if len(allowed_usernames) > 1 else ''}).",
+                    "info",
+                )
+            elif unresolved_senders > 0:
+                job.push_log(
+                    f"Banker open-accept fallback: {unresolved_senders} sender(s) still have placeholder/custom labels — run Check Cookies or farm once to enable strict whitelist.",
+                    "warn",
+                )
 
         n_bankers = len(lanes)
         if ext_resolved and not rec_records:
@@ -595,8 +642,16 @@ class TradeHubManager:
         if not job:
             return self.get_status(user_id)
         job.status = "stopped"
-        if job.task and not job.task.done():
-            job.task.cancel()
+        task = job.task
+        if task and not task.done():
+            task.cancel()
+            if task is not asyncio.current_task():
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
 
         to_stop: list[int] = []
         for ln in job.lanes.values():
@@ -629,7 +684,25 @@ class TradeHubManager:
                 pass
 
     def handle_script_line(self, account_id: int, line: str) -> bool:
-        """Called by worker.py whenever a tab prints [TRADE_READY], [TRADE_EVENT], or [TRADE_DONE]."""
+        """Called by worker.py whenever a tab prints [TRADE_READY], [TRADE_EVENT], or [TRADE_DONE].
+
+        Thread-safe: when invoked from a worker thread (e.g. remote TrackStats ingestion via
+        `asyncio.to_thread`), all TradeJob state mutations are marshaled onto the event loop.
+        """
+        if "[TRADE_READY]" not in line and "[TRADE_EVENT]" not in line and "[TRADE_DONE]" not in line:
+            return False
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is None and self._loop is not None and self._loop.is_running():
+            if account_id not in self._account_to_user:
+                return False
+            self._loop.call_soon_threadsafe(self._handle_script_line_on_loop, account_id, line)
+            return True
+        return self._handle_script_line_on_loop(account_id, line)
+
+    def _handle_script_line_on_loop(self, account_id: int, line: str) -> bool:
         uid = self._account_to_user.get(account_id)
         if uid is None:
             return False
@@ -866,6 +939,8 @@ class TradeHubManager:
 
     def _pick_ready_lane(self, job: TradeJob) -> ReceiverLane | None:
         """Pick the least-loaded ready Banker lane that has free sender slots."""
+        if job.max_total_active_senders is not None and job.total_active_senders() >= job.max_total_active_senders:
+            return None
         candidates = [
             ln
             for ln in job.lanes.values()

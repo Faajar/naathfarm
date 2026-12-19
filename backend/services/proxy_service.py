@@ -9,9 +9,9 @@ from fastapi import HTTPException
 
 from backend.logging_config import redact_secrets
 from backend.runtime import get_runtime
-from backend.schemas.proxies import PremiumGatewayPayload
+from backend.schemas.proxies import CaptchaSolverPayload, PremiumGatewayPayload
 import db
-from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_proxy_url, test_proxy_health
+from proxy_bridge import expand_gateway_template, mask_proxy_display, parse_country_pool, parse_proxy_url, test_proxy_health
 import urnetwork
 
 
@@ -69,9 +69,10 @@ def save_gateway_config(
     prev_meta = (existing or {}).get("meta") or {}
     tpl = payload.template_url.strip()
 
+    normalized_cc = ",".join(parse_country_pool(payload.default_country, fallback=default_country))
     if tpl:
         sample = expand_gateway_template(
-            tpl, 1, "t1", payload.default_country or default_country, payload.session_ttl_min
+            tpl, 1, "t1", normalized_cc, payload.session_ttl_min
         )
         try:
             display_host, _ = mask_proxy_display(sample)
@@ -96,7 +97,7 @@ def save_gateway_config(
         **prev_meta,
         "provider_name": payload.provider_name.strip() or default_provider_name,
         "display_host": display_host,
-        "default_country": (payload.default_country or default_country).strip().upper(),
+        "default_country": normalized_cc,
         "session_ttl_min": payload.session_ttl_min,
         "quota_gb": payload.quota_gb,
         "cost_per_gb": payload.cost_per_gb,
@@ -105,6 +106,39 @@ def save_gateway_config(
     }
     db.save_provider_config(provider_key, enc_secret, meta)
     return {"ok": True, "display_host": display_host, "meta": meta}
+
+
+def save_captcha_config(payload: CaptchaSolverPayload) -> dict[str, Any]:
+    """Persist the Roblox captchav2 solver config (owner-only). The API key is
+    stored AES-256-GCM via the vault; a blank api_key keeps the stored key."""
+    rt = get_runtime()
+    existing = db.get_provider_config("captcha_solver")
+    key = (payload.api_key or "").strip()
+    if key:
+        enc_secret = rt.vault.encrypt(key)
+    elif existing and existing.get("encrypted_secret"):
+        enc_secret = existing["encrypted_secret"]
+    else:
+        enc_secret = ""
+    meta = {
+        "enabled": bool(payload.enabled),
+        "backend": ((payload.backend or "").strip().lower() or "robloxsolver")[:32],
+        "solver_url": ((payload.solver_url or "").strip() or "https://api.robloxsolver.com")[:300],
+    }
+    db.save_provider_config("captcha_solver", enc_secret, meta)
+    return {"ok": True, "meta": meta, "has_key": bool(enc_secret)}
+
+
+def get_captcha_config() -> dict[str, Any]:
+    """Return the captcha solver config (never the raw key -- only has_key)."""
+    cfg = db.get_provider_config("captcha_solver")
+    if not cfg:
+        return {"configured": False, "has_key": False, "meta": {}}
+    return {
+        "configured": True,
+        "has_key": bool(cfg.get("encrypted_secret")),
+        "meta": cfg.get("meta") or {},
+    }
 
 
 async def test_gateway_config(
@@ -123,7 +157,8 @@ async def test_gateway_config(
         raise HTTPException(status_code=400, detail=missing_detail)
     meta = cfg.get("meta") or {}
     tpl = rt.vault.decrypt(cfg["encrypted_secret"])
-    cc = meta.get("default_country") or default_country
+    cc_pool = parse_country_pool(meta.get("default_country"), fallback=default_country)
+    cc = cc_pool[0]
     ttl = int(meta.get("session_ttl_min") or default_ttl)
     sample = expand_gateway_template(tpl, 999, secrets.token_hex(2), cc, ttl)
     res = await test_proxy_health(sample, timeout=timeout)

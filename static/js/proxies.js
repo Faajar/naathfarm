@@ -161,6 +161,72 @@ export async function deleteSmartGateway() {
   }
 }
 
+export async function loadCaptchaSolver() {
+  try {
+    const res = await api("/api/captcha-solver/config");
+    const setInp = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && document.activeElement !== el && !el.dataset.touched) el.value = val;
+    };
+    const en = document.getElementById("capEnabledInput");
+    if (en) en.checked = !!(res.configured && res.meta && res.meta.enabled);
+    setInp("capBackendInput", (res.meta && res.meta.backend) || "robloxsolver");
+    setInp("capSolverUrlInput", (res.meta && res.meta.solver_url) || "https://api.robloxsolver.com");
+    const st = document.getElementById("capKeyStatus");
+    if (st) {
+      st.textContent = res.configured
+        ? res.has_key
+          ? "API key tersimpan (AES-256-GCM)."
+          : "Belum ada API key — isi dulu."
+        : "Belum dikonfigurasi.";
+    }
+  } catch (err) {
+    /* endpoint belum ada — biarkan */
+  }
+}
+
+export async function saveCaptchaSolver() {
+  const en = document.getElementById("capEnabledInput");
+  const keyEl = document.getElementById("capApiKeyInput");
+  const payload = {
+    enabled: !!(en && en.checked),
+    backend: (document.getElementById("capBackendInput")?.value || "robloxsolver").trim(),
+    solver_url: (document.getElementById("capSolverUrlInput")?.value || "https://api.robloxsolver.com").trim(),
+    api_key: (keyEl && keyEl.value.trim()) || "",
+  };
+  try {
+    const res = await api("/api/captcha-solver/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (keyEl) {
+      keyEl.value = "";
+      delete keyEl.dataset.touched;
+    }
+    showToast(
+      res && res.meta && res.meta.enabled
+        ? "Captcha solver AKTIF — rove fleet auto-solve captchav2 pas join."
+        : "Captcha solver disimpan (NONAKTIF).",
+    );
+    await loadCaptchaSolver();
+    await hooks.refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+export async function deleteCaptchaSolver() {
+  if (!confirm("Reset konfigurasi Captcha Solver?")) return;
+  try {
+    await api("/api/captcha-solver/config", { method: "DELETE" });
+    showToast("Captcha Solver cleared.");
+    await loadCaptchaSolver();
+    await hooks.refreshOnce();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 export async function savePremiumGateway() {
   const payload = {
     provider_name: document.getElementById("premProviderNameInput")?.value.trim() || "Residential Gateway",
@@ -371,6 +437,16 @@ export function renderProxies() {
   const spTableCard = document.getElementById("smartPoolTableCard");
   if (urPanel) urPanel.classList.toggle("hidden", !store.isOwner);
   if (spTableCard) spTableCard.classList.toggle("hidden", !store.isOwner || (gwOn && smartList.length === 0));
+  // Owner-only Captcha Solver panel (Roblox captchav2 auto-solve)
+  const capPanel = document.getElementById("captchaSolverPanel");
+  if (capPanel) capPanel.classList.toggle("hidden", !store.isOwner);
+  if (store.isOwner) {
+    const _capNow = Date.now();
+    if (!window.__capSolverLoadAt || _capNow - window.__capSolverLoadAt > 30000) {
+      window.__capSolverLoadAt = _capNow;
+      loadCaptchaSolver();
+    }
+  }
   if (store.isOwner && gwOn) {
     const syncInp = (id, val) => {
       const el = document.getElementById(id);

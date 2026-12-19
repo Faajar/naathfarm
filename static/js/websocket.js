@@ -12,6 +12,7 @@ import { renderProxies } from "./proxies.js";
 import { renderGameSettings } from "./settings.js";
 import { renderTrackStatsView } from "./trackstats.js";
 import { renderTradeView } from "./trade.js";
+import { renderBillingView } from "./billing.js";
 
 function renderActiveView() {
   let rendered = false;
@@ -37,6 +38,10 @@ function renderActiveView() {
   }
   if (document.getElementById("view-trade")?.classList.contains("active")) {
     renderTradeView();
+    rendered = true;
+  }
+  if (document.getElementById("view-billing")?.classList.contains("active")) {
+    renderBillingView();
     rendered = true;
   }
   if (document.getElementById("view-scripts")?.classList.contains("active")) {

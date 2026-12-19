@@ -76,27 +76,56 @@ async def start_fleet(payload: FleetStartRequest, request: Request) -> dict[str,
             target_ids = target_ids[:allowed_new]
 
     effective_target = payload.target if is_owner else ("remote" if rt.fleet.has_online_remote_node() else "local")
+    acc_by_id = {a["id"]: a for a in accounts}
+
+    # Resolve each account's effective profile from its Folder's Game (so switching Folder Game never requires manually switching Launch Profile).
+    # Universal/Any-Game folders fall back cleanly to payload.profile_id.
+    grouped_ids: dict[int, list[int]] = {}
+    for aid in target_ids:
+        eff_prof_id = db.resolve_account_profile_id(
+            acc_by_id.get(aid), fallback_profile_id=payload.profile_id
+        ) or payload.profile_id
+        grouped_ids.setdefault(int(eff_prof_id), []).append(aid)
+
+    for eff_prof_id in grouped_ids:
+        eff_prof = db.get_profile(eff_prof_id)
+        if eff_prof:
+            check_place_access(user, eff_prof.get("place_id"))
 
     try:
-        if not payload.dry_run and effective_target == "naath-engine":
-            res = await rt.fleet.launch_naath_engine_fleet(target_ids, payload.profile_id)
-        else:
-            use_remote = not payload.dry_run and (
-                effective_target == "remote"
-                or (effective_target == "auto" and rt.fleet.has_online_remote_node())
-            )
-            if use_remote:
-                res = rt.fleet.enqueue_remote_launch(target_ids, payload.profile_id)
-            elif not payload.dry_run and effective_target == "auto" and detect_naath_engine_binary() is not None:
-                res = await rt.fleet.launch_naath_engine_fleet(target_ids, payload.profile_id)
+        total_queued = 0
+        total_started = 0
+        last_res: dict[str, Any] = {}
+        for eff_prof_id, ids_batch in grouped_ids.items():
+            if not payload.dry_run and effective_target == "naath-engine":
+                res = await rt.fleet.launch_naath_engine_fleet(ids_batch, eff_prof_id)
             else:
-                res = await rt.fleet.launch_accounts(target_ids, payload.profile_id, dry_run=payload.dry_run)
+                use_remote = not payload.dry_run and (
+                    effective_target == "remote"
+                    or (effective_target == "auto" and rt.fleet.has_online_remote_node())
+                )
+                if use_remote:
+                    res = rt.fleet.enqueue_remote_launch(ids_batch, eff_prof_id)
+                elif not payload.dry_run and effective_target == "auto" and detect_naath_engine_binary() is not None:
+                    res = await rt.fleet.launch_naath_engine_fleet(ids_batch, eff_prof_id)
+                else:
+                    res = await rt.fleet.launch_accounts(ids_batch, eff_prof_id, dry_run=payload.dry_run)
+            last_res = res
+            total_queued += int(res.get("queued", len(ids_batch)))
+            total_started += int(res.get("started", res.get("queued", len(ids_batch))))
+        merged_res = {
+            **last_res,
+            "queued": total_queued,
+            "started": total_started,
+            "profiles_used": list(grouped_ids.keys()),
+            "skipped_flagged": skipped_flagged,
+        }
         if skipped_flagged > 0:
             rt.fleet.push_event(
                 "info",
                 f"Start Folder/Fleet: melewati {skipped_flagged} akun Flagged/Issue agar tidak ikut rejoin.",
             )
-        return {**res, "skipped_flagged": skipped_flagged}
+        return merged_res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -129,6 +129,13 @@ class ArchitectureIntegrityTests(unittest.TestCase):
 
     def test_runtime_guards_unit_behavior(self) -> None:
         self.assertEqual(runtime_guards.classify_issue_reason("HTTP 401 unauthorized"), ("expired", "Cookie Expired"))
+        self.assertEqual(runtime_guards.classify_issue_reason("status 401"), ("expired", "Cookie Expired"))
+        # Bare '401' inside an account label like acc_401 must NOT trigger false Cookie Expired
+        self.assertEqual(runtime_guards.classify_issue_reason("Connection timeout on acc_401"), ("proxy", "Proxy Error"))
+        self.assertFalse(runtime_guards.is_fatal_account_error("Connection timeout on acc_401"))
+        # Rove WebTransport/UDP handshake errors happen AFTER proxy+auth succeed -> Game Server UDP (not Proxy Error)
+        self.assertEqual(runtime_guards.classify_issue_reason("connection-failed"), ("server", "Game Server UDP"))
+        self.assertEqual(runtime_guards.classify_issue_reason("connection-timeout"), ("server", "Game Server UDP"))
         self.assertEqual(
             runtime_guards.classify_issue_reason("Roblox did not authenticate this account session"),
             ("expired", "Cookie Expired"),

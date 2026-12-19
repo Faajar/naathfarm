@@ -36,6 +36,42 @@ def list_vaults(user_id: int | None = None) -> list[dict[str, Any]]:
         return [serialize_vault_row(r) for r in rows]
 
 
+def _resolve_game_profile_id_conn(conn: Any, game_id: int | None) -> int | None:
+    if not game_id:
+        return None
+    grow = conn.execute(
+        "SELECT default_profile_id, place_id FROM games WHERE id = ?",
+        (int(game_id),),
+    ).fetchone()
+    if not grow:
+        return None
+    dpid = grow["default_profile_id"]
+    if dpid is not None:
+        exists = conn.execute("SELECT id FROM profiles WHERE id = ?", (int(dpid),)).fetchone()
+        if exists:
+            return int(exists["id"])
+    place_id = int(grow["place_id"] or 0)
+    if place_id > 0:
+        prow = conn.execute(
+            "SELECT id FROM profiles WHERE place_id = ? ORDER BY id ASC LIMIT 1",
+            (place_id,),
+        ).fetchone()
+        if prow:
+            return int(prow["id"])
+    return None
+
+
+def resolve_vault_profile_id(vault_id: int | None) -> int | None:
+    """Return the Launch Profile ID bound to a Folder's Game (None for Universal/Any Game)."""
+    if not vault_id:
+        return None
+    with get_conn() as conn:
+        vrow = conn.execute("SELECT game_id FROM vaults WHERE id = ?", (int(vault_id),)).fetchone()
+        if not vrow:
+            return None
+        return _resolve_game_profile_id_conn(conn, vrow["game_id"])
+
+
 def get_vault(vault_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM vaults WHERE id = ?", (vault_id,)).fetchone()
@@ -75,7 +111,14 @@ def save_vault(
                     vault_id,
                 ),
             )
-            conn.execute("UPDATE accounts SET group_name = ? WHERE vault_id = ?", (name.strip(), vault_id))
+            new_prof_id = _resolve_game_profile_id_conn(conn, game_id)
+            if new_prof_id is not None:
+                conn.execute(
+                    "UPDATE accounts SET group_name = ?, profile_id = ?, updated_at = ? WHERE vault_id = ?",
+                    (name.strip(), new_prof_id, now, vault_id),
+                )
+            else:
+                conn.execute("UPDATE accounts SET group_name = ? WHERE vault_id = ?", (name.strip(), vault_id))
             return vault_id
         cur = conn.execute(
             """

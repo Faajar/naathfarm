@@ -20,6 +20,7 @@ UR_API_BASE = "https://api.bringyour.com"
 
 POPULAR_COUNTRIES: list[dict[str, str]] = [
     {"code": "ASIA", "name": "Asia (All)", "query": "Asia"},
+    {"code": "EU", "name": "Europe (All)", "query": "Europe"},
     {"code": "ID", "name": "Indonesia", "query": "Indonesia"},
     {"code": "SG", "name": "Singapore", "query": "Singapore"},
     {"code": "MY", "name": "Malaysia", "query": "Malaysia"},
@@ -29,15 +30,29 @@ POPULAR_COUNTRIES: list[dict[str, str]] = [
     {"code": "VN", "name": "Vietnam", "query": "Vietnam"},
     {"code": "PH", "name": "Philippines", "query": "Philippines"},
     {"code": "US", "name": "United States", "query": "United States"},
-    {"code": "EU", "name": "Europe (All)", "query": "Europe"},
     {"code": "NL", "name": "Netherlands", "query": "Netherlands"},
     {"code": "DE", "name": "Germany", "query": "Germany"},
     {"code": "GB", "name": "United Kingdom", "query": "United Kingdom"},
+    {"code": "FR", "name": "France", "query": "France"},
+    {"code": "ES", "name": "Spain", "query": "Spain"},
+    {"code": "IT", "name": "Italy", "query": "Italy"},
+    {"code": "PL", "name": "Poland", "query": "Poland"},
+    {"code": "SE", "name": "Sweden", "query": "Sweden"},
+    {"code": "CH", "name": "Switzerland", "query": "Switzerland"},
+    {"code": "IE", "name": "Ireland", "query": "Ireland"},
+    {"code": "FI", "name": "Finland", "query": "Finland"},
+    {"code": "AT", "name": "Austria", "query": "Austria"},
     {"code": "AU", "name": "Australia", "query": "Australia"},
     {"code": "CA", "name": "Canada", "query": "Canada"},
-    {"code": "FR", "name": "France", "query": "France"},
     {"code": "BR", "name": "Brazil", "query": "Brazil"},
 ]
+
+REGION_COUNTRY_MEMBERS: dict[str, set[str]] = {
+    "ASIA": {"ID", "SG", "MY", "JP", "KR", "TH", "VN", "PH", "TW", "HK", "IN"},
+    "EU": {"NL", "DE", "GB", "FR", "ES", "IT", "PL", "SE", "CH", "IE", "FI", "AT", "BE", "NO", "DK", "CZ", "PT", "RO", "GR", "HU"},
+    "EUROPE": {"NL", "DE", "GB", "FR", "ES", "IT", "PL", "SE", "CH", "IE", "FI", "AT", "BE", "NO", "DK", "CZ", "PT", "RO", "GR", "HU"},
+    "NA": {"US", "CA", "MX"},
+}
 
 
 def _ur_request_sync(

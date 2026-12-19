@@ -9,3 +9,4 @@
 @import url("./css/issues-and-gs-overrides.css"); /* Issue reason chips, Game Settings diff/folder scope, Owner Scripts Studio */
 @import url("./css/results-universal.css"); /* Universal / Multi-game results panel & Chop a Tree Playtime Coins styling */
 @import url("./css/modals-and-lanes.css"); /* Import .txt dropzone, Copy Cookies modal, multi-banker lanes, responsive rules */
+@import url("./css/billing.css"); /* Billing storefront, flexible tab calculator, dynamic QRIS checkout, Owner order console */

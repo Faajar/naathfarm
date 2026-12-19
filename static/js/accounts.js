@@ -934,7 +934,8 @@ export async function bulkImportAccounts() {
     closeImportAccountsModal();
     const resInfo = res.resolved_usernames ? ` (${res.resolved_usernames} Roblox usernames resolved)` : "";
     const pwInfo = res.saved_passwords ? ` · ${res.saved_passwords} passwords saved` : "";
-    showToast(`Imported ${res.added} accounts into '${group_name}'${resInfo}${pwInfo}.`);
+    const dupInfo = res.skipped_duplicates ? ` · ${res.skipped_duplicates} duplicate skipped` : "";
+    showToast(`Imported ${res.added} accounts into '${group_name}'${resInfo}${pwInfo}${dupInfo}.`);
     await hooks.refreshOnce();
   } catch (err) {
     showToast(err.message, true);

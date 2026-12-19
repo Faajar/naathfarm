@@ -8,6 +8,7 @@ from backend.dependencies import is_owner_only_game, is_owner_only_place, redact
 from backend.runtime import get_runtime
 from backend.services.auth_service import public_user
 from backend.services.trackstats_service import aggregate_trackstats
+from database.repositories import billing as billing_repo
 import db
 from runtime_guards import classify_issue_reason
 import urnetwork
@@ -135,6 +136,14 @@ def build_smartproxy_summary(
         ),
         "accounts_assigned": smart_protected,
         "total_bytes": (sum(int(p.get("bytes_used") or 0) for p in proxies_list) + prem_bytes + smart_gw_bytes) if is_owner else 0,
+        "proxied_bytes": (
+            int(getattr(rt.fleet.proxy_bridge, "proxied_bytes", 0) or 0)
+            + int(getattr(rt.fleet, "_remote_proxied_bytes", 0) or 0)
+        ) if is_owner else 0,
+        "direct_cdn_bytes": (
+            int(getattr(rt.fleet.proxy_bridge, "direct_cdn_bytes", 0) or 0)
+            + int(getattr(rt.fleet, "_remote_direct_cdn_bytes", 0) or 0)
+        ) if is_owner else 0,
         "urnetwork_connected": (ur_cfg is not None) if is_owner else False,
         "urnetwork_meta": (ur_cfg or {}).get("meta", {}) if is_owner else {},
         "countries": countries_summary,
@@ -266,6 +275,7 @@ def build_state_snapshot(user: dict[str, Any] | None = None) -> dict[str, Any]:
     if is_owner:
         summary_payload["total_tab_ram_mb"] = total_tab_ram
         summary_payload["avg_tab_ram_mb"] = avg_tab_ram
+        summary_payload["billing_pending_count"] = billing_repo.count_pending_orders()
 
     trade_status = rt.trade_hub.get_status(user["id"]) if user else None
     if trade_status and not is_owner:

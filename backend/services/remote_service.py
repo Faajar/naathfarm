@@ -83,7 +83,16 @@ def apply_remote_tabs(payload: RemotePushPayload) -> list[int]:
             )
             if tab.logs:
                 rt.fleet.append_remote_logs(aid, tab.logs)
+            if status in ("stopped", "issue"):
+                db.delete_remote_tab_assignment(aid)
             updated_ids.append(aid)
+
+        if payload.proxy_bytes_delta > 0 or payload.direct_cdn_bytes_delta > 0:
+            rt.fleet.record_remote_proxy_traffic(
+                payload.node_name,
+                proxy_bytes_delta=payload.proxy_bytes_delta,
+                direct_cdn_bytes_delta=payload.direct_cdn_bytes_delta,
+            )
 
     if payload.event_message:
         rt.fleet.push_event(

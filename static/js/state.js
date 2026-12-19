@@ -101,6 +101,18 @@ export const store = {
   _tradeGameSig: "",
   _tradeScriptSig: "",
   _tradeBankerInitDone: false,
+
+  // Billing, QRIS checkout & Owner order console
+  billingSubTab: "shop",
+  billingApplyMode: "auto",
+  billingOrderFilter: "all",
+  billingCalcTabs: 10,
+  billingCalcDays: 7,
+  billingData: null,
+  _billingFetchInFlight: false,
+  activeBillingOrder: null,
+  billingPollTimer: null,
+  billingCountdownTimer: null,
 };
 
 /**

@@ -40,6 +40,9 @@ __pycache__/
 naath-engine/target/
 **/target/
 rove-slim/rove-src/
+rove-slim/rove-src-*/
+rove-slim/ossl-build/
+rove-slim/openssl-*/
 *.exe
 *.dll
 *.so

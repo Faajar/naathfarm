@@ -101,6 +101,32 @@ def mask_proxy_display(raw_url: str) -> tuple[str, str]:
     return f"{scheme}://{masked_host}:{port}", scheme
 
 
+REGION_ALIASES: dict[str, str] = {
+    "ASIA": "asia",
+    "EU": "eu",
+    "EUROPE": "eu",
+    "NA": "na",
+    "LATAM": "latam",
+    "SA": "sa",
+    "AF": "af",
+    "OC": "oc",
+    "T1": "t1",
+}
+
+
+def parse_country_pool(raw: str | list[str] | None, fallback: str = "SG") -> list[str]:
+    """Parse single or comma-separated country/region codes (e.g. 'ID', 'EU', 'ASIA,EU')."""
+    if isinstance(raw, list):
+        tokens = [str(x).strip().upper() for x in raw if str(x).strip()]
+    else:
+        tokens = [t.strip().upper() for t in str(raw or "").replace(";", ",").split(",") if t.strip()]
+    cleaned = [t for t in tokens if t not in ("AUTO", "ANY", "BEST")]
+    if cleaned:
+        return cleaned
+    fb = (fallback or "SG").strip().upper()
+    return [fb if fb not in ("", "AUTO", "ANY", "BEST") else "SG"]
+
+
 def expand_gateway_template(
     template_url: str,
     account_id: int,
@@ -113,23 +139,30 @@ def expand_gateway_template(
     Supported placeholders:
       {session}       -> unique alphanumeric sticky session id (e.g. nf312a1)
       {account_id}    -> numeric account id (e.g. 312)
-      {country}       -> uppercase ISO country code (e.g. SG)
-      {country_lower} -> lowercase ISO country code (e.g. sg)
+      {country}       -> uppercase ISO country / region code (e.g. SG, EU)
+      {country_lower} -> lowercase ISO country / region code (e.g. sg, eu)
       {ttl}           -> sticky session duration in minutes (e.g. 60)
     """
-    cc = (country or "SG").strip()
-    if not cc or cc.upper() in ("AUTO", "ANY", "BEST"):
-        cc = "SG"
+    pool = parse_country_pool(country, fallback="SG")
+    cc = pool[int(account_id) % len(pool)]
     safe_salt = "".join(ch for ch in (session_salt or "a1") if ch.isalnum())[:8] or "a1"
     sess_id = f"nf{int(account_id)}{safe_salt}"
     out = (template_url or "").strip()
-    if cc.upper() in ("ASIA", "EU", "EUROPE", "NA", "SA", "AF", "OC"):
-        out = out.replace("-country-{country_lower}", f"-region-{cc.lower()}")
-        out = out.replace("-country-{country}", f"-region-{cc.lower()}")
+    reg = REGION_ALIASES.get(cc.upper())
+    if reg:
+        out = out.replace("-country-{country_lower}", f"-region-{reg}")
+        out = out.replace("-country-{country}", f"-region-{reg}")
+        out = out.replace("-region-{country_lower}", f"-region-{reg}")
+        out = out.replace("-region-{country}", f"-region-{reg}")
+        cc_lower = reg
+        cc_upper = reg.upper()
+    else:
+        cc_lower = cc.lower()
+        cc_upper = cc.upper()
     out = out.replace("{session}", sess_id)
     out = out.replace("{account_id}", str(int(account_id)))
-    out = out.replace("{country}", cc.upper())
-    out = out.replace("{country_lower}", cc.lower())
+    out = out.replace("{country}", cc_upper)
+    out = out.replace("{country_lower}", cc_lower)
     out = out.replace("{ttl}", str(max(10, int(session_ttl_min or 60))))
     return out
 

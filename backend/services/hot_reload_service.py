@@ -14,7 +14,15 @@ NO_SCRIPT_AFK_STUB = (
     "-- [NaathFarm] No Preset / Script (AFK Only) — all auto-farm loops paused cleanly\n"
     "local _naath_afk_alive = true\n"
     "_G.__NAATH_TEARDOWN = function() _naath_afk_alive = false end\n"
-    "print('[TRACKSTATS] {\"primary\":\"AFK Only\",\"secondary\":\"No Script\",\"activity\":\"No Preset / Script\"}')\n"
+    "task.spawn(function()\n"
+    "    while _naath_afk_alive do\n"
+    "        print('[TRACKSTATS] {\"primary\":\"AFK Only\",\"secondary\":\"No Script\",\"activity\":\"No Preset / Script\"}')\n"
+    "        for _ = 1, 30 do\n"
+    "            if not _naath_afk_alive then break end\n"
+    "            task.wait(1)\n"
+    "        end\n"
+    "    end\n"
+    "end)\n"
 )
 
 
